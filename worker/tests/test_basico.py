@@ -145,6 +145,32 @@ def test_versiones_al_reprocesar():
     assert any(b["codigo"] == "sin_talla" for b in f2["banderas"]) and f2["requiere_revision"]
 
 
+def test_videos_validados_en_servidor():
+    import copy
+    p = pedido_ejemplo()
+    p["archivos"] = {"marcha": "x/marcha.mp4", "marcha-lateral": "x/marcha-lateral.mp4", "sentadilla": "x/sentadilla.mp4"}
+    bueno = {"calidad": {"persona_pct": 1.0, "pies_visibles_pct": 0.95}, "metricas": {"cadencia_pasos_min": 110}}
+    sent_ok = {"calidad": {"persona_pct": 1.0, "pies_visibles_pct": 0.95}, "metricas": {"derecho": {"fppa_grados": 5}}}
+    todo_bien = {"marcha": bueno, "marcha-lateral": bueno, "sentadilla": sent_ok}
+    f = ficha.construir_ficha(p, todo_bien)
+    assert not any(b["codigo"].startswith("video") for b in f["banderas"]) and not f["requiere_revision"]
+    # Un video sin pasos detectados detiene el pedido.
+    m = copy.deepcopy(todo_bien); m["marcha-lateral"] = {"calidad": {"persona_pct": 1, "pies_visibles_pct": 1}, "error": "No se detectaron pasos"}
+    f = ficha.construir_ficha(p, m)
+    assert any(b["codigo"] == "video_marcha-lateral" and b["bloquea"] for b in f["banderas"]) and f["requiere_revision"]
+    # Pies casi no visibles detienen el pedido.
+    m = copy.deepcopy(todo_bien); m["marcha"]["calidad"]["pies_visibles_pct"] = 0.3
+    assert ficha.construir_ficha(p, m)["requiere_revision"]
+    # Sentadilla sin apoyo detectado detiene el pedido.
+    m = copy.deepcopy(todo_bien); m["sentadilla"]["metricas"] = {}
+    assert ficha.construir_ficha(p, m)["requiere_revision"]
+    # Falta un video que el pedido dice traer.
+    m = copy.deepcopy(todo_bien); del m["sentadilla"]
+    f = ficha.construir_ficha(p, m)
+    assert any(b["codigo"] == "video_sentadilla_faltante" for b in f["banderas"]) and f["requiere_revision"]
+
+
 if __name__ == "__main__":
+    test_videos_validados_en_servidor()
     test_cadencia_lateral(); test_cadencia_frontal(); test_ficha_y_reporte(); test_versiones_al_reprocesar()
     print("OK")

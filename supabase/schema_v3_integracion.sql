@@ -49,13 +49,91 @@ alter table public.disenos add column if not exists validado_por          text;
 alter table public.disenos add column if not exists validado_en           timestamptz;
 alter table public.disenos add column if not exists estado_pedido_previo  text;        -- estado del pedido antes de 'stl_listo'
 
+-- ---------- crear_pedido corregido (2026-11-29) ----------
+-- Igual al de schema.sql: el folio se alarga si choca con otro del mismo día.
+-- (Antes, dos pedidos con el mismo inicio de id el mismo día hacían fallar al segundo.)
+create or replace function public.crear_pedido(
+  p_id uuid, p_producto text, p_datos jsonb, p_archivos jsonb, p_cupon text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_precio integer;
+  v_gratis boolean := false;
+  v_folio  text;
+  v_codigo text := nullif(upper(regexp_replace(coalesce(p_cupon, ''), '\s', '', 'g')), '');
+  v_prev   record;
+begin
+  -- Reintento del mismo pedido: devuelve lo ya registrado.
+  select folio, gratis, total_mxn into v_prev from pedidos where id = p_id;
+  if found then
+    return jsonb_build_object('folio', v_prev.folio, 'gratis', v_prev.gratis, 'total', v_prev.total_mxn);
+  end if;
+
+  v_precio := case p_producto
+    when 'clasica'    then 1798
+    when 'deportiva'  then 1998
+    when 'sandalia'   then 2798
+    when 'bostoniana' then 2858
+  end;
+  if v_precio is null then raise exception 'Producto no válido'; end if;
+  if p_datos is null or coalesce(p_datos->>'nombre', '') = '' then raise exception 'Faltan datos'; end if;
+  if pg_column_size(p_datos) > 200000 then raise exception 'Datos demasiado grandes'; end if;
+
+  -- Folio OS-AAMMDD-XXXXX con los primeros 5 caracteres del id; si ya existe ese folio
+  -- (dos pedidos el mismo día con el mismo inicio), se alarga hasta que sea único.
+  for n in 5..32 loop
+    v_folio := 'OS-' || to_char(now() at time zone 'America/Mexico_City', 'YYMMDD') || '-' ||
+               upper(substr(replace(p_id::text, '-', ''), 1, n));
+    begin
+      insert into pedidos (id, folio, producto, precio_mxn, total_mxn, nombre, correo, whatsapp, datos, archivos)
+      values (p_id, v_folio, p_producto, v_precio, v_precio,
+              p_datos->>'nombre', p_datos->>'correo', p_datos->>'whatsapp', p_datos, coalesce(p_archivos, '{}'::jsonb));
+      exit;
+    exception when unique_violation then
+      -- Mismo pedido enviado dos veces a la vez: devuelve lo registrado.
+      select folio, gratis, total_mxn into v_prev from pedidos where id = p_id;
+      if found then
+        return jsonb_build_object('folio', v_prev.folio, 'gratis', v_prev.gratis, 'total', v_prev.total_mxn);
+      end if;
+      if n = 32 then raise; end if;
+    end;
+  end loop;
+
+  if v_codigo is not null then
+    update cupones set usado = true, usado_en = now(), pedido = p_id
+    where codigo = v_codigo and activo and not usado;
+    if found then
+      v_gratis := true;
+      update pedidos set gratis = true, cupon = v_codigo, total_mxn = 0 where id = p_id;
+    end if;
+  end if;
+
+  return jsonb_build_object('folio', v_folio, 'gratis', v_gratis, 'total', case when v_gratis then 0 else v_precio end);
+end;
+$$;
+
+-- ---------- Pago (decisión del usuario 2026-11-29: diseñar solo pedidos pagados) ----------
+-- Un pedido entra a diseño solo si está pagado o es gratis por código (pedidos.gratis).
+-- Se marca pagado desde el SQL Editor:  select marcar_pagado('OS-...', 'transferencia', 'referencia');
+-- o con la casilla «pagado» en Table Editor → pedidos.
+alter table public.pedidos add column if not exists pagado           boolean not null default false;
+alter table public.pedidos add column if not exists pagado_en        timestamptz;
+alter table public.pedidos add column if not exists pago_metodo      text;
+alter table public.pedidos add column if not exists pago_referencia  text;
+
 -- Firmas anteriores (sin versión explícita): se eliminan.
 drop function if exists public.registrar_stl(uuid, jsonb, text, text);
 drop function if exists public.marcar_diseno_rechazado(uuid, text, text);
 
 -- ---------- 1. Tomar fichas (atómico) ----------
 -- Entrega las 'ficha_lista' y, además, las tomadas hace más de 15 minutos que nunca
--- se confirmaron (el sistema se cayó antes de crear el caso). Excluye pedidos cancelados.
+-- se confirmaron (el sistema se cayó antes de crear el caso).
+-- Solo pedidos PAGADOS (o gratis por código) y no cancelados. Las fichas con un video que no
+-- sirve quedan en 'requiere_revision' (las marca el programa de extracción) y no llegan aquí.
 create or replace function public.tomar_para_diseno(p_limite integer default 10)
 returns table (pedido uuid, folio text, version integer, para_diseno text, medidas text)
 language plpgsql
@@ -68,6 +146,7 @@ begin
     select d.id from disenos d
     join pedidos p on p.id = d.pedido
     where p.estado <> 'cancelado'
+      and (p.pagado or p.gratis)
       and (d.estado = 'ficha_lista'
            or (d.estado = 'en_cola_diseno' and d.caso_externo is null and d.tomado_en < now() - interval '15 minutes'))
     order by d.creado
@@ -195,6 +274,53 @@ begin
 end;
 $$;
 
+-- ---------- Marcar pago (la usa el equipo desde el SQL Editor) ----------
+-- Acepta el folio (OS-...) o el id del pedido. Devuelve el folio.
+create or replace function public.marcar_pagado(p_pedido text, p_metodo text default null, p_referencia text default null)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_folio text;
+begin
+  update pedidos set pagado = true, pagado_en = now(),
+         pago_metodo = coalesce(p_metodo, pago_metodo), pago_referencia = coalesce(p_referencia, pago_referencia)
+  where folio = upper(trim(p_pedido)) or id::text = lower(trim(p_pedido))
+  returning folio into v_folio;
+  if not found then
+    raise exception 'No existe el pedido %', p_pedido;
+  end if;
+  return v_folio;
+end;
+$$;
+
+-- ---------- Panel para el equipo (Table Editor o SQL Editor) ----------
+-- select * from panel_pedidos;   → cada pedido con su pago, su ficha y si ya tiene STL.
+drop view if exists public.panel_pedidos;
+create view public.panel_pedidos as
+select p.folio, p.creado, p.datos->>'nombre' as nombre, p.producto, p.total_mxn, p.gratis, p.pagado, p.pagado_en,
+       p.estado as estado_pedido, d.version, d.estado as estado_diseno,
+       coalesce(jsonb_array_length(d.banderas), 0) as banderas,
+       (select count(*) from jsonb_array_elements(d.banderas) b where (b->>'bloquea')::boolean) as banderas_que_detienen,
+       case
+         when d.id is null then 'esperando ficha'
+         when d.estado = 'requiere_revision' then 'detenido: revisar banderas'
+         when d.estado = 'ficha_lista' and not (p.pagado or p.gratis) then 'esperando pago'
+         when d.estado = 'ficha_lista' then 'listo: lo toma el sistema de plantillas'
+         when d.estado = 'en_cola_diseno' then 'en diseño (cola de las diseñadoras)'
+         when d.estado = 'stl_validado' then 'STL listos'
+         when d.estado = 'rechazado' then 'rechazado por diseño'
+         else d.estado
+       end as situacion,
+       d.stl
+from pedidos p
+left join lateral (select * from disenos x where x.pedido = p.id order by x.version desc limit 1) d on true
+order by p.creado desc;
+revoke all on public.panel_pedidos from public, anon, authenticated;
+grant select on public.panel_pedidos to service_role;
+
 -- ---------- Permisos de tablas para el servidor (clave secreta = service_role) ----------
 -- En este proyecto las tablas nuevas no reciben permisos automáticos, así que se dan aquí.
 -- La página (anon) sigue SIN acceso a las tablas: solo usa las funciones crear_pedido y validar_cupon.
@@ -209,6 +335,8 @@ revoke all on function public.registrar_stl(uuid, integer, jsonb, text, text)   
 revoke all on function public.retirar_stl(uuid, integer, text)                    from public, anon, authenticated;
 revoke all on function public.marcar_diseno_rechazado(uuid, integer, text, text)  from public, anon, authenticated;
 revoke all on function public.liberar_ficha(uuid, integer, text)                  from public, anon, authenticated;
+revoke all on function public.marcar_pagado(text, text, text)                     from public, anon, authenticated;
+grant execute on function public.marcar_pagado(text, text, text)                   to service_role;
 grant execute on function public.tomar_para_diseno(integer)                        to service_role;
 grant execute on function public.confirmar_caso_diseno(uuid, integer, text)         to service_role;
 grant execute on function public.registrar_stl(uuid, integer, jsonb, text, text)    to service_role;

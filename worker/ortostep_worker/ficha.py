@@ -156,6 +156,27 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
     for lado in ("derecho", "izquierdo"):
         if lado in sent:
             fppa[lado] = sent[lado].get("fppa_grados")
+    # ---------- validación de los videos en el servidor ----------
+    # La página ya los revisó al subirlos; aquí se confirma con el modelo completo y todos los cuadros.
+    # Solo se exigen los videos que el pedido dice traer (archivos), para no marcar pedidos de prueba sin videos.
+    archivos = pedido.get("archivos") or {}
+    nombres = {"marcha-lateral": "caminando de lado", "marcha": "caminando de frente", "sentadilla": "de la sentadilla"}
+    for tipo, nombre in nombres.items():
+        if not archivos:
+            break
+        m = metricas.get(tipo)
+        if not archivos.get(tipo) or m is None:
+            bandera(f"video_{tipo}_faltante", f"Falta el video {nombre} o no se pudo descargar: pedirlo al cliente.", True)
+            continue
+        cal = m.get("calidad") or {}
+        motivo = m.get("error")
+        if not motivo and (cal.get("persona_pct", 1) < 0.5 or cal.get("pies_visibles_pct", 1) < 0.5):
+            motivo = f"se ve a la persona en {round(100 * cal.get('persona_pct', 0))} % y sus pies en {round(100 * cal.get('pies_visibles_pct', 0))} % del video"
+        if not motivo and tipo == "sentadilla" and not (m.get("metricas") or {}):
+            motivo = "no se detectó la sentadilla sobre ninguna pierna"
+        if motivo:
+            bandera(f"video_{tipo}", f"El video {nombre} no sirve para el análisis ({motivo}). Pedir al cliente que lo repita siguiendo las instrucciones.", True)
+
     lat = (metricas.get("marcha-lateral") or {}).get("metricas") or {}
     if lat.get("asimetria_tiempo_paso_pct") and lat["asimetria_tiempo_paso_pct"] > 10:
         bandera("asimetria_marcha", f"Asimetría de tiempo de paso de {lat['asimetria_tiempo_paso_pct']} % (vista lateral): revisar video.", False)

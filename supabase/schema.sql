@@ -83,12 +83,25 @@ begin
   if p_datos is null or coalesce(p_datos->>'nombre', '') = '' then raise exception 'Faltan datos'; end if;
   if pg_column_size(p_datos) > 200000 then raise exception 'Datos demasiado grandes'; end if;
 
-  v_folio := 'OS-' || to_char(now() at time zone 'America/Mexico_City', 'YYMMDD') || '-' ||
-             upper(substr(replace(p_id::text, '-', ''), 1, 5));
-
-  insert into pedidos (id, folio, producto, precio_mxn, total_mxn, nombre, correo, whatsapp, datos, archivos)
-  values (p_id, v_folio, p_producto, v_precio, v_precio,
-          p_datos->>'nombre', p_datos->>'correo', p_datos->>'whatsapp', p_datos, coalesce(p_archivos, '{}'::jsonb));
+  -- Folio OS-AAMMDD-XXXXX con los primeros 5 caracteres del id; si ya existe ese folio
+  -- (dos pedidos el mismo día con el mismo inicio), se alarga hasta que sea único.
+  for n in 5..32 loop
+    v_folio := 'OS-' || to_char(now() at time zone 'America/Mexico_City', 'YYMMDD') || '-' ||
+               upper(substr(replace(p_id::text, '-', ''), 1, n));
+    begin
+      insert into pedidos (id, folio, producto, precio_mxn, total_mxn, nombre, correo, whatsapp, datos, archivos)
+      values (p_id, v_folio, p_producto, v_precio, v_precio,
+              p_datos->>'nombre', p_datos->>'correo', p_datos->>'whatsapp', p_datos, coalesce(p_archivos, '{}'::jsonb));
+      exit;
+    exception when unique_violation then
+      -- Mismo pedido enviado dos veces a la vez: devuelve lo registrado.
+      select folio, gratis, total_mxn into v_prev from pedidos where id = p_id;
+      if found then
+        return jsonb_build_object('folio', v_prev.folio, 'gratis', v_prev.gratis, 'total', v_prev.total_mxn);
+      end if;
+      if n = 32 then raise; end if;
+    end;
+  end loop;
 
   if v_codigo is not null then
     update cupones set usado = true, usado_en = now(), pedido = p_id

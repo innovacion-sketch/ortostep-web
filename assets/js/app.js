@@ -1299,8 +1299,8 @@
       $('doneProducto').textContent = PRODUCTS[S.product].name + (esCalzado(S.product) ? ' · ' + checkedVal('upper-color') : '');
       $('doneTotal').textContent = gratis ? '$0 MXN (código ' + S.cupon.code + ')' : money(r && r.total != null ? r.total : PRODUCTS[S.product].price) + ' MXN';
       $('doneLead').textContent = gratis
-        ? 'Tu pedido quedó registrado y tu código cubre el total. Te escribiremos por WhatsApp cuando el ortesista revise tu expediente.'
-        : 'Tu pedido quedó registrado. Te escribiremos por WhatsApp para confirmar los detalles y el pago.';
+        ? 'Tu pedido quedó registrado y tu código cubre el total, así que tu plantilla ya pasa a diseño. Te escribiremos por WhatsApp en cada etapa.'
+        : 'Tu pedido quedó registrado. Te escribiremos por WhatsApp para confirmar los detalles y el pago: tu plantilla se diseña en cuanto confirmemos tu pago.';
       if (S.cupon && S.cupon.valid && !gratis) $('doneLead').textContent += ' Tu código ya no estaba disponible, así que se registró con el precio normal; si crees que es un error, escríbenos.';
       var wa = $('doneWa');
       if (WA) wa.href = waLink('Hola, acabo de enviar mi expediente ORTOSTEP. Folio ' + $('doneFolio').textContent + ', a nombre de ' + val('f-nombre') + '.');

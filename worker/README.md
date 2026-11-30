@@ -45,6 +45,21 @@ Los videos se borran de la computadora al terminar cada pedido, porque son datos
 
 Copia `ortostep_worker/reglas_default.json` como **`reglas.json`** en esta carpeta y cambia solo lo que quieras: alturas de arco, copa de talón, posteos, posición de la almohadilla, relleno por peso, bloqueos. Casi todos los valores son **puntos de partida de opinión experta**, no umbrales clínicos validados; el ortesista debe calibrarlos.
 
+## Cuándo se genera el diseño (2026-11-29)
+
+Un pedido pasa al sistema de plantillas **solo** cuando:
+
+1. **Sus videos sirven.** Se revisan en el celular al subirlos (MediaPipe) y otra vez aquí, con el modelo completo. Si alguno no sirve (no se ve a la persona o sus pies, no se detectan pasos o la sentadilla), la ficha queda en `requiere_revision` con la bandera `video_…`.
+2. **Está pagado**, o es gratis por código. La base de datos solo entrega a diseño los pedidos con `pagado = true` o `gratis = true`. Para marcar un pago, en el SQL Editor:
+   ```sql
+   select marcar_pagado('OS-...', 'transferencia', 'referencia del pago');
+   ```
+   O marca la casilla `pagado` en Table Editor → pedidos.
+
+Para ver en qué va cada pedido: `select * from panel_pedidos;` La columna `situacion` dice "esperando pago", "detenido: revisar banderas", "en diseño", "STL listos", etc.
+
+Pruebas del SQL (Postgres embebido, no toca Supabase): `cd supabase/pruebas && npm install && npm test`.
+
 ## Flujo hasta el STL (acordado el 2026-11-24)
 
 1. **Este programa** genera la ficha y deja `disenos.estado = 'ficha_lista'`. Si la ficha tiene banderas, queda en `'requiere_revision'`: el ortesista la revisa en el reporte y, si procede, la libera desde el SQL Editor con `select liberar_ficha('<id del pedido>', 1, 'Nombre');`, que deja registrado quién la aprobó.

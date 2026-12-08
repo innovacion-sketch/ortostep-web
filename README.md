@@ -11,6 +11,7 @@ aviso-privacidad.html   Aviso de privacidad (BORRADOR: completar)
 terminos.html           Términos, garantía y devoluciones (BORRADOR: completar)
 assets/css/styles.css   Estilos (modo claro y oscuro)
 assets/js/config.js     ← lo único que tienes que editar para conectar la página
+assets/js/ajustes.js    Pone en la página los precios y tiempos que se editan en el panel
 assets/js/app.js        Lógica: revisión de capturas, guardado, envío
 assets/js/medicion.js   Mide el pie en la foto sobre la hoja (carta o A4, en el navegador)
 assets/js/postura.js    Revisa con MediaPipe que en los videos se vean el cuerpo y los pies
@@ -20,6 +21,8 @@ supabase/schema.sql     Base de datos: pedidos, archivos y códigos
 supabase/schema_v2_disenos.sql   Tabla y bucket de fichas de diseño
 worker/                 Programa de extracción (computadora del taller): métricas de marcha,
                         ficha de diseño y exportación al sistema de plantillas. Ver worker/README.md
+supabase/schema_v4_whatsapp.sql   Precios, tiempos y respuestas editables, y chats de WhatsApp
+whatsapp/               WhatsApp con asistente y panel del equipo. Ver whatsapp/README.md
 ```
 
 ## Cómo funciona el envío de pedidos
@@ -60,7 +63,8 @@ En ningún modo los códigos aparecen en el código de la página.
 
 - [ ] Sube los 4 videos de ejemplo a `videos/` (ver `videos/LEEME.md`).
 - [ ] Completa lo marcado en amarillo en `aviso-privacidad.html` y `terminos.html` (razón social, domicilio, RFC, plazos) y pide a un abogado que los revise.
-- [ ] Confirma los tiempos de entrega de la pregunta «¿Cuánto tarda en llegar?» en `index.html`.
+- [ ] Ejecuta `supabase/schema_v4_whatsapp.sql`. Desde ahí, los precios y tiempos se cambian en el panel de WhatsApp (pestaña Datos), no en el código.
+- [ ] Despliega el WhatsApp y conecta el número en Twilio (ver whatsapp/README.md).
 - [ ] Si la página anterior estuvo publicada, sus códigos gratis quedaron expuestos: desactívalos en la tabla `cupones` (`activo = false`) y crea nuevos.
 - [x] Conecta Supabase.
 - [ ] Haz un pedido de prueba completo desde un celular Android y un iPhone.

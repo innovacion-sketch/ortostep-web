@@ -141,5 +141,100 @@ await ok('el servidor (service_role) lee pedidos, disenos y el panel, y llama la
   } finally { await db.exec('reset role'); }
 });
 
+// ==========================================================
+// v4: WhatsApp y datos editables
+// ==========================================================
+const V4 = fs.readFileSync(RAIZ + 'schema_v4_whatsapp.sql', 'utf8');
+const como = async (rol, fn) => { await db.exec('set role ' + rol); try { return await fn(); } finally { await db.exec('reset role'); } };
+await ok('schema_v4_whatsapp.sql se ejecuta', async () => { await db.exec(V4); });
+await ok('volver a ejecutar la v4 no pisa lo que el dueño editó', async () => {
+  await q(`update ajustes set valor = '3 a 4 días hábiles' where clave = 'tiempo_diseno'`);
+  await q(`update bot_respuestas set respuesta = 'Texto mío' where clave = 'envio'`);
+  await q(`delete from bot_respuestas where clave = 'materiales'`);
+  await db.exec(V4);
+  const a = await q(`select valor from ajustes where clave = 'tiempo_diseno'`), b = await q(`select respuesta from bot_respuestas where clave = 'envio'`);
+  esperar(a[0].valor === '3 a 4 días hábiles' && b[0].respuesta === 'Texto mío', JSON.stringify([a, b]));
+});
+await ok('la página (anon) lee solo los datos públicos', async () => {
+  const r = (await como('anon', () => q(`select ajustes_publicos() as a`)))[0].a;
+  esperar(r.tiempo_diseno === '3 a 4 días hábiles' && r.precio_clasica === '1798' && !('metodos_pago' in r) && !('horas_reactivar_bot' in r), JSON.stringify(r));
+});
+for (const t of ['ajustes', 'bot_respuestas', 'wa_conversaciones', 'wa_mensajes', 'wa_bandeja'])
+  await falla('la página (anon) no puede leer ' + t, () => como('anon', () => q('select * from ' + t)), 'permission denied');
+for (const f of [`pedidos_por_whatsapp('+5215512345678')`, `wa_sin_atender()`, `wa_registrar_entrante('+5215512345678','x','SM','texto','hola')`, `wa_pasar_a_persona('+5215512345678','x')`, `precio_de('clasica')`])
+  await falla('la página (anon) no puede llamar ' + f.split('(')[0], () => como('anon', () => q('select ' + f)), 'permission denied');
+await ok('cambiar un precio cambia lo que cobra un pedido nuevo, también tras volver a ejecutar schema.sql', async () => {
+  await q(`update ajustes set valor = '1850' where clave = 'precio_clasica'`);
+  const crea = async (id) => (await como('anon', () => q(`select crear_pedido($1, 'clasica', $2::jsonb, '{}'::jsonb, null) as r`, [id, datos('FER PRECIO')])))[0].r.total;
+  esperar(await crea('22222222-0000-0000-0000-000000000001') === 1850, 'no usó el precio editado');
+  await db.exec(fs.readFileSync(RAIZ + 'schema.sql', 'utf8'));
+  esperar(await crea('33333333-0000-0000-0000-000000000001') === 1850, 'schema.sql regresó el precio fijo');
+  await db.exec(V4);
+});
+await falla('un precio mal escrito no se puede guardar', () => q(`update ajustes set valor = '$1,798' where clave = 'precio_clasica'`), 'ajustes_precio_valido');
+await falla('un producto que no existe no crea pedido', () => q(`select crear_pedido('22222222-0000-0000-0000-000000000009', 'bota', $1::jsonb, '{}'::jsonb, null)`, [datos('X Y')]), 'Producto no v');
+
+const TEL = '+5215512345678';
+const entra = async (sid, texto, tel = TEL) => (await como('service_role', () => q(`select wa_registrar_entrante($1, 'Ana', $2, 'texto', $3) as r`, [tel, sid, texto])))[0].r;
+await ok('un mensaje que entra se guarda y lo atiende el asistente', async () => {
+  const r = await entra('SM1', 'hola'); esperar(r.nuevo === true && r.modo === 'bot', JSON.stringify(r));
+});
+await ok('el mismo mensaje repetido por Twilio no entra dos veces', async () => {
+  const r = await entra('SM1', 'hola'); esperar(r.nuevo === false, JSON.stringify(r));
+  esperar((await q(`select count(*)::int n from wa_mensajes`))[0].n === 1, 'se duplicó');
+});
+await ok('wa_sin_atender encuentra el mensaje que quedó a medias', async () => {
+  esperar((await q(`select * from wa_sin_atender(60, 60)`)).length === 0, 'acaba de llegar: todavía no');
+  await q(`update wa_mensajes set creado = now() - interval '5 minutes'`);
+  esperar((await q(`select * from wa_sin_atender(60, 60)`)).length === 1, 'no lo encontró');
+});
+await ok('al pasar a una persona, el asistente se calla y queda pendiente', async () => {
+  await como('service_role', () => q(`select wa_pasar_a_persona($1, 'pide factura')`, [TEL]));
+  esperar((await q(`select * from wa_sin_atender(60, 60)`)).length === 0, 'el asistente lo volvería a contestar');
+  const r = await entra('SM2', '¿siguen ahí?'); esperar(r.modo === 'humano', JSON.stringify(r));
+  const b = (await como('service_role', () => q(`select * from wa_bandeja`)))[0];
+  esperar(b.pendiente && b.motivo === 'pide factura' && b.ventana_abierta && b.ultimo_texto === '¿siguen ahí?', JSON.stringify(b));
+});
+await ok('si nadie contesta en 12 horas, el asistente retoma y sigue pendiente', async () => {
+  await q(`update wa_conversaciones set humano_desde = now() - interval '13 hours'`);
+  const r = await entra('SM3', 'hola?'); esperar(r.modo === 'bot', JSON.stringify(r));
+  esperar((await q(`select pendiente from wa_conversaciones`))[0].pendiente === true, 'perdió el pendiente');
+});
+await ok('con horas_reactivar_bot en 0, el asistente no retoma solo', async () => {
+  await q(`update ajustes set valor = '0' where clave = 'horas_reactivar_bot'`);
+  await q(`update wa_conversaciones set modo = 'humano', humano_desde = now() - interval '90 hours'`);
+  esperar((await entra('SM4', 'hola?')).modo === 'humano', 'retomó');
+  await q(`update ajustes set valor = '12' where clave = 'horas_reactivar_bot'`);
+});
+await ok('pedidos_por_whatsapp solo da los pedidos del número que escribe, sin datos personales', async () => {
+  const r = await como('service_role', () => q(`select * from pedidos_por_whatsapp($1)`, [TEL]));
+  esperar(r.length === 5 && Object.keys(r[0]).sort().join() === 'etapa,fecha,folio,pagado,producto,total_mxn', JSON.stringify(r[0]));
+  esperar((await q(`select * from pedidos_por_whatsapp('+525512345678')`)).length === 5, 'sin el 1 no los encontró');
+  for (const t of ['+5215500000000', '+15512345678', '+345512345678', '', '5512345678'])
+    esperar((await q(`select * from pedidos_por_whatsapp($1)`, [t])).length === 0, 'mostró pedidos a ' + t);
+});
+await ok('cada etapa del pedido se traduce para el cliente', async () => {
+  const id = '44444444-0000-0000-0000-000000000001', tel = '+5213300000001';
+  await q(`select crear_pedido($1, 'sandalia', $2::jsonb, '{}'::jsonb, null)`, [id, JSON.stringify({ nombre: 'GABI ETAPAS', whatsapp: '3300000001' })]);
+  const etapa = async () => (await q(`select etapa from pedidos_por_whatsapp($1)`, [tel]))[0].etapa;
+  const vistas = [await etapa()];
+  await q(`insert into disenos (pedido, version, estado, ficha) values ($1, 1, 'requiere_revision', '{}')`, [id]); vistas.push(await etapa());
+  await q(`update disenos set estado = 'ficha_lista' where pedido = $1`, [id]); vistas.push(await etapa());
+  await q(`update pedidos set pagado = true where id = $1`, [id]); vistas.push(await etapa());
+  await q(`update disenos set estado = 'en_cola_diseno' where pedido = $1`, [id]); vistas.push(await etapa());
+  await q(`update disenos set estado = 'stl_validado' where pedido = $1`, [id]); vistas.push(await etapa());
+  for (const e of ['en_produccion', 'enviado', 'entregado', 'cancelado']) { await q(`update pedidos set estado = $2 where id = $1`, [id, e]); vistas.push(await etapa()); }
+  esperar(vistas.join() === 'esperando_pago,revision,esperando_pago,por_entrar_a_diseno,en_diseno,diseno_terminado,en_fabricacion,enviado,entregado,cancelado', vistas.join());
+});
+await ok('el servidor puede editar datos y respuestas, agregar una y borrar un chat completo', async () => {
+  await como('service_role', async () => {
+    await q(`update ajustes set valor = 'Transferencia' where clave = 'metodos_pago'`);
+    const n = await q(`insert into bot_respuestas (tema, pregunta, respuesta) values ('General', '¿Hacen mayoreo?', 'Escríbenos.') returning clave`);
+    esperar(/^r_/.test(n[0].clave), JSON.stringify(n));
+    await q(`delete from wa_conversaciones where telefono = $1`, [TEL]);
+  });
+  esperar((await q(`select count(*)::int n from wa_mensajes where telefono = $1`, [TEL]))[0].n === 0, 'quedaron mensajes');
+});
+
 console.log(`\n${pasos} correctas, ${fallos} con fallo`);
 process.exit(fallos ? 1 : 0);

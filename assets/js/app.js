@@ -177,6 +177,15 @@
     sandalia:   { name: 'Sandalia',            price: 2798, img: 'assets/img/producto-sandalia.webp' },
     bostoniana: { name: 'Bostoniana',          price: 2858, img: 'assets/img/producto-bostoniana.webp' }
   };
+  // Precios editados en Supabase (assets/js/ajustes.js). Los de arriba son el respaldo si no hay conexión.
+  (window.ORTOSTEP_AJUSTES || Promise.resolve({})).then(function (a) {
+    Object.keys(PRODUCTS).forEach(function (k) {
+      var v = Number(a['precio_' + k]);
+      if (v > 0) PRODUCTS[k].price = v;
+    });
+    $('fpPrice').textContent = priceText(S.product);
+    paintTotals();
+  });
   function priceText(p) { return money(PRODUCTS[p].price) + ' MXN · el par'; }
   function esCalzado(p) { return p === 'sandalia' || p === 'bostoniana'; }
   var STEP_NAMES = ['Tus datos', 'Tu escaneo', 'Tus fotos', 'Tu marcha en video', 'Mapa de dolor', 'Cuestionario de salud', 'Tu actividad y tu calzado', 'Tu objetivo y envío'];
@@ -1069,7 +1078,7 @@
     $('totTotal').textContent = free ? '$0 MXN' : money(p.price) + ' MXN';
     $('pagoHint').textContent = free
       ? 'Tu código cubre todo el pedido: no tienes que pagar nada.'
-      : (S.cupon && S.cupon.valid == null ? 'Si tu código es válido, tu pedido sale gratis. ' : '') + 'Al confirmar tu pedido te escribimos por WhatsApp para completar tu pago.';
+      : (S.cupon && S.cupon.valid == null ? 'Si tu código es válido, tu pedido sale gratis. ' : '') + 'Al enviar tu pedido, avísanos por WhatsApp con tu folio y te mandamos las opciones de pago.';
   }
   $('btnCupon').addEventListener('click', function () {
     var code = val('f-cupon').toUpperCase().replace(/\s+/g, '');
@@ -1300,7 +1309,7 @@
       $('doneTotal').textContent = gratis ? '$0 MXN (código ' + S.cupon.code + ')' : money(r && r.total != null ? r.total : PRODUCTS[S.product].price) + ' MXN';
       $('doneLead').textContent = gratis
         ? 'Tu pedido quedó registrado y tu código cubre el total, así que tu plantilla ya pasa a diseño. Te escribiremos por WhatsApp en cada etapa.'
-        : 'Tu pedido quedó registrado. Te escribiremos por WhatsApp para confirmar los detalles y el pago: tu plantilla se diseña en cuanto confirmemos tu pago.';
+        : 'Tu pedido quedó registrado. Toca el botón para avisarnos por WhatsApp y te mandamos las opciones de pago: tu plantilla se diseña en cuanto confirmemos tu pago.';
       if (S.cupon && S.cupon.valid && !gratis) $('doneLead').textContent += ' Tu código ya no estaba disponible, así que se registró con el precio normal; si crees que es un error, escríbenos.';
       var wa = $('doneWa');
       if (WA) wa.href = waLink('Hola, acabo de enviar mi expediente ORTOSTEP. Folio ' + $('doneFolio').textContent + ', a nombre de ' + val('f-nombre') + '.');

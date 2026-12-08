@@ -52,6 +52,32 @@ as $$
 $$;
 
 -- 4) Registrar pedido (el precio lo pone el servidor, no la página) --
+-- El precio sale de la tabla "ajustes" (schema_v4_whatsapp.sql); si aún no existe, usa estos.
+create or replace function public.precio_de(p_producto text)
+returns integer
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_valor text;
+begin
+  if p_producto is null or p_producto not in ('clasica', 'deportiva', 'sandalia', 'bostoniana') then
+    return null;
+  end if;
+  if to_regclass('public.ajustes') is not null then
+    select valor into v_valor from ajustes where clave = 'precio_' || p_producto;
+  end if;
+  return coalesce(v_valor::integer, case p_producto
+    when 'clasica'    then 1798
+    when 'deportiva'  then 1998
+    when 'sandalia'   then 2798
+    when 'bostoniana' then 2858
+  end);
+end;
+$$;
+
 create or replace function public.crear_pedido(
   p_id uuid, p_producto text, p_datos jsonb, p_archivos jsonb, p_cupon text default null
 )
@@ -73,12 +99,7 @@ begin
     return jsonb_build_object('folio', v_prev.folio, 'gratis', v_prev.gratis, 'total', v_prev.total_mxn);
   end if;
 
-  v_precio := case p_producto
-    when 'clasica'    then 1798
-    when 'deportiva'  then 1998
-    when 'sandalia'   then 2798
-    when 'bostoniana' then 2858
-  end;
+  v_precio := precio_de(p_producto);
   if v_precio is null then raise exception 'Producto no válido'; end if;
   if p_datos is null or coalesce(p_datos->>'nombre', '') = '' then raise exception 'Faltan datos'; end if;
   if pg_column_size(p_datos) > 200000 then raise exception 'Datos demasiado grandes'; end if;
@@ -117,6 +138,7 @@ end;
 $$;
 
 revoke all on function public.validar_cupon(text) from public;
+revoke all on function public.precio_de(text) from public;
 revoke all on function public.crear_pedido(uuid, text, jsonb, jsonb, text) from public;
 grant execute on function public.validar_cupon(text) to anon, authenticated;
 grant execute on function public.crear_pedido(uuid, text, jsonb, jsonb, text) to anon, authenticated;

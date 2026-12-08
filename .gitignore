@@ -9,3 +9,7 @@ worker/cache/
 worker/.env
 worker/reglas.json
 __pycache__/
+whatsapp/.venv/
+whatsapp/.env
+supabase/pruebas/node_modules/
+supabase/pruebas/package-lock.json

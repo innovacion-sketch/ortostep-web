@@ -1,0 +1,7 @@
+anthropic==2.18.0
+fastapi==0.165.2
+uvicorn==0.56.0
+httpx==0.29.0
+twilio==9.14.0
+python-multipart==0.0.34
+tzdata==2026.6

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>WhatsApp · ORTOSTEP</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+
+<main id="entrada" class="entrada" hidden>
+  <form id="formEntrar" class="tarjeta">
+    <h1>WhatsApp de ORTOSTEP</h1>
+    <label for="clave">Contraseña del panel</label>
+    <input id="clave" type="password" autocomplete="current-password" required>
+    <button class="principal" type="submit">Entrar</button>
+    <p id="errorEntrar" class="error" role="alert" hidden></p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header class="barra">
+    <strong>ORTOSTEP</strong>
+    <nav aria-label="Secciones">
+      <button data-seccion="chats" aria-current="page">Chats <span id="globo" class="globo" hidden></span></button>
+      <button data-seccion="respuestas">Respuestas</button>
+      <button data-seccion="datos">Datos</button>
+      <button data-seccion="probar">Probar</button>
+    </nav>
+    <button id="salir" class="discreto">Salir</button>
+  </header>
+
+  <p id="aviso" class="aviso" role="status" hidden></p>
+
+  <section id="s-chats" class="chats">
+    <aside>
+      <input id="buscar" type="search" placeholder="Buscar nombre o número" aria-label="Buscar chat">
+      <ul id="lista"></ul>
+      <p id="listaVacia" class="vacio" hidden>Aquí aparecerán los chats cuando alguien escriba.</p>
+    </aside>
+    <div id="conversacion" class="conversacion">
+      <p id="sinChat" class="vacio">Elige un chat para verlo.</p>
+      <div id="chat" hidden>
+        <div class="cabeza">
+          <button id="volver" class="discreto solo-movil" aria-label="Volver a la lista">‹</button>
+          <div>
+            <h2 id="cNombre"></h2>
+            <p id="cEstado"></p>
+            <p id="cPedidos"></p>
+          </div>
+          <div class="acciones">
+            <button id="aBot" title="El asistente vuelve a contestar este chat">Devolver al asistente</button>
+            <button id="aCerrar" title="Tema resuelto: lo siguiente se trata como una consulta nueva">Cerrar tema</button>
+            <button id="aBorrar" class="peligro" title="Para quien pide que borren sus datos">Borrar chat</button>
+          </div>
+        </div>
+        <div id="mensajes" class="mensajes" tabindex="0" aria-label="Mensajes"></div>
+        <form id="formResponder" class="caja">
+          <textarea id="texto" rows="2" maxlength="4000" aria-label="Tu respuesta" placeholder="Escribe tu respuesta. Al enviarla, el asistente deja de contestar este chat."></textarea>
+          <button class="principal" type="submit">Enviar</button>
+        </form>
+        <p id="cerrada" class="aviso-ventana" hidden>Pasaron más de 24 horas desde su último mensaje. WhatsApp no deja escribirle hasta que el cliente escriba de nuevo.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-respuestas" class="pagina" hidden>
+    <h1>Respuestas del asistente</h1>
+    <p class="ayuda">El asistente contesta solo con lo que está aquí y en la pestaña Datos. Los cambios se usan al momento.
+      Escribe <code>{tiempo_envio}</code> o <code>{precio_clasica}</code> para insertar un dato: así lo cambias una sola vez.</p>
+    <button id="nueva" class="principal">Agregar pregunta</button>
+    <div id="listaRespuestas"></div>
+  </section>
+
+  <section id="s-datos" class="pagina" hidden>
+    <h1>Datos del negocio</h1>
+    <p class="ayuda">Tiempos, precios y políticas. Los que dicen <em>página y WhatsApp</em> cambian en los dos lados, y el precio también cambia en los pedidos nuevos.</p>
+    <div id="listaDatos"></div>
+  </section>
+
+  <section id="s-probar" class="pagina" hidden>
+    <h1>Probar el asistente</h1>
+    <p class="ayuda">Escribe como si fueras cliente. No se manda nada por WhatsApp ni se guarda. Si preguntas por un pedido, usa uno de ejemplo.</p>
+    <div id="pruebaMensajes" class="mensajes prueba" aria-live="polite"></div>
+    <form id="formProbar" class="caja">
+      <input id="pruebaTexto" maxlength="1000" autocomplete="off" aria-label="Mensaje de prueba" placeholder="¿Cuánto tarda en llegar?">
+      <button class="principal" type="submit">Probar</button>
+      <button type="button" id="pruebaLimpiar">Empezar de nuevo</button>
+    </form>
+  </section>
+</div>
+
+<noscript>Este panel necesita JavaScript.</noscript>
+<script src="panel.js"></script>
+</body>
+</html>

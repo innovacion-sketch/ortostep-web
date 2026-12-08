@@ -1,11 +1,14 @@
 # Despliegue en el VPS (Easypanel)
 
-Son dos apps en el mismo proyecto de Easypanel, ambas desde este repositorio de GitHub (`innovacion-sketch/ortostep-web`, rama `main`).
+Son tres apps en el mismo proyecto de Easypanel, todas desde este repositorio de GitHub (`innovacion-sketch/ortostep-web`, rama `main`).
 
 | App | Qué hace | Construcción | Puerto | Dominio |
 |---|---|---|---|---|
 | `ortostep-web` | La página (sitio estático con nginx) | Ruta `/`, `Dockerfile` | 80 | `ortostep.com.mx` (con HTTPS) |
 | `ortostep-extraccion` | Programa que convierte cada pedido en ficha de diseño | Ruta `/worker`, `Dockerfile` | ninguno | ninguno |
+| `ortostep-whatsapp` | Contesta el WhatsApp y tiene el panel para editar precios, tiempos y respuestas | Ruta `/whatsapp`, `Dockerfile` | 8000 | el de Easypanel (con HTTPS) |
+
+> En el Easypanel actual los nombres quedaron distintos: la página es `ortostep` y el programa de extracción es `ortostep-web`. Funciona igual; solo no los confundas al darle Deploy.
 
 ## 1. La página
 
@@ -33,7 +36,11 @@ Son dos apps en el mismo proyecto de Easypanel, ambas desde este repositorio de 
 
 > Antes de esto, `supabase/schema_v2_disenos.sql` debe estar ejecutado en Supabase (ya lo hiciste).
 
-## 3. Actualizaciones
+## 3. El WhatsApp
+
+Ver los pasos en [whatsapp/README.md](whatsapp/README.md). Antes, ejecuta `supabase/schema_v4_whatsapp.sql` en Supabase. Usa **una sola réplica**.
+
+## 4. Actualizaciones
 
 Cada cambio que se sube a `main` se publica con **Deploy** en cada app. Para que sea automático, activa **Auto Deploy** en la pestaña Source de cada app.
 

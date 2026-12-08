@@ -162,7 +162,7 @@
                 <h3>Plantilla Clásica</h3>
                 <span class="product-tag">Para todos los días</span>
               </div>
-              <p class="price">$1,798 <small>MXN · el par</small></p>
+              <p class="price"><span data-precio="clasica">$1,798</span> <small>MXN · el par</small></p>
             </div>
             <p>Para tu día a día y tu calzado de diario: soporte y comodidad para caminar, trabajar y moverte sin pensar en tus pies.</p>
             <ul>
@@ -179,7 +179,7 @@
                 <h3>Plantilla Deportiva</h3>
                 <span class="product-tag">Para correr y entrenar</span>
               </div>
-              <p class="price">$1,998 <small>MXN · el par</small></p>
+              <p class="price"><span data-precio="deportiva">$1,998</span> <small>MXN · el par</small></p>
             </div>
             <p>Para correr y entrenar, con la amortiguación que tu actividad pide y el soporte que tu pisada necesita en cada zancada.</p>
             <ul>
@@ -196,7 +196,7 @@
                 <h3>Sandalia</h3>
                 <span class="product-tag">Dos correas con hebillas</span>
               </div>
-              <p class="price">$2,798 <small>MXN · el par</small></p>
+              <p class="price"><span data-precio="sandalia">$2,798</span> <small>MXN · el par</small></p>
             </div>
             <p>Tu plantilla personalizada en formato sandalia: impresa en 3D desde tu escaneo, con microfibra beige donde pisas y suela negra. El color de las correas lo eliges al comprar.</p>
             <div class="color-dots">
@@ -217,7 +217,7 @@
                 <h3>Bostoniana</h3>
                 <span class="product-tag">Cerrada · Una correa con hebilla</span>
               </div>
-              <p class="price">$2,858 <small>MXN · el par</small></p>
+              <p class="price"><span data-precio="bostoniana">$2,858</span> <small>MXN · el par</small></p>
             </div>
             <p>Modelo cerrado tipo Boston, con una correa y hebilla, y tu plantilla personalizada impresa en 3D: microfibra beige donde pisas y suela negra. El color del corte lo eliges al comprar.</p>
             <div class="color-dots">
@@ -364,8 +364,8 @@
         </details>
         <details class="faq-item">
           <summary>¿Cuánto tarda en llegar?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
-          <!-- AJUSTA estos tiempos a tu operación real -->
-          <div class="faq-answer"><p>Una vez que tu expediente está completo y confirmado tu pago, diseñamos y fabricamos tus plantillas en unos 5 a 7 días hábiles; el envío a tu domicilio tarda de 2 a 5 días hábiles más. Te avisamos por WhatsApp en cada etapa.</p></div>
+          <!-- Los tiempos y precios se cambian en el panel del WhatsApp (pestaña Datos) o en Supabase, tabla "ajustes" -->
+          <div class="faq-answer"><p>Una vez que tu expediente está completo y confirmado tu pago, el diseño y la fabricación tardan <span data-ajuste="tiempo_diseno">5 a 7 días hábiles</span>; el envío a tu domicilio, <span data-ajuste="tiempo_envio">2 a 5 días hábiles</span> más. Te avisamos por WhatsApp en cada etapa.</p></div>
         </details>
         <details class="faq-item">
           <summary>¿Qué pasa si mi escaneo o una foto salen mal?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
@@ -384,7 +384,7 @@
         </details>
         <details class="faq-item">
           <summary>¿Cómo pago?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
-          <div class="faq-answer"><p>Al confirmar tu pedido te escribimos por WhatsApp con tu folio y las opciones de pago. Tu plantilla entra a producción cuando el pago está confirmado.</p></div>
+          <div class="faq-answer"><p>Al enviar tu pedido recibes un folio. Avísanos por WhatsApp con el botón que aparece al final y te mandamos las opciones de pago. Tu plantilla entra a producción cuando el pago está confirmado.</p></div>
         </details>
         <details class="faq-item">
           <summary>¿Qué hacen con mis fotos y mis datos de salud?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
@@ -446,10 +446,10 @@
           <span id="fpPrice">$1,798 MXN · el par</span>
         </div>
         <div class="prod-switch" role="group" aria-label="Cambiar producto">
-          <button type="button" data-prod="clasica" aria-pressed="true">Clásica · $1,798</button>
-          <button type="button" data-prod="deportiva" aria-pressed="false">Deportiva · $1,998</button>
-          <button type="button" data-prod="sandalia" aria-pressed="false">Sandalia · $2,798</button>
-          <button type="button" data-prod="bostoniana" aria-pressed="false">Bostoniana · $2,858</button>
+          <button type="button" data-prod="clasica" aria-pressed="true">Clásica · <span data-precio="clasica">$1,798</span></button>
+          <button type="button" data-prod="deportiva" aria-pressed="false">Deportiva · <span data-precio="deportiva">$1,998</span></button>
+          <button type="button" data-prod="sandalia" aria-pressed="false">Sandalia · <span data-precio="sandalia">$2,798</span></button>
+          <button type="button" data-prod="bostoniana" aria-pressed="false">Bostoniana · <span data-precio="bostoniana">$2,858</span></button>
         </div>
       </div>
 
@@ -948,7 +948,7 @@
         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
       </div>
       <h2 tabindex="-1" id="doneTitle">¡Listo! Recibimos tu expediente</h2>
-      <p id="doneLead">Tu pedido quedó registrado. Te escribiremos por WhatsApp para confirmar los detalles y el pago: tu plantilla se diseña en cuanto confirmemos tu pago.</p>
+      <p id="doneLead">Tu pedido quedó registrado. Toca el botón para avisarnos por WhatsApp y te mandamos las opciones de pago: tu plantilla se diseña en cuanto confirmemos tu pago.</p>
       <div class="box done-card">
         <dl>
           <dt>Folio</dt><dd id="doneFolio">—</dd>
@@ -1033,6 +1033,7 @@
 <noscript><p style="position:fixed;bottom:0;left:0;right:0;margin:0;padding:12px;background:#7C1F1F;color:#fff;text-align:center;z-index:300">Para hacer tu pedido necesitas activar JavaScript en tu navegador.</p></noscript>
 
 <script src="assets/js/config.js"></script>
+<script src="assets/js/ajustes.js"></script>
 <script src="assets/js/medicion.js"></script>
 <script src="assets/js/postura.js"></script>
 <script src="assets/js/app.js"></script>

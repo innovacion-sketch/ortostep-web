@@ -2,6 +2,11 @@
   "name": "ortostep-pruebas-sql",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node probar.mjs" },
-  "devDependencies": { "@electric-sql/pglite": "0.3.14" }
+  "scripts": {
+    "test": "node probar.mjs",
+    "servidor": "node servidor_local.mjs 54399"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14"
+  }
 }

@@ -1,0 +1,102 @@
+:root{
+  --navy:#2B2D42; --teal:#0E7C7B; --teal-dark:#0A6564; --teal-pale:#EAF4F4;
+  --bg:#F4F9F9; --card:#fff; --ink:#23253A; --ink-soft:#4B4E63; --line:#DCE9E9;
+  --rojo:#B3261E; --rojo-bg:#FDECEC; --ambar-bg:#FDF6E3; --ambar-ink:#7A5208;
+  --mio:#DDF1EE; --asesor:#E4E6F5;
+}
+@media (prefers-color-scheme:dark){
+  :root{--teal:#2EA8A5; --teal-dark:#0E7C7B; --teal-pale:#1E3338; --bg:#171927; --card:#22243A; --ink:#F2F4F7; --ink-soft:#C6C9D6; --line:#333650;
+    --rojo:#F3A6A0; --rojo-bg:#3A2226; --ambar-bg:#33301C; --ambar-ink:#F1D9A0; --mio:#1E3F3E; --asesor:#32355A}
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+h1{font-size:1.35rem;margin:0 0 6px} h2{font-size:1.05rem;margin:0}
+p{margin:0}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-height:40px}
+button:hover{border-color:var(--teal)}
+button:disabled{opacity:.55;cursor:default}
+button.principal{background:var(--teal-dark);border-color:var(--teal-dark);color:#fff;font-weight:600}
+button.discreto{background:none;border-color:transparent}
+button.peligro{color:var(--rojo)}
+input,textarea{width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+textarea{resize:vertical}
+:focus-visible{outline:3px solid #2EA8A5;outline-offset:1px}
+code{background:var(--teal-pale);border-radius:5px;padding:1px 5px}
+.error{color:var(--rojo)}
+.vacio{color:var(--ink-soft);padding:28px 18px;text-align:center}
+
+.entrada{min-height:100%;display:grid;place-items:center;padding:20px}
+.tarjeta{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px;width:min(380px,100%);display:grid;gap:12px}
+
+#app{height:100%;display:flex;flex-direction:column}
+.barra{background:var(--navy);color:#fff;display:flex;align-items:center;gap:14px;padding:8px 16px;flex-wrap:wrap}
+.barra nav{display:flex;gap:4px;flex:1;flex-wrap:wrap}
+.barra button{background:none;border-color:transparent;color:#fff}
+.barra button[aria-current]{background:rgba(255,255,255,.16)}
+.globo{background:#E5484D;color:#fff;border-radius:99px;font-size:.78rem;font-weight:700;padding:1px 7px;margin-left:4px}
+.aviso{background:var(--teal-pale);padding:9px 16px;border-bottom:1px solid var(--line)}
+.aviso.mal{background:var(--rojo-bg);color:var(--rojo)}
+
+.chats{flex:1;min-height:0;display:grid;grid-template-columns:minmax(260px,340px) 1fr}
+aside{border-right:1px solid var(--line);background:var(--card);overflow:auto;padding:12px}
+#lista{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:4px}
+#lista button{width:100%;text-align:left;border-color:transparent;display:grid;gap:2px;border-left:4px solid transparent}
+#lista button[aria-current]{background:var(--teal-pale)}
+#lista button.espera{border-left-color:#E5484D;background:var(--rojo-bg)}
+#lista .fila{display:flex;justify-content:space-between;gap:8px}
+#lista .fila strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lista small{color:var(--ink-soft);white-space:nowrap}
+#lista .previa{color:var(--ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem}
+#lista .etiqueta{font-size:.8rem;font-weight:600}
+.espera .etiqueta{color:var(--rojo)}
+
+.conversacion{min-width:0;min-height:0;display:flex;flex-direction:column}
+#chat{flex:1;min-height:0;display:flex;flex-direction:column}
+.cabeza{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.cabeza>div:nth-child(2){flex:1 1 220px;min-width:0}
+.cabeza p{color:var(--ink-soft);font-size:.9rem;overflow-wrap:anywhere}
+.acciones{display:flex;gap:6px;flex-wrap:wrap}
+.mensajes{flex:1;min-height:0;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:min(560px,86%);border-radius:14px;padding:8px 12px;background:var(--card);border:1px solid var(--line);align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere}
+.m.bot,.m.asesor{align-self:flex-end;background:var(--mio);border-color:transparent}
+.m.asesor{background:var(--asesor)}
+.m.sistema{align-self:center;font-size:.9rem;color:var(--ambar-ink);background:var(--ambar-bg);border-color:transparent}
+.m small{display:block;color:var(--ink-soft);font-size:.78rem;margin-top:3px}
+.m small.error{color:var(--rojo)}
+.m img,.m video{max-width:100%;max-height:320px;border-radius:8px;display:block;margin-bottom:4px}
+.m audio{width:min(300px,100%)}
+.caja{display:flex;gap:8px;padding:12px 16px;background:var(--card);border-top:1px solid var(--line);align-items:flex-end}
+.caja button{flex:none}
+.aviso-ventana{padding:12px 16px;background:var(--ambar-bg);color:var(--ambar-ink)}
+.solo-movil{display:none}
+
+.pagina{flex:1;min-height:0;overflow:auto;padding:22px 20px 60px;width:min(860px,100%);margin:0 auto}
+.ayuda{color:var(--ink-soft);margin-bottom:16px}
+.ficha{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-top:12px;display:grid;gap:8px}
+.ficha label{font-weight:600;font-size:.92rem}
+.ficha .desc{color:var(--ink-soft);font-size:.9rem}
+.ficha .pie{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ficha .marca{font-size:.8rem;color:var(--teal)}
+.ficha.apagada{opacity:.65}
+.ficha .sin{color:var(--ambar-ink);background:var(--ambar-bg);border-radius:8px;padding:3px 9px;font-size:.85rem}
+.casilla{display:flex;gap:7px;align-items:center;font-weight:400!important}
+.casilla input{width:18px;height:18px}
+#s-probar{display:flex;flex-direction:column}
+.prueba{background:var(--card);border:1px solid var(--line);border-radius:14px 14px 0 0;min-height:220px}
+#s-probar .caja{border:1px solid var(--line);border-top:0;border-radius:0 0 14px 14px;flex-wrap:wrap}
+#s-probar .caja input{flex:1 1 220px;width:auto}
+
+@media (max-width:760px){
+  .chats{grid-template-columns:1fr}
+  aside{border-right:0}
+  .conversacion{display:none}
+  .chats.abierto aside{display:none}
+  .chats.abierto .conversacion{display:flex}
+  .solo-movil{display:block}
+  .barra{padding:6px 8px;gap:4px}
+  .barra button{padding:8px 10px}
+  .barra>strong{display:none}
+}

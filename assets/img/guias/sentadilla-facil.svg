@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="196 52 212 290" role="img" aria-label="Animación de la versión fácil: de frente, agarrada del respaldo de una silla a un lado, la persona baja la cadera como para sentarse y sube, con los dos pies en el piso">
+<style>
+.p{fill:none;stroke:#0E7C7B;stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.pf{fill:#0E7C7B;fill-opacity:.2;stroke:#0E7C7B;stroke-width:3;stroke-linejoin:round}
+.o{fill:none;stroke:#8A8FA3;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+.af{fill:#D98A0B}
+@media (prefers-color-scheme:dark){.p{stroke:#3FC1BE}.pf{fill:#3FC1BE;stroke:#3FC1BE}.o{stroke:#A4A9BD}}
+</style>
+<line x1="200" y1="333" x2="404" y2="333" class="o" style="stroke-width:2"/>
+<path d="M222 172 H262 M226 172 V330 M258 172 V330 M212 250 H262 M212 250 V330" class="o"/>
+<polyline points="326,205 324,265 324,327 312,330" class="p"><animate attributeName="points" values="326,205 324,265 324,327 312,330;326,252 316,288 324,327 312,330;326,205 324,265 324,327 312,330" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" dur="3s" repeatCount="indefinite"/></polyline>
+<polyline points="354,205 356,265 356,327 368,330" class="p"><animate attributeName="points" values="354,205 356,265 356,327 368,330;354,252 364,288 356,327 368,330;354,205 356,265 356,327 368,330" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" dur="3s" repeatCount="indefinite"/></polyline>
+<polyline points="314,114 288,150 262,174" class="p"><animate attributeName="points" values="314,114 288,150 262,174;314,158 284,178 262,174;314,114 288,150 262,174" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" dur="3s" repeatCount="indefinite"/></polyline>
+<polyline points="366,114 378,160 382,205" class="p"><animate attributeName="points" values="366,114 378,160 382,205;366,158 380,202 384,244;366,114 378,160 382,205" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" dur="3s" repeatCount="indefinite"/></polyline>
+<path d="M314,114 L366,114 L354,205 L326,205 Z" class="pf"><animate attributeName="d" values="M314,114 L366,114 L354,205 L326,205 Z;M314,158 L366,158 L354,252 L326,252 Z;M314,114 L366,114 L354,205 L326,205 Z" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" dur="3s" repeatCount="indefinite"/></path>
+<circle cx="340" cy="84" r="20" class="pf"><animate attributeName="cy" values="84;128;84" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" dur="3s" repeatCount="indefinite"/></circle>
+<g>
+  <animate attributeName="opacity" values="1;1;.15;.15;1" keyTimes="0;0.45;0.5;0.95;1" dur="3s" repeatCount="indefinite"/>
+  <rect x="395" y="196" width="5" height="40" rx="2" class="af"/>
+  <polygon points="397.5,252 388,234 407,234" class="af"/>
+</g>
+</svg>

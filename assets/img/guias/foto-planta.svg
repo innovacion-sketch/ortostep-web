@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" role="img" aria-label="Foto de la planta del pie completa, del talón a los dedos, llenando la pantalla">
+<style>
+.a{fill:none;stroke:#D98A0B;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.telo{fill:none;stroke:#2B2D42;stroke-width:4}
+.piel{fill:#E9B99A;stroke:#B07A5A;stroke-width:1.5;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){.telo{stroke:#E6E8EF}}
+</style>
+<rect x="74" y="3" width="92" height="144" rx="14" class="telo"/>
+<circle cx="105" cy="33" r="6" class="piel"/><circle cx="116" cy="29" r="5" class="piel"/><circle cx="126" cy="29" r="4.5" class="piel"/><circle cx="134" cy="32" r="4" class="piel"/><circle cx="140" cy="37" r="3.5" class="piel"/>
+<path d="M120 136 C106 136 100 126 100 112 C100 96 97 84 98 70 C99 54 104 42 116 40 C132 38 141 46 141 60 C141 74 137 86 138 102 C139 122 134 136 120 136 Z" class="piel"/>
+<path d="M90 36 V22 H104 M136 22 H150 V36 M150 128 V142 H136 M104 142 H90 V128" class="a">
+  <animate attributeName="opacity" values=".25;1;.25" dur="1.6s" repeatCount="indefinite"/>
+</path>
+<rect x="76" y="5" width="88" height="140" rx="12" fill="#fff" opacity="0">
+  <animate attributeName="opacity" values="0;0;.8;0;0" keyTimes="0;0.7;0.74;0.85;1" dur="3.2s" repeatCount="indefinite"/>
+</rect>
+</svg>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 165" role="img" aria-label="Animación de lo que ve la cámara: la persona camina de perfil de un lado al otro del cuadro, da la vuelta y regresa">
+<style>
+.p{fill:none;stroke:#0E7C7B;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.pf{fill:#0E7C7B;fill-opacity:.18;stroke:#0E7C7B;stroke-width:3}
+.o{fill:none;stroke:#8A8FA3;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.marco{fill:none;stroke:#8A8FA3;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){.p{stroke:#3FC1BE}.pf{fill:#3FC1BE;stroke:#3FC1BE}.o{stroke:#A4A9BD}.marco{stroke:#A4A9BD}}
+</style>
+<path d="M10 30 V10 H30 M290 10 H310 V30 M310 135 V155 H290 M30 155 H10 V135" class="marco"/>
+<circle cx="30" cy="30" r="5" fill="#E5484D"><animate attributeName="opacity" values="1;.2;1" dur="1.2s" repeatCount="indefinite"/></circle>
+<line x1="20" y1="146" x2="300" y2="146" class="o"/>
+<g>
+  <animateTransform attributeName="transform" type="translate" values="48 146;272 146;272 146;48 146;48 146" keyTimes="0;0.45;0.5;0.95;1" dur="9s" repeatCount="indefinite"/>
+  <g>
+    <animateTransform attributeName="transform" type="scale" values="-1 1;1 1" keyTimes="0;0.5" calcMode="discrete" dur="9s" repeatCount="indefinite"/>
+    <circle cx="0" cy="-104" r="10" class="pf"/>
+    <line x1="0" y1="-92" x2="0" y2="-52" class="p"/>
+    <polyline points="0,-86 7,-60" class="p"><animate attributeName="points" values="0,-86 7,-60;0,-86 -8,-60;0,-86 7,-60" dur="1s" repeatCount="indefinite"/></polyline>
+    <polyline points="0,-86 -8,-60" class="p"><animate attributeName="points" values="0,-86 -8,-60;0,-86 7,-60;0,-86 -8,-60" dur="1s" repeatCount="indefinite"/></polyline>
+    <polyline points="0,-52 -9,-28 -15,-3 -23,-1" class="p"><animate attributeName="points" values="0,-52 -9,-28 -15,-3 -23,-1;0,-52 -1,-27 0,-3 -8,-1;0,-52 5,-27 11,-5 3,0;0,-52 -1,-27 0,-3 -8,-1;0,-52 -9,-28 -15,-3 -23,-1" dur="1s" repeatCount="indefinite"/></polyline>
+    <polyline points="0,-52 5,-27 11,-5 3,0" class="p"><animate attributeName="points" values="0,-52 5,-27 11,-5 3,0;0,-52 -1,-27 0,-3 -8,-1;0,-52 -9,-28 -15,-3 -23,-1;0,-52 -1,-27 0,-3 -8,-1;0,-52 5,-27 11,-5 3,0" dur="1s" repeatCount="indefinite"/></polyline>
+  </g>
+</g>
+</svg>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" role="img" aria-label="Animación: el pie queda quieto sobre la hoja y el celular le da una vuelta completa alrededor, siempre apuntando al pie">
+<style>
+.d{fill:none;stroke:#8A8FA3;stroke-width:1.5;stroke-dasharray:4 4}
+.tel{fill:#2B2D42}.lente{fill:#3FC1BE}
+.piel{fill:#E9B99A;stroke:#B07A5A;stroke-width:1.5;stroke-linejoin:round}
+.hoja{fill:#fff;stroke:#C9D6D6;stroke-width:2}
+@media (prefers-color-scheme:dark){.tel{fill:#E6E8EF}.d{stroke:#A4A9BD}}
+</style>
+<ellipse cx="120" cy="90" rx="98" ry="72" class="d"/>
+<rect x="82" y="38" width="76" height="104" class="hoja"/>
+<circle cx="110" cy="49" r="5.5" class="piel"/><circle cx="119" cy="45" r="4.3" class="piel"/><circle cx="126" cy="46" r="3.8" class="piel"/><circle cx="132" cy="49" r="3.3" class="piel"/><circle cx="137" cy="54" r="2.9" class="piel"/>
+<path d="M120 133 C109 133 103 126 103 114 C103 100 106 90 105 76 C104 64 104 56 108 52 C112 48 128 47 133 52 C137 57 137 68 136 80 C135 94 137 104 137 116 C137 127 131 133 120 133 Z" class="piel"/>
+<g>
+  <animateMotion dur="7s" repeatCount="indefinite" rotate="auto" path="M218,90 A98,72 0 1,0 22,90 A98,72 0 1,0 218,90"/>
+  <polygon points="0,-7 -18,-46 18,-46" fill="#D98A0B" fill-opacity=".25"/>
+  <rect x="-12" y="-6" width="24" height="12" rx="3" class="tel"/>
+  <circle cx="0" cy="-3.5" r="2" class="lente"/>
+</g>
+</svg>

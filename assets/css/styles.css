@@ -429,6 +429,16 @@ body.flow-open{overflow:hidden}
 .chip{min-height:44px;padding:9px 15px;border-radius:999px;border:2px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;font-size:.9rem;cursor:pointer}
 .chip[aria-pressed="true"]{border-color:var(--teal);background:var(--teal);color:#fff}
 .chip-none[aria-pressed="true"]{border-color:var(--navy);background:var(--navy)}
+/* Guías animadas de cómo hacer cada captura (assets/img/guias) */
+.guia{margin:0 0 18px;text-align:center}
+.guia img{display:block;width:100%;max-width:400px;height:auto;margin:0 auto;background:var(--bg-soft);border:1px solid var(--line);border-radius:16px;padding:10px}
+.guia figcaption{margin-top:8px;font-size:.92rem;color:var(--ink-soft);font-weight:700}
+.guia-img{display:block;width:100%;max-width:320px;height:auto;margin:0 auto;background:var(--bg-soft);border-radius:12px;padding:6px}
+.guia-img.espejo{transform:scaleX(-1)}
+.guia-par{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.guia-par figure{margin:0;text-align:center}
+.guia-par img{display:block;width:100%;height:auto;background:var(--bg-soft);border-radius:12px;padding:6px}
+.guia-par figcaption{margin-top:4px;font-size:.85rem;font-weight:700;color:var(--ink-soft)}
 /* Prueba de movimiento opcional (paso 4) */
 .upload-card .opcional{font-size:.8rem;font-weight:700;color:var(--ink-soft)}
 .upload-card p.sin-estirar{flex:0 0 auto}
@@ -528,13 +538,6 @@ mark.pendiente{background:#FFE58F;color:#3A2E00;padding:0 4px;border-radius:4px}
 .measure-guide{display:grid;gap:16px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px;box-shadow:var(--shadow)}
 @media(min-width:700px){ .measure-guide{grid-template-columns:200px 1fr} }
 .measure-svg{width:100%;max-width:220px;margin:0 auto}
-.ms-wall{fill:var(--ink-soft);opacity:.35}
-.ms-sheet{fill:#fff;stroke:var(--line);stroke-width:2}
-.ms-foot{fill:#E9B99A;stroke:#B07A5A;stroke-width:1.5}
-.ms-dim{stroke:var(--teal);stroke-width:2;stroke-dasharray:4 3}
-.ms-cam{fill:var(--teal)}
-.ms-label{font:700 11px Manrope,sans-serif;fill:var(--ink-soft)}
-.ms-label-w{font:800 9px Manrope,sans-serif;fill:var(--bg);letter-spacing:.1em}
 .measure-steps{margin:0;padding-left:20px;display:grid;gap:8px;color:var(--ink-soft);font-size:.95rem}
 .measure-steps strong{color:var(--ink)}
 .measure-card .mcanvas{width:100%;border-radius:12px;border:1px solid var(--line);background:#000}

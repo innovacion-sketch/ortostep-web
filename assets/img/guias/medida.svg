@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 170" role="img" aria-label="Animación: el talón se apoya contra la pared, todo el pie dentro de la hoja, y se toma la foto desde arriba">
+<style>
+.a{fill:none;stroke:#D98A0B;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.dim{stroke:#0E7C7B;stroke-width:2;stroke-dasharray:4 3}
+.tel{fill:#2B2D42}.lente{fill:#3FC1BE}
+.piel{fill:#E9B99A;stroke:#B07A5A;stroke-width:1.5;stroke-linejoin:round}
+.hoja{fill:#fff;stroke:#C9D6D6;stroke-width:2}
+.t{font:700 11px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#4B4E63}
+@media (prefers-color-scheme:dark){.tel{fill:#E6E8EF}.t{fill:#C6C9D6}.dim{stroke:#3FC1BE}}
+</style>
+<rect x="0" y="0" width="220" height="16" fill="#8A8FA3" fill-opacity=".35"/>
+<text x="110" y="12" text-anchor="middle" class="t" style="font-size:10px">PARED</text>
+<rect x="62" y="16" width="96" height="136" class="hoja"/>
+<g>
+  <animateTransform attributeName="transform" type="translate" values="0 50;0 0;0 0;0 50" keyTimes="0;0.3;0.9;1" calcMode="spline" keySplines="0.3 0 0.3 1;0 0 1 1;0.5 0 1 1" dur="5s" repeatCount="indefinite"/>
+  <circle cx="125" cy="139" r="6" class="piel"/><circle cx="115" cy="142" r="4.6" class="piel"/><circle cx="107" cy="141" r="4.1" class="piel"/><circle cx="100" cy="138" r="3.6" class="piel"/><circle cx="95" cy="134" r="3.1" class="piel"/>
+  <path d="M110 17 C99 17 93 25 93 38 C93 55 96 68 94 84 C92 98 89 108 91 120 C93 130 101 134 112 134 C125 134 133 129 133 118 C133 105 129 92 129 77 C129 62 127 49 127 37 C127 24 121 17 110 17 Z" class="piel"/>
+</g>
+<g opacity="0">
+  <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.36;0.44;0.9;1" dur="5s" repeatCount="indefinite"/>
+  <path d="M56 26 V10 H72 M148 10 H164 V26 M164 142 V158 H148 M72 158 H56 V142" class="a"/>
+  <line x1="180" y1="17" x2="180" y2="145" class="dim"/>
+  <text x="185" y="86" class="t">largo</text>
+</g>
+<rect x="22" y="98" width="24" height="40" rx="5" class="tel"/>
+<circle cx="34" cy="106" r="3" class="lente"/>
+<text x="34" y="153" text-anchor="middle" class="t">desde</text>
+<text x="34" y="166" text-anchor="middle" class="t">arriba</text>
+<rect x="0" y="0" width="220" height="170" fill="#fff" opacity="0">
+  <animate attributeName="opacity" values="0;0;.75;0;0" keyTimes="0;0.6;0.63;0.72;1" dur="5s" repeatCount="indefinite"/>
+</rect>
+</svg>

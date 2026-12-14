@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" role="img" aria-label="Foto del lado interno del pie, de pie, con el celular a la altura del piso para ver el arco">
+<style>
+.a{fill:none;stroke:#D98A0B;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.o{fill:none;stroke:#8A8FA3;stroke-width:3;stroke-linecap:round}
+.tel{fill:#2B2D42}.lente{fill:#3FC1BE}
+.piel{fill:#E9B99A;stroke:#B07A5A;stroke-width:1.5;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){.o{stroke:#A4A9BD}.tel{fill:#E6E8EF}}
+</style>
+<line x1="12" y1="129" x2="228" y2="129" class="o"/>
+<path d="M84 8 L86 70 C88 84 96 92 112 98 C140 106 172 110 196 114 C206 116 208 126 200 128 L172 128 C160 128 156 121 148 118 C130 113 112 114 100 120 C92 126 84 128 74 128 C60 128 56 118 58 104 C60 92 66 80 66 70 L64 8 Z" class="piel"/>
+<path d="M100 128 C112 120 130 115 148 119 C158 122 164 126 172 128 Z" fill="#D98A0B" fill-opacity=".5">
+  <animate attributeName="fill-opacity" values=".2;.65;.2" dur="1.6s" repeatCount="indefinite"/>
+</path>
+<rect x="18" y="100" width="15" height="28" rx="3" class="tel"/>
+<circle cx="25.5" cy="106" r="2.2" class="lente"/>
+<path d="M44 60 V48 H56 M200 48 H212 V60 M212 128 V140 H200 M56 140 H44 V128" class="a">
+  <animate attributeName="opacity" values=".25;1;.25" dur="1.6s" repeatCount="indefinite"/>
+</path>
+</svg>

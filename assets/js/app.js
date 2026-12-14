@@ -195,13 +195,13 @@
   };
   var CUANDO = ['Al despertar', 'Al caminar', 'Al correr', 'Al estar de pie mucho tiempo', 'Al final del día'];
   var PHOTOS = [
-    { key: 'planta', title: '1. La planta de tu pie', label: 'planta', text: 'Siéntate, cruza un pie sobre la rodilla contraria y fotografía su planta completa, del talón a los dedos, llenando la pantalla. Una sola foto: del pie que más te molesta o el que salga más claro.' },
-    { key: 'talon-der', title: '2. Talón derecho, desde atrás', label: 'talón derecho', text: 'De pie, con el peso repartido en ambos pies, fotografía tu talón derecho desde atrás, con el celular a la altura del piso. Así vemos la alineación de tu tobillo.' },
-    { key: 'talon-izq', title: '3. Talón izquierdo, desde atrás', label: 'talón izquierdo', text: 'Igual que la anterior, ahora con tu talón izquierdo: de pie, desde atrás y con el celular a la altura del piso.' },
-    { key: 'lateral-der', title: '4. Lado interno del pie derecho', label: 'lateral derecho', text: 'De pie, fotografía el lado interno de tu pie derecho (donde está el arco) con el celular a la altura del piso. Así medimos tu arco con tu peso encima.' },
-    { key: 'lateral-izq', title: '5. Lado interno del pie izquierdo', label: 'lateral izquierdo', text: 'Igual que la anterior, ahora con el lado interno de tu pie izquierdo.' },
-    { key: 'desgaste-der', title: '6. Suela de tu zapato derecho', label: 'suela derecha', text: 'Voltea el zapato derecho que más usas y fotografía su suela completa. El desgaste nos dice cómo cargas tu peso al caminar.' },
-    { key: 'desgaste-izq', title: '7. Suela de tu zapato izquierdo', label: 'suela izquierda', text: 'Igual que la anterior, con el zapato izquierdo del mismo par.' }
+    { key: 'planta', guia: 'foto-planta', title: '1. La planta de tu pie', label: 'planta', text: 'Siéntate, cruza un pie sobre la rodilla contraria y fotografía su planta completa, del talón a los dedos, llenando la pantalla. Una sola foto: del pie que más te molesta o el que salga más claro.' },
+    { key: 'talon-der', guia: 'foto-talon', title: '2. Talón derecho, desde atrás', label: 'talón derecho', text: 'De pie, con el peso repartido en ambos pies, fotografía tu talón derecho desde atrás, con el celular a la altura del piso. Así vemos la alineación de tu tobillo.' },
+    { key: 'talon-izq', guia: 'foto-talon', espejo: true, title: '3. Talón izquierdo, desde atrás', label: 'talón izquierdo', text: 'Igual que la anterior, ahora con tu talón izquierdo: de pie, desde atrás y con el celular a la altura del piso.' },
+    { key: 'lateral-der', guia: 'foto-lateral', espejo: true, title: '4. Lado interno del pie derecho', label: 'lateral derecho', text: 'De pie, fotografía el lado interno de tu pie derecho (donde está el arco) con el celular a la altura del piso. Así medimos tu arco con tu peso encima.' },
+    { key: 'lateral-izq', guia: 'foto-lateral', title: '5. Lado interno del pie izquierdo', label: 'lateral izquierdo', text: 'Igual que la anterior, ahora con el lado interno de tu pie izquierdo.' },
+    { key: 'desgaste-der', guia: 'foto-suela', title: '6. Suela de tu zapato derecho', label: 'suela derecha', text: 'Voltea el zapato derecho que más usas y fotografía su suela completa. El desgaste nos dice cómo cargas tu peso al caminar.' },
+    { key: 'desgaste-izq', guia: 'foto-suela', espejo: true, title: '7. Suela de tu zapato izquierdo', label: 'suela izquierda', text: 'Igual que la anterior, con el zapato izquierdo del mismo par.' }
   ];
   var RULES = {
     'scan-derecho':   { type: 'video', min: 10, max: 90,  label: 'Escaneo del pie derecho' },
@@ -236,6 +236,7 @@
   $('photoGrid').innerHTML = PHOTOS.map(function (p) {
     return '<div class="upload-card" data-key="' + p.key + '">' +
       '<h3>' + p.title + ' <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>' +
+      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261214" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
       '<p>' + p.text + '</p>' +
       '<img class="uprev" alt="Vista previa: ' + p.label + '" />' +
       '<label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Tomar o subir foto<input type="file" accept="image/*" data-file="' + p.key + '" /></label>' +

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" role="img" aria-label="Foto de la suela completa del zapato, volteado; las zonas gastadas muestran cómo cargas tu peso">
+<style>
+.telo{fill:none;stroke:#2B2D42;stroke-width:4}
+.suela{fill:#5B5F73;stroke:#3D4052;stroke-width:2}
+.rayas{fill:none;stroke:#8A8FA3;stroke-width:2.5;stroke-linecap:round}
+@media (prefers-color-scheme:dark){.telo{stroke:#E6E8EF}.suela{fill:#6B7085;stroke:#9EA3B8}}
+</style>
+<rect x="74" y="3" width="92" height="144" rx="14" class="telo"/>
+<path d="M120 140 C103 140 97 129 97 113 C97 97 93 85 94 67 C95 40 103 16 122 14 C142 12 148 34 147 56 C146 76 142 90 143 108 C144 128 137 140 120 140 Z" class="suela"/>
+<path d="M104 30 H138 M100 42 H143 M99 54 H144 M99 66 H143 M101 78 H141 M103 112 H139 M103 124 H137" class="rayas"/>
+<ellipse cx="108" cy="124" rx="10" ry="9" fill="#F0A93A" fill-opacity=".8">
+  <animate attributeName="fill-opacity" values=".35;.9;.35" dur="1.8s" repeatCount="indefinite"/>
+</ellipse>
+<ellipse cx="131" cy="48" rx="11" ry="9" fill="#F0A93A" fill-opacity=".8">
+  <animate attributeName="fill-opacity" values=".35;.9;.35" dur="1.8s" begin="0.5s" repeatCount="indefinite"/>
+</ellipse>
+</svg>

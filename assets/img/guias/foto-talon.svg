@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" role="img" aria-label="Foto del talón desde atrás, de pie, con el celular a la altura del piso">
+<style>
+.a{fill:none;stroke:#D98A0B;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.eje{fill:none;stroke:#D98A0B;stroke-width:2;stroke-dasharray:5 4}
+.o{fill:none;stroke:#8A8FA3;stroke-width:3;stroke-linecap:round}
+.of{fill:#8A8FA3;fill-opacity:.22;stroke:#8A8FA3;stroke-width:1.5}
+.piel{fill:#E9B99A;stroke:#B07A5A;stroke-width:1.5;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){.o{stroke:#A4A9BD}.of{fill:#A4A9BD;stroke:#A4A9BD}}
+</style>
+<line x1="14" y1="134" x2="226" y2="134" class="o"/>
+<path d="M82 6 C80 40 84 72 86 98 C87 110 82 118 82 124 C82 131 88 133 94 133 C100 133 104 131 104 124 C104 118 98 110 98 98 C100 72 104 40 102 6 Z" class="of"/>
+<path d="M138 6 C136 40 140 72 142 98 C143 110 138 118 138 124 C138 131 144 133 150 133 C156 133 160 131 160 124 C160 118 154 110 154 98 C156 72 160 40 158 6 Z" class="piel"/>
+<line x1="148" y1="24" x2="149" y2="133" class="eje">
+  <animate attributeName="stroke-dashoffset" values="0;-18" dur="1.2s" repeatCount="indefinite"/>
+</line>
+<path d="M126 74 V62 H138 M160 62 H172 V74 M172 126 V138 H160 M138 138 H126 V126" class="a">
+  <animate attributeName="opacity" values=".25;1;.25" dur="1.6s" repeatCount="indefinite"/>
+</path>
+</svg>

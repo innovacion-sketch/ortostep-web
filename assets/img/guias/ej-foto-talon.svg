@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" role="img" aria-label="Animación: la persona de pie y quien le ayuda, agachado atrás, baja el celular a la altura del piso y fotografía el talón desde atrás">
+<style>
+.p{fill:none;stroke:#0E7C7B;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.pf{fill:#0E7C7B;fill-opacity:.18;stroke:#0E7C7B;stroke-width:3}
+.h{fill:none;stroke:#8A8FA3;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.hf{fill:#8A8FA3;fill-opacity:.18;stroke:#8A8FA3;stroke-width:3}
+.o{fill:none;stroke:#8A8FA3;stroke-width:3;stroke-linecap:round}
+.cono{fill:#D98A0B;fill-opacity:.14;stroke:#D98A0B;stroke-opacity:.55;stroke-dasharray:4 4}
+.tel{fill:#2B2D42}.lente{fill:#3FC1BE}
+@media (prefers-color-scheme:dark){.p{stroke:#3FC1BE}.pf{fill:#3FC1BE;stroke:#3FC1BE}.h{stroke:#A4A9BD}.hf{fill:#A4A9BD;stroke:#A4A9BD}.o{stroke:#A4A9BD}.tel{fill:#E6E8EF}}
+</style>
+<line x1="10" y1="168" x2="230" y2="168" class="o"/>
+<circle cx="70" cy="26" r="11" class="pf"/>
+<line x1="70" y1="38" x2="70" y2="98" class="p"/>
+<polyline points="70,46 60,70 62,94" class="p"/>
+<polyline points="70,98 73,132 76,163 60,165" class="p"/>
+<polyline points="70,98 69,132 71,163 55,165" class="p"/>
+<ellipse cx="78" cy="162" rx="6" ry="5" fill="#D98A0B" fill-opacity=".5">
+  <animate attributeName="fill-opacity" values=".2;.7;.2" dur="1.6s" repeatCount="indefinite"/>
+</ellipse>
+<circle cx="180" cy="86" r="10" class="hf"/>
+<line x1="186" y1="98" x2="200" y2="138" class="h"/>
+<polyline points="200,138 176,128 186,164 174,166" class="h"/>
+<polyline points="188,104 170,110 156,120" class="h">
+  <animate attributeName="points" values="188,104 170,110 156,120;188,104 168,126 152,150;188,104 168,126 152,150" keyTimes="0;0.3;1" calcMode="spline" keySplines="0.3 0 0.3 1;0 0 1 1" dur="5s" repeatCount="indefinite"/>
+</polyline>
+<polygon points="138,154 86,132 86,168" class="cono" opacity="0">
+  <animate attributeName="opacity" values="0;0;1;.5;1;.5" keyTimes="0;0.32;0.4;0.55;0.7;1" dur="5s" repeatCount="indefinite"/>
+</polygon>
+<g>
+  <animateTransform attributeName="transform" type="translate" values="4 -30;0 0;0 0" keyTimes="0;0.3;1" calcMode="spline" keySplines="0.3 0 0.3 1;0 0 1 1" dur="5s" repeatCount="indefinite"/>
+  <rect x="138" y="142" width="13" height="24" rx="3" class="tel"/>
+  <circle cx="141" cy="148" r="2" class="lente"/>
+</g>
+<rect x="0" y="0" width="240" height="180" fill="#fff" opacity="0">
+  <animate attributeName="opacity" values="0;0;.7;0;0" keyTimes="0;0.7;0.73;0.82;1" dur="5s" repeatCount="indefinite"/>
+</rect>
+</svg>

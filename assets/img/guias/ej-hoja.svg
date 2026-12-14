@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" role="img" aria-label="Animación: una hoja blanca se pone en el piso, lejos de la pared">
+<style>
+.hoja{fill:#fff;stroke:#C9D6D6;stroke-width:2}
+.a{fill:none;stroke:#D98A0B;stroke-width:2.5;stroke-linecap:round}
+.af{fill:#D98A0B}
+.t{font:700 10px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#4B4E63}
+@media (prefers-color-scheme:dark){.t{fill:#C6C9D6}}
+</style>
+<rect x="0" y="0" width="240" height="16" fill="#8A8FA3" fill-opacity=".35"/>
+<text x="120" y="12" text-anchor="middle" class="t">PARED</text>
+<g transform="translate(120 116)">
+  <rect x="-35" y="-49" width="76" height="104" fill="#2B2D42" opacity="0">
+    <animate attributeName="opacity" values="0;0;.18;.18" keyTimes="0;0.25;0.35;1" dur="5s" repeatCount="indefinite"/>
+  </rect>
+  <g>
+    <animateTransform attributeName="transform" type="scale" values="1.45;1;1" keyTimes="0;0.35;1" calcMode="spline" keySplines="0.3 0 0.3 1;0 0 1 1" dur="5s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1" keyTimes="0;0.15;1" dur="5s" repeatCount="indefinite"/>
+    <rect x="-38" y="-52" width="76" height="104" class="hoja"/>
+  </g>
+</g>
+<g opacity="0">
+  <animate attributeName="opacity" values="0;0;1;.35;1;.35;1" keyTimes="0;0.42;0.5;0.62;0.74;0.86;1" dur="5s" repeatCount="indefinite"/>
+  <line x1="120" y1="26" x2="120" y2="54" class="a"/>
+  <polygon points="120,20 115,28 125,28" class="af"/><polygon points="120,60 115,52 125,52" class="af"/>
+</g>
+</svg>

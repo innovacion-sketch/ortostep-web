@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" role="img" aria-label="Animación: sentada, con un pie cruzado sobre la otra rodilla, la persona acerca el celular y toma la foto de la planta del pie">
+<style>
+.p{fill:none;stroke:#0E7C7B;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.pf{fill:#0E7C7B;fill-opacity:.18;stroke:#0E7C7B;stroke-width:3}
+.o{fill:none;stroke:#8A8FA3;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.a{fill:none;stroke:#D98A0B;stroke-width:3;stroke-linecap:round}
+.cono{fill:#D98A0B;fill-opacity:.14;stroke:#D98A0B;stroke-opacity:.55;stroke-dasharray:4 4}
+.tel{fill:#2B2D42}.lente{fill:#3FC1BE}
+.piel{fill:#E9B99A;stroke:#B07A5A;stroke-width:1.5;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){.p{stroke:#3FC1BE}.pf{fill:#3FC1BE;stroke:#3FC1BE}.o{stroke:#A4A9BD}.tel{fill:#E6E8EF}}
+</style>
+<line x1="10" y1="172" x2="230" y2="172" class="o"/>
+<path d="M92 120 V60 H148 V120 M84 120 H156 M90 120 V172 M150 120 V172" class="o"/>
+<circle cx="120" cy="38" r="11" class="pf"/>
+<line x1="120" y1="50" x2="120" y2="114" class="p"/>
+<line x1="110" y1="116" x2="130" y2="116" class="p"/>
+<polyline points="130,116 136,124 138,164 146,168" class="p"/>
+<polyline points="110,116 80,106 134,116" class="p"/>
+<polyline points="120,62 100,86 84,104" class="p"/>
+<path d="M136 118 C134 110 138 102 143 96 C146 92 152 91 155 95 C158 100 156 110 153 118 C151 125 145 128 140 126 C138 125 137 122 136 118 Z" class="piel"/>
+<circle cx="144" cy="91" r="3.4" class="piel"/><circle cx="149.5" cy="88.5" r="2.8" class="piel"/><circle cx="154.5" cy="89" r="2.4" class="piel"/><circle cx="158" cy="92" r="2" class="piel"/>
+<path d="M157 97 C158 106 155 115 152 122" class="a">
+  <animate attributeName="opacity" values=".3;1;.3" dur="1.6s" repeatCount="indefinite"/>
+</path>
+<polyline points="120,62 168,60 204,72" class="p">
+  <animate attributeName="points" values="120,62 168,60 204,72;120,62 154,72 178,92;120,62 154,72 178,92" keyTimes="0;0.3;1" calcMode="spline" keySplines="0.3 0 0.3 1;0 0 1 1" dur="5s" repeatCount="indefinite"/>
+</polyline>
+<polygon points="178,100 160,84 160,128" class="cono" opacity="0">
+  <animate attributeName="opacity" values="0;0;1;.5;1;.5" keyTimes="0;0.32;0.4;0.55;0.7;1" dur="5s" repeatCount="indefinite"/>
+</polygon>
+<g>
+  <animateTransform attributeName="transform" type="translate" values="26 -20;0 0;0 0" keyTimes="0;0.3;1" calcMode="spline" keySplines="0.3 0 0.3 1;0 0 1 1" dur="5s" repeatCount="indefinite"/>
+  <rect x="178" y="86" width="13" height="26" rx="3" class="tel"/>
+  <circle cx="181" cy="92" r="2" class="lente"/>
+</g>
+<rect x="0" y="0" width="240" height="180" fill="#fff" opacity="0">
+  <animate attributeName="opacity" values="0;0;.7;0;0" keyTimes="0;0.7;0.73;0.82;1" dur="5s" repeatCount="indefinite"/>
+</rect>
+</svg>

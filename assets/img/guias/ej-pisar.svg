@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" role="img" aria-label="Animación: un pie descalzo se apoya sobre la hoja con el peso normal; el otro pie queda en el piso">
+<style>
+.piel{fill:#E9B99A;stroke:#B07A5A;stroke-width:1.5;stroke-linejoin:round}
+.of{fill:#8A8FA3;fill-opacity:.22;stroke:#8A8FA3;stroke-width:1.5;stroke-linejoin:round}
+.hoja{fill:#fff;stroke:#C9D6D6;stroke-width:2}
+@media (prefers-color-scheme:dark){.of{fill:#A4A9BD;stroke:#A4A9BD}}
+</style>
+<defs>
+<g id="pie">
+<circle cx="110" cy="49" r="5.5"/><circle cx="119" cy="45" r="4.3"/><circle cx="126" cy="46" r="3.8"/><circle cx="132" cy="49" r="3.3"/><circle cx="137" cy="54" r="2.9"/>
+<path d="M120 133 C109 133 103 126 103 114 C103 100 106 90 105 76 C104 64 104 56 108 52 C112 48 128 47 133 52 C137 57 137 68 136 80 C135 94 137 104 137 116 C137 127 131 133 120 133 Z"/>
+</g>
+</defs>
+<rect x="82" y="38" width="76" height="104" class="hoja"/>
+<g>
+  <animateTransform attributeName="transform" type="translate" values="0 150;0 0;0 0" keyTimes="0;0.38;1" calcMode="spline" keySplines="0.3 0 0.3 1;0 0 1 1" dur="5s" repeatCount="indefinite"/>
+  <use href="#pie" class="of" transform="translate(172 8) scale(-1 1)"/>
+  <use href="#pie" class="piel"/>
+</g>
+<g fill="#D98A0B" fill-opacity="0">
+  <animate attributeName="fill-opacity" values="0;0;.5;.15;.5;.15" keyTimes="0;0.42;0.55;0.7;0.85;1" dur="5s" repeatCount="indefinite"/>
+  <ellipse cx="120" cy="119" rx="11" ry="9"/>
+  <ellipse cx="121" cy="63" rx="13" ry="8"/>
+</g>
+</svg>

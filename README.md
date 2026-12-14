@@ -16,7 +16,6 @@ assets/js/app.js        Lógica: revisión de capturas, guardado, envío
 assets/js/medicion.js   Mide el pie en la foto sobre la hoja (carta o A4, en el navegador)
 assets/js/postura.js    Revisa con MediaPipe que en los videos se vean el cuerpo y los pies
 assets/img/             Imágenes
-videos/                 Videos de ejemplo (ver videos/LEEME.md)
 supabase/schema.sql     Base de datos: pedidos, archivos y códigos
 supabase/schema_v2_disenos.sql   Tabla y bucket de fichas de diseño
 worker/                 Programa de extracción (computadora del taller): métricas de marcha,
@@ -61,7 +60,6 @@ En ningún modo los códigos aparecen en el código de la página.
 
 ## Antes de publicar: pendientes
 
-- [ ] Sube los 4 videos de ejemplo a `videos/` (ver `videos/LEEME.md`).
 - [ ] Completa lo marcado en amarillo en `aviso-privacidad.html` y `terminos.html` (razón social, domicilio, RFC, plazos) y pide a un abogado que los revise.
 - [ ] Ejecuta `supabase/schema_v4_whatsapp.sql`. Desde ahí, los precios y tiempos se cambian en el panel de WhatsApp (pestaña Datos), no en el código.
 - [ ] Despliega el WhatsApp y conecta el número en Twilio (ver whatsapp/README.md).

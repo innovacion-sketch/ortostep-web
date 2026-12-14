@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="196 52 212 290" role="img" aria-label="Animación: de frente a la cámara, la persona se agarra del respaldo de una silla firme puesta a su lado">
+<style>
+.p{fill:none;stroke:#0E7C7B;stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.pf{fill:#0E7C7B;fill-opacity:.2;stroke:#0E7C7B;stroke-width:3;stroke-linejoin:round}
+.o{fill:none;stroke:#8A8FA3;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){.p{stroke:#3FC1BE}.pf{fill:#3FC1BE;stroke:#3FC1BE}.o{stroke:#A4A9BD}}
+</style>
+<line x1="200" y1="333" x2="404" y2="333" class="o" style="stroke-width:2"/>
+<path d="M222 172 H262 M226 172 V330 M258 172 V330 M212 250 H262 M212 250 V330" class="o"/>
+<circle cx="262" cy="174" r="14" fill="#D98A0B" fill-opacity="0">
+  <animate attributeName="fill-opacity" values="0;0;.5;.15;.5;.15" keyTimes="0;0.45;0.55;0.7;0.85;1" dur="5s" repeatCount="indefinite"/>
+</circle>
+<polyline points="326,205 324,265 324,327 312,330" class="p"/>
+<polyline points="354,205 356,265 356,327 368,330" class="p"/>
+<polyline points="314,114 302,160 298,205" class="p">
+  <animate attributeName="points" values="314,114 302,160 298,205;314,114 302,160 298,205;314,114 288,150 262,174;314,114 288,150 262,174" keyTimes="0;0.15;0.42;1" calcMode="spline" keySplines="0 0 1 1;0.4 0 0.3 1;0 0 1 1" dur="5s" repeatCount="indefinite"/>
+</polyline>
+<polyline points="366,114 378,160 382,205" class="p"/>
+<path d="M314,114 L366,114 L354,205 L326,205 Z" class="pf"/>
+<circle cx="340" cy="84" r="20" class="pf"/>
+</svg>

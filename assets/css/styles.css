@@ -331,12 +331,26 @@ body.flow-open{overflow:hidden}
 .box > p{margin:0 0 14px;color:var(--ink-soft)}
 .box-dashed{border:2px dashed var(--teal);box-shadow:none}
 
-/* Videos de ejemplo */
-.demo-box{margin:0 0 18px}
-.demo-box p{font-weight:700;margin:0 0 8px}
-.demo-box video{width:100%;border-radius:14px;background:#000;aspect-ratio:9/16;max-height:440px;object-fit:cover}
-.demo-box.small video{max-height:360px}
-.demo-box[hidden]{display:none}
+/* Ejemplos animados, paso a paso */
+.ejemplo{max-width:560px;margin:0 auto 18px;padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.ejemplo[hidden]{display:none}
+.upload-card .ejemplo{padding:0;border:0;background:none;margin:0}
+.prueba-mov .ejemplo{margin:0;width:100%;max-width:520px}
+.ej-tit{margin:0 0 8px;font-weight:800;font-size:.95rem}
+.ej-cuadro{position:relative;height:210px;background:var(--bg-soft);border-radius:12px;overflow:hidden}
+.ej-img{display:block;width:100%;height:100%;object-fit:contain;padding:10px 10px 14px;box-sizing:border-box}
+.ej-img.espejo{transform:scaleX(-1)}
+.ej-barra{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--line)}
+.ej-barra i{display:block;height:100%;width:0;background:var(--teal-light)}
+@keyframes ej-avance{from{width:0}to{width:100%}}
+.ej-texto{margin:10px 0 0;font-size:1rem;line-height:1.45;color:var(--ink);min-height:4.35em}
+.ej-ctrl{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:8px}
+.ej-pasos{display:flex;gap:8px}
+.ej-pasos button,.ej-pausa{min-height:38px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:800;cursor:pointer}
+.ej-pasos button{width:38px;border-radius:50%;padding:0}
+.ej-pasos button[aria-current="step"]{background:var(--teal);border-color:var(--teal);color:#fff}
+.ej-pausa{display:inline-flex;align-items:center;gap:6px;padding:0 14px;border-radius:999px;font-weight:700}
+.ej-pasos button:focus-visible,.ej-pausa:focus-visible{outline:3px solid var(--teal-light);outline-offset:2px}
 
 /* Guías */
 .guide-cards{display:grid;gap:14px;grid-template-columns:1fr;margin-bottom:22px}

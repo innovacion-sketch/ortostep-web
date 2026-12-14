@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 165" role="img" aria-label="Animación de lo que ve la cámara: la persona camina hacia el celular, se ve completa de la cabeza a los pies, da la vuelta y se aleja">
+<style>
+.p{fill:none;stroke:#0E7C7B;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.pf{fill:#0E7C7B;fill-opacity:.18;stroke:#0E7C7B;stroke-width:3}
+.ojo{fill:#0E7C7B}
+.o{fill:none;stroke:#8A8FA3;stroke-width:2;stroke-linecap:round}
+.marco{fill:none;stroke:#8A8FA3;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){.p{stroke:#3FC1BE}.pf{fill:#3FC1BE;stroke:#3FC1BE}.ojo{fill:#3FC1BE}.o{stroke:#A4A9BD}.marco{stroke:#A4A9BD}}
+</style>
+<path d="M10 30 V10 H30 M290 10 H310 V30 M310 135 V155 H290 M30 155 H10 V135" class="marco"/>
+<circle cx="30" cy="30" r="5" fill="#E5484D"><animate attributeName="opacity" values="1;.2;1" dur="1.2s" repeatCount="indefinite"/></circle>
+<path d="M40 158 L134 100 M280 158 L186 100" class="o"/>
+<g>
+  <animateTransform attributeName="transform" type="translate" values="160 100;160 150;160 150;160 100;160 100" keyTimes="0;0.45;0.5;0.95;1" calcMode="spline" keySplines="0.2 0 0.8 1;0 0 1 1;0.2 0 0.8 1;0 0 1 1" dur="9s" repeatCount="indefinite"/>
+  <g>
+    <animateTransform attributeName="transform" type="scale" values="0.45;1;1;0.45;0.45" keyTimes="0;0.45;0.5;0.95;1" calcMode="spline" keySplines="0.2 0 0.8 1;0 0 1 1;0.2 0 0.8 1;0 0 1 1" dur="9s" repeatCount="indefinite"/>
+    <circle cx="0" cy="-104" r="10" class="pf"/>
+    <g>
+      <animate attributeName="opacity" values="1;0;1" keyTimes="0;0.47;0.97" calcMode="discrete" dur="9s" repeatCount="indefinite"/>
+      <circle cx="-3.5" cy="-105" r="1.8" class="ojo"/><circle cx="3.5" cy="-105" r="1.8" class="ojo"/>
+    </g>
+    <line x1="0" y1="-92" x2="0" y2="-52" class="p"/>
+    <polyline points="-2,-86 -10,-60" class="p"><animate attributeName="points" values="-2,-86 -10,-60;-2,-86 -8,-60;-2,-86 -10,-60" dur="1s" repeatCount="indefinite"/></polyline>
+    <polyline points="2,-86 8,-60" class="p"><animate attributeName="points" values="2,-86 8,-60;2,-86 10,-60;2,-86 8,-60" dur="1s" repeatCount="indefinite"/></polyline>
+    <polyline points="-5,-52 -6,-27 -6,-2" class="p"><animate attributeName="points" values="-5,-52 -6,-27 -6,-2;-5,-52 -8,-30 -7,-12;-5,-52 -6,-27 -6,-2;-5,-52 -6,-27 -6,-2" keyTimes="0;0.25;0.5;1" dur="1s" repeatCount="indefinite"/></polyline>
+    <polyline points="5,-52 6,-27 6,-2" class="p"><animate attributeName="points" values="5,-52 6,-27 6,-2;5,-52 6,-27 6,-2;5,-52 8,-30 7,-12;5,-52 6,-27 6,-2" keyTimes="0;0.5;0.75;1" dur="1s" repeatCount="indefinite"/></polyline>
+  </g>
+</g>
+</svg>

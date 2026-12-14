@@ -394,7 +394,6 @@
   }
   function closeFlow() {
     stopRecording(true);
-    qsa('.demo-box video', flow).forEach(function (v) { try { v.pause(); } catch (e) {} });
     save();
     closeDialog(flow);
   }
@@ -410,18 +409,116 @@
     clearSaved().then(function () { location.hash = ''; location.reload(); });
   });
 
-  /* ---------- Navegación ---------- */
-  function loadDemos(n) {
-    var sec = flow.querySelector('.fstep[data-step="' + n + '"]');
-    qsa('video[data-src]', sec).forEach(function (v) {
-      if (v.getAttribute('src')) return;
-      var box = v.closest('.demo-box');
-      v.addEventListener('loadeddata', function () { box.hidden = false; v.play().catch(function () {}); }, { once: true });
-      v.addEventListener('error', function () { box.hidden = true; }, { once: true });
-      v.src = v.getAttribute('data-src');
-      v.load();
-    });
+  /* ---------- Ejemplos animados, paso a paso ----------
+     Cada ejemplo es una serie de escenas (animaciones SVG) con su texto, que avanzan solas como un
+     video corto. Cada escena arranca desde el principio: se carga como blob nuevo cada vez. */
+  var EJEMPLOS = {
+    escaneo: [
+      { img: 'ej-hoja', ms: 5000, texto: 'Pon una hoja blanca en el piso, lejos de la pared.' },
+      { img: 'ej-pisar', ms: 5000, texto: 'Párate descalzo con un pie sobre la hoja, con tu peso normal.' },
+      { img: 'escaneo', ms: 7000, texto: 'Quien te ayuda le da una vuelta completa a tu pie con el celular, despacio y a la altura de tu rodilla. Tu pie no se mueve.' },
+      { img: 'ej-pisar', espejo: true, ms: 5000, texto: 'Repite con el otro pie, en otro video.' }
+    ],
+    fotos: [
+      { img: 'ej-foto-planta', ms: 5000, texto: 'Foto 1: siéntate, cruza un pie sobre la otra rodilla y fotografía su planta completa.' },
+      { img: 'ej-foto-talon', ms: 5000, texto: 'Fotos 2 y 3: de pie, quien te ayuda fotografía cada talón desde atrás, con el celular a la altura del piso.' },
+      { img: 'foto-lateral', ms: 4800, texto: 'Fotos 4 y 5: de pie, el lado interno de cada pie (donde está el arco), con el celular a la altura del piso.' },
+      { img: 'ej-foto-suela', ms: 5000, texto: 'Fotos 6 y 7: voltea los zapatos que más usas y fotografía cada suela completa, desde arriba.' }
+    ],
+    marcha: [
+      { img: 'camara', ms: 4800, texto: 'Pon el celular fijo en un mueble, a la altura de tu cadera y a 3 o 4 metros.' },
+      { img: 'marcha-frente', ms: 9000, texto: 'Camina hacia el celular a tu paso normal, da la vuelta y regresa dándole la espalda.' },
+      { img: 'ej-marcha-vista', ms: 9000, texto: 'Así te ve la cámara: todo tu cuerpo, de la cabeza a los pies, todo el tiempo.' }
+    ],
+    sentadilla: [
+      { img: 'ej-silla', ms: 5000, texto: 'Descalzo y de frente al celular, agárrate del respaldo de una silla firme puesta a tu lado.' },
+      { img: 'sentadilla-facil', ms: 6000, texto: 'Versión fácil: con los dos pies en el piso, baja despacio como para sentarte y sube. 3 veces.' },
+      { img: 'sentadilla-pierna', ms: 6000, texto: 'Versión completa: levanta un pie, baja despacio sobre la otra pierna y sube. 3 veces.' },
+      { img: 'sentadilla-pierna', espejo: true, ms: 6000, texto: 'Luego, en otro video, haz lo mismo sobre la otra pierna.' }
+    ]
+  };
+  var ICO_PAUSA = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>';
+  var ICO_SEGUIR = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>';
+  var svgGuias = {};
+  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261214'; }
+  function svgGuia(n) {
+    if (!svgGuias[n]) svgGuias[n] = fetch(guiaUrl(n)).then(function (r) { return r.ok ? r.text() : null; }).catch(function () { return null; });
+    return svgGuias[n];
   }
+  function ejCorrer(e) {
+    clearTimeout(e.timer);
+    if (e.pausado || !e.visible) { e.barra.style.animationPlayState = 'paused'; return; }
+    e.barra.style.animationPlayState = 'running';
+    e.desde = Date.now();
+    e.timer = setTimeout(function () { ejPaso(e, (e.i + 1) % e.pasos.length); }, Math.max(0, e.resta));
+  }
+  function ejDetener(e) {
+    clearTimeout(e.timer);
+    if (e.desde) e.resta -= Date.now() - e.desde;
+    e.desde = 0;
+    e.barra.style.animationPlayState = 'paused';
+  }
+  function ejTexto(e, k) {
+    e.texto.innerHTML = '<b>Paso ' + (k + 1) + ' de ' + e.pasos.length + '.</b> ' + e.pasos[k].texto;
+    e.botones.forEach(function (b, j) { if (j === k) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
+  }
+  function ejPaso(e, k) {
+    var p = e.pasos[k];
+    clearTimeout(e.timer);
+    e.i = k; e.resta = p.ms; e.desde = 0;
+    ejTexto(e, k);
+    svgGuia(p.img).then(function (txt) {
+      if (e.i !== k) return;
+      var viejo = e.blob;
+      e.blob = txt && window.URL && URL.createObjectURL ? URL.createObjectURL(new Blob([txt], { type: 'image/svg+xml' })) : null;
+      e.img.classList.toggle('espejo', !!p.espejo);
+      e.img.src = e.blob || guiaUrl(p.img);
+      if (viejo) setTimeout(function () { URL.revokeObjectURL(viejo); }, 2000);
+    });
+    e.barra.style.animation = 'none';
+    void e.barra.offsetWidth;
+    e.barra.style.animation = 'ej-avance ' + p.ms + 'ms linear forwards';
+    ejCorrer(e);
+  }
+  function ejPintarPausa(e) {
+    e.pausa.innerHTML = e.pausado ? ICO_SEGUIR + ' Seguir' : ICO_PAUSA + ' Pausa';
+    e.pausa.setAttribute('aria-label', e.pausado ? 'Seguir con el ejemplo' : 'Pausar el ejemplo en este paso');
+  }
+  function crearEjemplo(fig) {
+    var pasos = EJEMPLOS[fig.getAttribute('data-ejemplo')];
+    if (!pasos) { fig.hidden = true; return; }
+    fig.setAttribute('aria-label', 'Ejemplo animado, paso a paso');
+    fig.innerHTML = '<p class="ej-tit">Así se hace, paso a paso</p>' +
+      '<div class="ej-cuadro"><img class="ej-img" alt="" aria-hidden="true" /><span class="ej-barra" aria-hidden="true"><i></i></span></div>' +
+      '<figcaption class="ej-texto"></figcaption>' +
+      '<div class="ej-ctrl"><div class="ej-pasos" role="group" aria-label="Pasos del ejemplo">' +
+      pasos.map(function (p, k) { return '<button type="button" aria-label="Ver el paso ' + (k + 1) + '">' + (k + 1) + '</button>'; }).join('') +
+      '</div><button type="button" class="ej-pausa"></button></div>';
+    var e = {
+      pasos: pasos, i: 0, resta: pasos[0].ms, desde: 0, timer: 0, blob: null, visible: false, pausado: reduceMotion,
+      img: fig.querySelector('.ej-img'), barra: fig.querySelector('.ej-barra i'), texto: fig.querySelector('.ej-texto'),
+      botones: qsa('.ej-pasos button', fig), pausa: fig.querySelector('.ej-pausa')
+    };
+    e.botones.forEach(function (b, k) { b.addEventListener('click', function () { ejPaso(e, k); }); });
+    e.pausa.addEventListener('click', function () {
+      e.pausado = !e.pausado;
+      if (e.pausado) ejDetener(e); else ejCorrer(e);
+      ejPintarPausa(e);
+    });
+    ejPintarPausa(e);
+    ejTexto(e, 0);
+    if (!('IntersectionObserver' in window)) { e.visible = true; ejPaso(e, 0); return; }
+    // Solo corre mientras se ve en pantalla; al volver a verse, la escena empieza de nuevo.
+    new IntersectionObserver(function (ents) {
+      var v = ents[ents.length - 1].isIntersecting;
+      if (v === e.visible) return;
+      e.visible = v;
+      if (v) ejPaso(e, e.i); else ejDetener(e);
+    }, { threshold: 0.35 }).observe(fig);
+  }
+  qsa('[data-ejemplo]', flow).forEach(crearEjemplo);
+
+  /* ---------- Navegación ---------- */
   function goTo(n, initial) {
     S.step = n;
     steps.forEach(function (s) { s.classList.toggle('active', +s.getAttribute('data-step') === n); });
@@ -431,7 +528,6 @@
     $('btnBack').style.visibility = n === 1 ? 'hidden' : 'visible';
     $('btnNext').style.display = n === 8 ? 'none' : '';
     hideAlert();
-    loadDemos(n);
     if (n === 8) buildSummary();
     if (!initial) {
       flow.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
@@ -1044,6 +1140,7 @@
       o.setAttribute('aria-pressed', o.getAttribute('data-prueba') === S.prueba ? 'true' : 'false');
     });
     qsa('.upload-card[data-prueba]', flow).forEach(function (c) { c.hidden = c.getAttribute('data-prueba') !== S.prueba; });
+    var ej = flow.querySelector('#pruebaMov .ejemplo'); if (ej) ej.hidden = S.prueba === 'no';
   }
   function elegirPrueba(op) {
     S.prueba = op;

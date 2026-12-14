@@ -217,7 +217,7 @@
   var MEDIDAS = { derecho: 'medida-der', izquierdo: 'medida-izq' };
 
   var S = {
-    product: 'clasica', step: 1, files: {}, pain: {}, sinDolor: false,
+    product: 'clasica', step: 1, files: {}, pain: {}, sinDolor: false, sinSentadilla: false,
     cupon: null, orderId: null, uploaded: {}, sending: false, restored: false
   };
   var FILES = {};      // key -> File/Blob aceptado
@@ -295,7 +295,7 @@
       localStorage.setItem(LS_KEY, JSON.stringify({
         v: 1, updated: Date.now(), product: S.product, step: S.step,
         fields: f.fields, radios: f.radios, salud: f.salud, consent: f.consent,
-        pain: S.pain, sinDolor: S.sinDolor, files: S.files, cupon: S.cupon,
+        pain: S.pain, sinDolor: S.sinDolor, sinSentadilla: S.sinSentadilla, files: S.files, cupon: S.cupon,
         orderId: S.orderId, uploaded: S.uploaded
       }));
     } catch (e) { /* almacenamiento no disponible */ }
@@ -322,12 +322,13 @@
       qsa('input[name="salud"]', flow).forEach(function (el) { if (el.value === v) el.checked = true; });
     });
     $('f-consent').checked = !!saved.consent;
-    S.pain = saved.pain || {}; S.sinDolor = !!saved.sinDolor;
+    S.pain = saved.pain || {}; S.sinDolor = !!saved.sinDolor; S.sinSentadilla = !!saved.sinSentadilla;
     S.cupon = saved.cupon || null; S.orderId = saved.orderId || null; S.uploaded = saved.uploaded || {};
     S.step = Math.min(8, Math.max(1, saved.step || 1));
     if (PRODUCTS[saved.product]) S.product = saved.product;
     Object.keys(ZONES).forEach(syncZoneUI);
     $('painNone').setAttribute('aria-pressed', S.sinDolor ? 'true' : 'false');
+    marcarSinSentadilla();
     renderPainDetails(); syncUso(); suggestTalla();
     if (S.cupon) { $('f-cupon').value = S.cupon.code; paintCupon(); }
     var meta = saved.files || {};
@@ -487,7 +488,7 @@
     if (step === 4) {
       if (!accepted('marcha')) errs.push(fileErr('marcha', 'Tu video caminando de frente'));
       if (!accepted('marcha-lateral')) errs.push(fileErr('marcha-lateral', 'Tu video caminando de lado'));
-      if (!accepted('sentadilla')) errs.push(fileErr('sentadilla', 'Tu video de la prueba de movimiento'));
+      if (!S.sinSentadilla && !accepted('sentadilla')) errs.push(fileErr('sentadilla', 'Tu video de la prueba de movimiento, o toca «No puedo hacer esta prueba»'));
     }
     if (step === 5) {
       if (!S.sinDolor && Object.keys(S.pain).length === 0) errs.push('Marca al menos una zona de dolor, o elige «No me duele nada»');
@@ -641,6 +642,7 @@
   function handleFile(key, file, opts) {
     opts = opts || {};
     var rule = RULES[key]; if (!rule || !file) return;
+    if (key === 'sentadilla' && S.sinSentadilla) { S.sinSentadilla = false; marcarSinSentadilla(); }
     S.files[key] = { level: 'busy', name: file.name };
     paintCard(key);
     var check = rule.type === 'image' ? checkImage(file)
@@ -762,16 +764,32 @@
         ((p.pasos || 0) < 4 ? errs : warns).push('Detectamos solo ' + (p.pasos || 0) + ' pasos y necesitamos al menos 6. Camina unos 10 pasos hacia la cámara y regresa.');
       }
     } else if (tipo === 'sentadilla') {
+      // Vale cualquiera de las dos versiones: en una pierna (con cada pierna) o la fácil,
+      // con las dos piernas agarrándose de una silla. Y si no puede ninguna, la salta.
       if (p.de_frente < 0.5) warns.push('Ponte de frente a la cámara para la sentadilla.');
-      ['izquierda', 'derecha'].forEach(function (nombre) {
-        var lado = nombre === 'izquierda' ? 'izquierdo' : 'derecho', otro = nombre === 'izquierda' ? 'derecho' : 'izquierdo';
-        var apoyo = (p.apoyo_s || {})[lado] || 0, flex = (p.flexion_max || {})[lado] || 0;
-        if (!check(apoyo >= 1, 'Sentadilla sobre la pierna ' + nombre)) {
-          errs.push('No vimos la sentadilla sobre la pierna ' + nombre + '. Levanta el pie ' + otro + ', baja despacio sobre la pierna ' + nombre + ' y sube, 3 veces.');
-        } else if (!check(flex >= 25, 'Flexionas la rodilla ' + nombre + ' (' + flex + '°)')) {
-          warns.push('Baja un poco más sobre la pierna ' + nombre + ': flexiona la rodilla hasta donde puedas con control (vimos ' + flex + '°).');
+      var ap = p.apoyo_s || {}, fl = p.flexion_max || {}, reps = (p.dos_piernas || {}).repeticiones || 0;
+      var izq = (ap.izquierdo || 0) >= 1, der = (ap.derecho || 0) >= 1;
+      var saltar = ' Si no puedes, toca «No puedo hacer esta prueba».';
+      if (izq && der) {
+        check(true, 'Sentadilla en una pierna, con cada pierna');
+        ['izquierda', 'derecha'].forEach(function (nombre) {
+          var flex = fl[nombre === 'izquierda' ? 'izquierdo' : 'derecho'] || 0;
+          if (!check(flex >= 25, 'Flexionas la rodilla ' + nombre + ' (' + flex + '°)')) {
+            warns.push('Baja un poco más sobre la pierna ' + nombre + ': flexiona la rodilla hasta donde puedas con control (vimos ' + flex + '°).');
+          }
+        });
+      } else if (reps >= 1) {
+        if (!check(reps >= 2, 'Sentadilla con las dos piernas: ' + reps + (reps === 1 ? ' vez' : ' veces'))) {
+          warns.push('Solo vimos 1 sentadilla. Si puedes, graba otra vez haciendo 3, bajando y subiendo despacio. Si no, así está bien.');
         }
-      });
+      } else if (izq || der) {
+        var falta = izq ? 'derecha' : 'izquierda';
+        check(false, 'Sentadilla sobre la pierna ' + falta);
+        errs.push('Vimos la sentadilla solo sobre una pierna. Hazla también sobre la pierna ' + falta + ', o haz la versión fácil con las dos piernas.' + saltar);
+      } else {
+        check(false, 'Se ve la sentadilla');
+        errs.push('No vimos la sentadilla. De frente a la cámara, agárrate del respaldo de una silla y baja la cadera como si fueras a sentarte, hasta donde puedas, 3 veces.' + saltar);
+      }
     }
     return { errs: errs, warns: warns, lista: lista };
   }
@@ -977,6 +995,24 @@
   qsa('#painChips .chip[data-zone]', flow).forEach(function (ch) {
     ch.addEventListener('click', function () { toggleZone(ch.getAttribute('data-zone')); });
   });
+  // Prueba de movimiento opcional: quien no puede hacerla (por edad, dolor o equilibrio) la salta.
+  // (Si el celular aún tiene la página anterior en caché, el botón no existe y nada se rompe.)
+  function marcarSinSentadilla() {
+    var b = $('sentadillaNo'); if (b) b.setAttribute('aria-pressed', S.sinSentadilla ? 'true' : 'false');
+  }
+  if ($('sentadillaNo')) $('sentadillaNo').addEventListener('click', function () {
+    S.sinSentadilla = !S.sinSentadilla;
+    marcarSinSentadilla();
+    if (S.sinSentadilla && S.files.sentadilla) {
+      delete S.files.sentadilla; delete FILES.sentadilla; delete S.uploaded.sentadilla;
+      idb.del('sentadilla').catch(function () {});
+      var card = cardFor('sentadilla'), caja = card && card.querySelector('.pose-box'), inp = card && card.querySelector('input[type=file]');
+      if (caja) caja.hidden = true;
+      if (inp) inp.value = '';
+      paintCard('sentadilla');
+    }
+    hideAlert(); save();
+  });
   $('painNone').addEventListener('click', function () {
     S.sinDolor = !S.sinDolor;
     this.setAttribute('aria-pressed', S.sinDolor ? 'true' : 'false');
@@ -1123,7 +1159,7 @@
     it.push(li(validate(1).length === 0, 'Datos: ' + esc(val('f-nombre') || '—') + (val('f-edad') ? ', ' + esc(val('f-edad')) + ' años' : '') + (val('f-peso') ? ' · ' + esc(val('f-peso')) + ' kg' : '') + (val('f-estatura') ? ' · ' + esc(val('f-estatura')) + ' cm' : ''), 1));
     it.push(li(validate(2).length === 0, 'Pies: ' + esc(textoMedidas()) + ' · ' + countAccepted(['scan-derecho', 'scan-izquierdo']) + ' de 2 videos · Talla ' + esc(val('f-talla') || '—') + ' · Arco: ' + esc(checkedVal('arco') || '—'), 2));
     it.push(li(validate(3).length === 0, 'Fotos: ' + countAccepted(PHOTOS.map(function (x) { return x.key; })) + ' de 7', 3));
-    it.push(li(validate(4).length === 0, 'Videos de marcha y movimiento: ' + countAccepted(['marcha', 'marcha-lateral', 'sentadilla']) + ' de 3', 4));
+    it.push(li(validate(4).length === 0, 'Videos caminando: ' + countAccepted(['marcha', 'marcha-lateral']) + ' de 2 · Prueba de movimiento: ' + (S.sinSentadilla ? 'no la pudiste hacer' : accepted('sentadilla') ? 'lista' : 'falta'), 4));
     var pz = Object.keys(S.pain).map(function (k) { return ZONES[k] + ' (' + S.pain[k].nivel + '/10)'; }).join(', ');
     it.push(li(validate(5).length === 0, 'Mapa de dolor: ' + esc(S.sinDolor ? 'sin dolor' : (pz || 'sin zonas marcadas')), 5));
     var salud = gatherHealth();
@@ -1151,6 +1187,7 @@
       correo: val('f-correo'), whatsapp: phone10(),
       medidas: { largo_pie_cm: val('f-largo') ? +val('f-largo') : null, talla_mx: val('f-talla'), arco: checkedVal('arco') },
       medicion_pie: { derecho: medidaParaEnvio('derecho'), izquierdo: medidaParaEnvio('izquierdo') },
+      prueba_movimiento: S.sinSentadilla ? 'no la pudo hacer' : 'hecha',
       revision_postura: ['marcha', 'marcha-lateral', 'sentadilla'].reduce(function (o, k) {
         var m = S.files[k];
         if (!m || !m.postura) { o[k] = null; return o; }
@@ -1218,6 +1255,7 @@
     L.push('');
     L.push('ARCHIVOS (los adjunto en este chat)');
     FILE_ORDER.forEach(function (k) { if (accepted(k)) L.push('- ' + RULES[k].label + (S.files[k].level === 'warn' ? ' (con observaciones)' : '')); });
+    if (S.sinSentadilla) L.push('- Prueba de movimiento: no la pude hacer');
     L.push('');
     L.push('Acepté el aviso de privacidad y los términos.');
     return L.join('\n');

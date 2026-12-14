@@ -5,7 +5,8 @@ Evidencia en la que se basa (ver informe de investigación):
 - Vista lateral: eventos de marcha por el método de Zeni (pie más adelantado / más atrasado
   respecto a la pelvis); cadencia, % de apoyo y tiempo de paso son lo más confiable.
 - Vista frontal: solo cadencia y tiempo de paso tienen respaldo.
-- Sentadilla a una pierna: ángulo de proyección en el plano frontal (FPPA) de la rodilla.
+- Sentadilla a una pierna (o media sentadilla con las dos, la versión fácil): ángulo de
+  proyección en el plano frontal (FPPA) de la rodilla.
 """
 from __future__ import annotations
 
@@ -298,7 +299,46 @@ def marcha_frontal(s: Serie) -> dict:
     return out
 
 
-# ---------- sentadilla a una pierna (vista frontal) ----------
+# ---------- prueba de movimiento (vista frontal) ----------
+# Dos versiones: sentadilla en una pierna (la completa) o media sentadilla con las dos
+# piernas agarrándose de una silla (la fácil, para quien no puede la otra). La prueba es
+# opcional: quien no puede hacer ninguna la salta y se diseña sin este dato.
+BAJADA_MIN_DOS_PIERNAS = 0.08  # la cadera baja al menos 8 % de su altura de pie
+
+
+def _medir_rodilla(s: Serie, cuadros, C: int, R: int, T: int, Cot: int | None = None) -> dict | None:
+    """FPPA (y tronco; caída de pelvis si se da la cadera contraria) en los cuadros dados."""
+    mid = (_px(s, CAD_I) + _px(s, CAD_D)) / 2
+    hombros = (_px(s, HOM_I) + _px(s, HOM_D)) / 2
+    fppa, caida, tronco = [], [], []
+    for i in cuadros:
+        c, r, t = _px(s, C)[i], _px(s, R)[i], _px(s, T)[i]
+        if np.isnan(c).any() or np.isnan(r).any() or np.isnan(t).any():
+            continue
+        # Desviación de la rodilla respecto a la línea cadera-tobillo, positiva hacia la línea media (valgo).
+        linea = t - c
+        perp = np.array([-linea[1], linea[0]])
+        perp /= np.linalg.norm(perp) + 1e-9
+        hacia_medio = mid[i] - c
+        sentido = 1 if np.dot(perp, hacia_medio) > 0 else -1
+        desv = np.dot(r - c, perp) * sentido
+        a = 180 - angulo(c, r, t)
+        fppa.append(a if desv > 0 else -a)
+        if Cot is not None:
+            cot = _px(s, Cot)[i]
+            caida.append(math.degrees(math.atan2(cot[1] - c[1], abs(cot[0] - c[0]) + 1e-9)))  # + si cae la cadera contraria
+        dv = hombros[i] - mid[i]
+        tronco.append(math.degrees(math.atan2(abs(dv[0]), abs(dv[1]) + 1e-9)))
+    if not fppa:
+        return None
+    m = {"fppa_grados": round(float(np.median(fppa)), 1)}
+    if caida:
+        m["caida_pelvis_grados"] = round(float(np.median(caida)), 1)
+    m["inclinacion_tronco_grados"] = round(float(np.median(tronco)), 1)
+    m["cuadros"] = len(fppa)
+    return m
+
+
 def sentadilla(s: Serie) -> dict:
     out = {"vista": "frontal", "calidad": calidad(s, (CAD_I, CAD_D, ROD_I, ROD_D, TOB_I, TOB_D)),
            "nota": "FPPA 2D: útil para detectar desalineación de rodilla (tamizaje); no equivale al valgo 3D."}
@@ -311,42 +351,43 @@ def sentadilla(s: Serie) -> dict:
     umbral = 0.04 * alto_cuerpo if alto_cuerpo == alto_cuerpo else 20
     dif = suavizar(ti[:, 1] - td[:, 1], 5)  # positivo: tobillo izquierdo más abajo → apoyo izquierdo
     cad_y = suavizar(((_px(s, CAD_I) + _px(s, CAD_D)) / 2)[:, 1], 5)
+    minimo = max(5, int(0.5 * s.fps))
     res: dict = {}
     for lado, signo, C, R, T, Cot in (("izquierdo", 1, CAD_I, ROD_I, TOB_I, CAD_D), ("derecho", -1, CAD_D, ROD_D, TOB_D, CAD_I)):
         apoyo = signo * dif > umbral
-        if apoyo.sum() < max(5, int(0.5 * s.fps)):
+        if apoyo.sum() < minimo:
             continue
         idx = np.where(apoyo)[0]
         # Profundidad: cuadros con la cadera más baja (y mayor) dentro del apoyo de esta pierna.
         prof = cad_y[idx]
-        hondos = idx[prof >= np.percentile(prof, 80)]
-        fppa, caida, tronco = [], [], []
-        mid = (_px(s, CAD_I) + _px(s, CAD_D)) / 2
-        hombros = (_px(s, HOM_I) + _px(s, HOM_D)) / 2
-        for i in hondos:
-            c, r, t = _px(s, C)[i], _px(s, R)[i], _px(s, T)[i]
-            if np.isnan(c).any() or np.isnan(r).any() or np.isnan(t).any():
-                continue
-            # Desviación de la rodilla respecto a la línea cadera-tobillo, positiva hacia la línea media (valgo).
-            linea = t - c
-            perp = np.array([-linea[1], linea[0]])
-            perp /= np.linalg.norm(perp) + 1e-9
-            hacia_medio = mid[i] - c
-            sentido = 1 if np.dot(perp, hacia_medio) > 0 else -1
-            desv = np.dot(r - c, perp) * sentido
-            a = 180 - angulo(c, r, t)
-            fppa.append(a if desv > 0 else -a)
-            cot = _px(s, Cot)[i]
-            caida.append(math.degrees(math.atan2(cot[1] - c[1], abs(cot[0] - c[0]) + 1e-9)))  # + si cae la cadera contraria
-            dv = hombros[i] - mid[i]
-            tronco.append(math.degrees(math.atan2(abs(dv[0]), abs(dv[1]) + 1e-9)))
-        if fppa:
-            res[lado] = {
-                "fppa_grados": round(float(np.median(fppa)), 1),
-                "caida_pelvis_grados": round(float(np.median(caida)), 1),
-                "inclinacion_tronco_grados": round(float(np.median(tronco)), 1),
-                "cuadros": len(fppa),
-            }
+        m = _medir_rodilla(s, idx[prof >= np.percentile(prof, 80)], C, R, T, Cot)
+        if m:
+            res[lado] = m
+    if res:
+        out["modo"] = "una_pierna"
+        out["metricas"] = res
+        return out
+
+    # Versión fácil: los dos pies en el piso y la cadera baja como para sentarse.
+    pies_y = suavizar((ti[:, 1] + td[:, 1]) / 2, 5)
+    alto = pies_y - cad_y  # de la cadera a los tobillos, en px; se acorta al bajar
+    validos = (np.abs(dif) <= umbral) & ~np.isnan(alto)
+    if validos.sum() >= minimo:
+        de_pie = float(np.nanpercentile(alto[validos], 90))
+        bajada = 1 - alto / de_pie if de_pie > 0 else np.zeros_like(alto)
+        abajo = validos & (bajada >= BAJADA_MIN_DOS_PIERNAS)
+        if abajo.sum() >= max(3, int(0.3 * s.fps)):
+            idx = np.where(abajo)[0]
+            hondos = idx[bajada[idx] >= np.percentile(bajada[idx], 50)]
+            for lado, C, R, T in (("izquierdo", CAD_I, ROD_I, TOB_I), ("derecho", CAD_D, ROD_D, TOB_D)):
+                m = _medir_rodilla(s, hondos, C, R, T)
+                if m:
+                    m["bajada_cadera_pct"] = round(100 * float(np.nanmax(bajada[validos])))
+                    res[lado] = m
+    if res:
+        out["modo"] = "dos_piernas"
+        out["nota"] += (" Media sentadilla con las dos piernas (versión fácil): el FPPA sale menor que en una"
+                        " pierna, así que el umbral de valgo queda conservador.")
     out["metricas"] = res
     return out
 

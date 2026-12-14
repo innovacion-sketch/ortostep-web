@@ -7,7 +7,7 @@ Pon aquí los 4 videos con **estos nombres exactos**:
 | `ejemplo-escaneo.mp4` | Paso 2: vuelta completa alrededor del pie sobre la hoja A4 |
 | `ejemplo-fotos.mp4` | Paso 3: cómo tomar las 7 fotos |
 | `ejemplo-marcha.mp4` | Paso 4: caminar hacia la cámara y regresar |
-| `ejemplo-sentadilla.mp4` | Paso 4: sentadilla en una pierna |
+| `ejemplo-sentadilla.mp4` | Paso 4: prueba de movimiento (de preferencia, la versión fácil: media sentadilla con las dos piernas, agarrado de una silla) |
 
 Recomendaciones:
 

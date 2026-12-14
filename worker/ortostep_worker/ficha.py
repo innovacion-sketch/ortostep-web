@@ -160,7 +160,17 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
     # La página ya los revisó al subirlos; aquí se confirma con el modelo completo y todos los cuadros.
     # Solo se exigen los videos que el pedido dice traer (archivos), para no marcar pedidos de prueba sin videos.
     archivos = pedido.get("archivos") or {}
-    nombres = {"marcha-lateral": "caminando de lado", "marcha": "caminando de frente", "sentadilla": "de la sentadilla"}
+    nombres = {"marcha-lateral": "caminando de lado", "marcha": "caminando de frente"}
+    # La prueba de movimiento es opcional (decisión del usuario, 2026-12-14: a las personas
+    # mayores les cuesta). Si falta o no se pudo medir, se diseña sin el dato de la rodilla y
+    # el pedido sigue; por eso sus banderas no empiezan con "video".
+    if archivos:
+        m = metricas.get("sentadilla")
+        if not archivos.get("sentadilla"):
+            bandera("prueba_movimiento_no_hecha", "El cliente no hizo la prueba de movimiento: se diseña sin el dato de alineación de rodilla.", False)
+        elif m is None or m.get("error") or not (m.get("metricas") or {}):
+            motivo = "no se pudo descargar" if m is None else (m.get("error") or "no se detectó la sentadilla")
+            bandera("prueba_movimiento_sin_dato", f"La prueba de movimiento no se pudo medir ({motivo}): se diseña sin el dato de alineación de rodilla.", False)
     for tipo, nombre in nombres.items():
         if not archivos:
             break
@@ -172,8 +182,6 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
         motivo = m.get("error")
         if not motivo and (cal.get("persona_pct", 1) < 0.5 or cal.get("pies_visibles_pct", 1) < 0.5):
             motivo = f"se ve a la persona en {round(100 * cal.get('persona_pct', 0))} % y sus pies en {round(100 * cal.get('pies_visibles_pct', 0))} % del video"
-        if not motivo and tipo == "sentadilla" and not (m.get("metricas") or {}):
-            motivo = "no se detectó la sentadilla sobre ninguna pierna"
         if motivo:
             bandera(f"video_{tipo}", f"El video {nombre} no sirve para el análisis ({motivo}). Pedir al cliente que lo repita siguiendo las instrucciones.", True)
 

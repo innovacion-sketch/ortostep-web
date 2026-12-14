@@ -161,16 +161,75 @@ def test_videos_validados_en_servidor():
     # Pies casi no visibles detienen el pedido.
     m = copy.deepcopy(todo_bien); m["marcha"]["calidad"]["pies_visibles_pct"] = 0.3
     assert ficha.construir_ficha(p, m)["requiere_revision"]
-    # Sentadilla sin apoyo detectado detiene el pedido.
-    m = copy.deepcopy(todo_bien); m["sentadilla"]["metricas"] = {}
-    assert ficha.construir_ficha(p, m)["requiere_revision"]
-    # Falta un video que el pedido dice traer.
-    m = copy.deepcopy(todo_bien); del m["sentadilla"]
+    # Falta un video de marcha que el pedido dice traer: se detiene.
+    m = copy.deepcopy(todo_bien); del m["marcha"]
     f = ficha.construir_ficha(p, m)
-    assert any(b["codigo"] == "video_sentadilla_faltante" for b in f["banderas"]) and f["requiere_revision"]
+    assert any(b["codigo"] == "video_marcha_faltante" for b in f["banderas"]) and f["requiere_revision"]
+    # La prueba de movimiento es opcional: si no se midió, avisa pero el pedido sigue.
+    m = copy.deepcopy(todo_bien); m["sentadilla"]["metricas"] = {}
+    f = ficha.construir_ficha(p, m)
+    assert any(b["codigo"] == "prueba_movimiento_sin_dato" and not b["bloquea"] for b in f["banderas"])
+    assert not f["requiere_revision"]
+    # Quien no pudo hacerla no la sube: tampoco se detiene.
+    p2 = copy.deepcopy(p); del p2["archivos"]["sentadilla"]
+    m = copy.deepcopy(todo_bien); del m["sentadilla"]
+    f = ficha.construir_ficha(p2, m)
+    assert any(b["codigo"] == "prueba_movimiento_no_hecha" and not b["bloquea"] for b in f["banderas"])
+    assert not f["requiere_revision"]
+    # Aunque en la base sigan las reglas viejas que bloquean todo lo que empiece con "video".
+    reglas = ficha.cargar_reglas(); reglas["banderas_que_bloquean"] = ["sin_talla", "video"]
+    assert not ficha.construir_ficha(p2, m, reglas)["requiere_revision"]
+
+
+def serie_sentadilla(modo: str, valgo: float = 0.0, fps=30.0, dur=10.0):
+    """De frente a la cámara: 3 sentadillas. modo 'dos_piernas' (versión fácil) o 'una_pierna'.
+    valgo: cuánto se va cada rodilla hacia adentro al bajar (en fracción del ancho)."""
+    t = np.arange(0, dur, 1 / fps)
+    n = len(t)
+    xy = np.full((n, 33, 2), np.nan)
+    baja = np.clip(np.sin(2 * math.pi * 3 / dur * t - math.pi / 2) * 0.5 + 0.5, 0, 1)  # 0 de pie, 1 abajo
+    # La izquierda de la persona sale a la derecha de la imagen.
+    lados = ((23, 25, 27, 29, 31, 1.0), (24, 26, 28, 30, 32, -1.0))
+    for i_lado, (cad, rod, tob, tal, pun, sx) in enumerate(lados):
+        x = 0.5 + sx * 0.04
+        levantado = np.zeros(n)
+        if modo == "una_pierna":
+            # Primera mitad apoya la izquierda (el pie derecho arriba), luego al revés.
+            arriba = (t >= dur / 2) if i_lado == 0 else (t < dur / 2)
+            levantado = np.where(arriba, 0.06, 0.0)
+        xy[:, cad] = np.stack([np.full(n, x), 0.50 + 0.08 * baja], 1)
+        xy[:, rod] = np.stack([x - sx * valgo * baja, 0.68 + 0.02 * baja - levantado], 1)
+        xy[:, tob] = np.stack([np.full(n, x), 0.87 - levantado], 1)
+        xy[:, tal] = np.stack([np.full(n, x), 0.89 - levantado], 1)
+        xy[:, pun] = np.stack([np.full(n, x), 0.90 - levantado], 1)
+    for k, x, y in ((0, 0.5, 0.15), (11, 0.55, 0.28), (12, 0.45, 0.28)):
+        xy[:, k] = np.stack([np.full(n, x), y + 0.08 * baja], 1)
+    return marcha.Serie(t, xy, np.ones((n, 33)), fps, 1080, 1920, n)
+
+
+def test_sentadilla_dos_piernas():
+    r = marcha.sentadilla(serie_sentadilla("dos_piernas", valgo=0.02))
+    assert r.get("modo") == "dos_piernas", r
+    for lado in ("izquierdo", "derecho"):
+        assert r["metricas"][lado]["fppa_grados"] > 3, r  # la rodilla se va hacia adentro
+        assert r["metricas"][lado]["bajada_cadera_pct"] >= 15, r
+    # Rodillas alineadas: sin valgo.
+    r = marcha.sentadilla(serie_sentadilla("dos_piernas", valgo=0.0))
+    assert all(abs(m["fppa_grados"]) < 2 for m in r["metricas"].values()), r
+    # De pie sin bajar: no hay nada que medir.
+    s = serie_sentadilla("dos_piernas")
+    s.xy[:, [0, 11, 12, 23, 24, 25, 26], 1] = s.xy[0, [0, 11, 12, 23, 24, 25, 26], 1]
+    assert marcha.sentadilla(s)["metricas"] == {}
+
+
+def test_sentadilla_una_pierna_sigue_igual():
+    r = marcha.sentadilla(serie_sentadilla("una_pierna", valgo=0.02))
+    assert r.get("modo") == "una_pierna", r
+    assert set(r["metricas"]) == {"izquierdo", "derecho"}, r
+    assert "caida_pelvis_grados" in r["metricas"]["izquierdo"]
 
 
 if __name__ == "__main__":
-    test_videos_validados_en_servidor()
+    test_videos_validados_en_servidor(); test_sentadilla_dos_piernas(); test_sentadilla_una_pierna_sigue_igual()
     test_cadencia_lateral(); test_cadencia_frontal(); test_ficha_y_reporte(); test_versiones_al_reprocesar()
     print("OK")

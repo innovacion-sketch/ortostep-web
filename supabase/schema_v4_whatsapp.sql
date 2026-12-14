@@ -64,7 +64,7 @@ insert into public.bot_respuestas (clave, tema, pregunta, respuesta, orden) valu
   ('que_necesito', 'Cómo funciona', '¿Qué necesito para escanearme? ¿Necesito un celular especial?',
    'Cualquier celular con cámara y un navegador actualizado (Chrome o Safari), sin instalar nada. Una hoja blanca tamaño carta o A4 y, de preferencia, alguien que te ayude a grabar.', 12),
   ('que_capturas', 'Cómo funciona', '¿Qué fotos y videos piden?',
-   'Una foto para medir cada pie sobre la hoja blanca, un video de cada pie, siete fotos guiadas de tus pies y tu calzado, y videos de cómo caminas y haces una sentadilla. También marcas dónde te duele y contestas un cuestionario de salud.', 13),
+   'Una foto para medir cada pie sobre la hoja blanca, un video de cada pie, siete fotos guiadas de tus pies y tu calzado, videos de cómo caminas y, si puedes, una sentadilla sencilla. También marcas dónde te duele y contestas un cuestionario de salud.', 13),
   ('captura_mal', 'Cómo funciona', '¿Qué pasa si mi escaneo, una foto o un video sale mal?',
    'La página revisa cada captura en cuanto la subes y te dice qué corregir si conviene repetirla. Después el ortesista revisa todo tu expediente; si algo no sirve, te pedimos repetirlo sin costo.', 14),
   ('productos', 'Productos y precios', '¿Qué productos tienen y cuánto cuestan?',

@@ -10,7 +10,8 @@
      a buena distancia y sin otra persona;
    - de lado: que camine de perfil, cruzando el cuadro, con suficientes pasos;
    - de frente: que camine hacia la cámara y de regreso, con suficientes pasos;
-   - sentadilla: de frente, sobre cada pierna, flexionando la rodilla.
+   - sentadilla (prueba de movimiento, opcional): de frente, sobre cada
+     pierna, o la versión fácil con las dos piernas bajando la cadera.
    Además genera una imagen con el esqueleto detectado.
    ========================================================== */
 (function () {
@@ -194,10 +195,15 @@
       r.pasos = cruces;
     } else if (tipo === 'sentadilla') {
       var apoyo = { izquierdo: 0, derecho: 0 }, flex = { izquierdo: 0, derecho: 0 };
+      var alturaCadera = []; // con los dos pies en el piso: de la cadera a los tobillos
       con.forEach(function (f) {
         var d = (f.p[TI].y - f.p[TD].y) * H; // positivo: tobillo izquierdo más abajo (apoyo izquierdo)
         var lado = d > 0.06 * pierna ? 'izquierdo' : d < -0.06 * pierna ? 'derecho' : null;
-        if (!lado) return;
+        if (!lado) {
+          alturaCadera.push(((f.p[TI].y + f.p[TD].y) - (f.p[CI].y + f.p[CD].y)) / 2 * H);
+          return;
+        }
+        alturaCadera.push(null);
         apoyo[lado] += dt;
         var c = lado === 'izquierdo' ? [CI, RI, TI] : [CD, RD, TD];
         var a = angulo(P(f, c[0]), P(f, c[1]), P(f, c[2]));
@@ -205,6 +211,20 @@
       });
       r.apoyo_s = { izquierdo: +apoyo.izquierdo.toFixed(1), derecho: +apoyo.derecho.toFixed(1) };
       r.flexion_max = { izquierdo: Math.round(flex.izquierdo), derecho: Math.round(flex.derecho) };
+      // Versión fácil (media sentadilla con las dos piernas): cuántas veces baja la cadera
+      // al menos 8 % de su altura de pie. Mismo umbral que usa el servidor.
+      var conDato = alturaCadera.filter(function (x) { return x != null; }).sort(function (a, b) { return a - b; });
+      var rep = 0, bajadaMax = 0;
+      if (conDato.length >= 5) {
+        var dePie = conDato[Math.floor(0.9 * (conDato.length - 1))], abajo = false;
+        if (dePie > 0) suavizar(alturaCadera, 1).forEach(function (x) {
+          if (x == null) return;
+          var b = 1 - x / dePie;
+          bajadaMax = Math.max(bajadaMax, b);
+          if (!abajo && b >= 0.08) { abajo = true; rep++; } else if (abajo && b <= 0.04) abajo = false;
+        });
+      }
+      r.dos_piernas = { repeticiones: rep, bajada_max: +bajadaMax.toFixed(2) };
     }
     r.vista = dibujarVista(ctx.cv, vista);
     return r;

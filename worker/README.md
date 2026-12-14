@@ -3,7 +3,7 @@
 Convierte cada pedido que llega a Supabase en una **ficha de diseño de plantilla**:
 
 1. Toma las medidas del pie que la página ya calculó con la foto sobre la hoja: largo, ancho, cabezas metatarsales y contorno, en mm.
-2. Descarga los 3 videos de movimiento y calcula las métricas de marcha y sentadilla con MediaPipe: cadencia, tiempo de paso, % de apoyo, asimetría y ángulo FPPA de rodilla.
+2. Descarga los videos de movimiento y calcula las métricas de marcha y sentadilla con MediaPipe: cadencia, tiempo de paso, % de apoyo, asimetría y ángulo FPPA de rodilla. La prueba de movimiento es opcional (2026-12-14): sirve la sentadilla en una pierna o la versión fácil con las dos piernas; si falta o no se pudo medir, se diseña sin el FPPA y la bandera `prueba_movimiento_…` solo informa.
 3. Aplica reglas configurables y genera un **diseño sugerido por pie**: largo de plantilla, altura y posición del arco, copa de talón, poste medial, almohadilla metatarsal, talón suave, espesor y relleno de impresión.
 4. Marca **banderas** (diabetes, dolor intenso, cirugías, medición dudosa, talla que no cuadra, dolor en el dorso, etc.) que la diseñadora ve en el caso. Por decisión del 2026-11-26, **todos los pedidos pasan a diseño** y solo los detiene la falta de talla. Para volver a detener un tipo de caso, agrega su código a `banderas_que_bloquean` en `reglas.json` (por ejemplo `"diabetes"`).
 5. Sube a Supabase `ficha.json` y un `reporte.html` para el ortesista, y registra el estado en la tabla `disenos`.
@@ -49,7 +49,7 @@ Copia `ortostep_worker/reglas_default.json` como **`reglas.json`** en esta carpe
 
 Un pedido pasa al sistema de plantillas **solo** cuando:
 
-1. **Sus videos sirven.** Se revisan en el celular al subirlos (MediaPipe) y otra vez aquí, con el modelo completo. Si alguno no sirve (no se ve a la persona o sus pies, no se detectan pasos o la sentadilla), la ficha queda en `requiere_revision` con la bandera `video_…`.
+1. **Sus videos sirven.** Se revisan en el celular al subirlos (MediaPipe) y otra vez aquí, con el modelo completo. Si alguno de los 2 videos caminando no sirve (no se ve a la persona o sus pies, o no se detectan pasos), la ficha queda en `requiere_revision` con la bandera `video_…`. La prueba de movimiento no detiene el pedido.
 2. **Está pagado**, o es gratis por código. La base de datos solo entrega a diseño los pedidos con `pagado = true` o `gratis = true`. Para marcar un pago, en el SQL Editor:
    ```sql
    select marcar_pagado('OS-...', 'transferencia', 'referencia del pago');

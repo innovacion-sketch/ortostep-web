@@ -3,7 +3,7 @@
 Convierte cada pedido que llega a Supabase en una **ficha de diseño de plantilla**:
 
 1. Toma las medidas del pie que la página ya calculó con la foto sobre la hoja: largo, ancho, cabezas metatarsales y contorno, en mm.
-2. Descarga los videos de movimiento y calcula las métricas de marcha y sentadilla con MediaPipe: cadencia, tiempo de paso, % de apoyo, asimetría y ángulo FPPA de rodilla. La prueba de movimiento es opcional (2026-12-14): sirve la sentadilla en una pierna o la versión fácil con las dos piernas; si falta o no se pudo medir, se diseña sin el FPPA y la bandera `prueba_movimiento_…` solo informa.
+2. Descarga los videos de movimiento y calcula las métricas de marcha y sentadilla con MediaPipe: cadencia, tiempo de paso, % de apoyo, asimetría y ángulo FPPA de rodilla. La prueba de movimiento es opcional (2026-12-14): llega como `sentadilla` (versión fácil con las dos piernas, o pedidos anteriores) o como `sentadilla-der` y `sentadilla-izq` (versión completa, un video por pierna), que se juntan en un solo resultado `sentadilla`; la pierna la da el video en que se subió, aunque la cámara lo haya guardado en espejo. Si falta o no se pudo medir, se diseña sin el FPPA de esa pierna y la bandera `prueba_movimiento_…` solo informa.
 3. Aplica reglas configurables y genera un **diseño sugerido por pie**: largo de plantilla, altura y posición del arco, copa de talón, poste medial, almohadilla metatarsal, talón suave, espesor y relleno de impresión.
 4. Marca **banderas** (diabetes, dolor intenso, cirugías, medición dudosa, talla que no cuadra, dolor en el dorso, etc.) que la diseñadora ve en el caso. Por decisión del 2026-11-26, **todos los pedidos pasan a diseño** y solo los detiene la falta de talla. Para volver a detener un tipo de caso, agrega su código a `banderas_que_bloquean` en `reglas.json` (por ejemplo `"diabetes"`).
 5. Sube a Supabase `ficha.json` y un `reporte.html` para el ortesista, y registra el estado en la tabla `disenos`.
@@ -27,7 +27,7 @@ Los videos se borran de la computadora al terminar cada pedido, porque son datos
 ```
 .venv\Scripts\python -m ortostep_worker vigilar           # modo continuo
 .venv\Scripts\python -m ortostep_worker procesar OS-...    # un pedido por folio
-.venv\Scripts\python -m ortostep_worker local CARPETA      # sin Supabase: CARPETA con pedido.json y videos (marcha.mp4, marcha-lateral.mp4, sentadilla.mp4)
+.venv\Scripts\python -m ortostep_worker local CARPETA      # sin Supabase: CARPETA con pedido.json y videos (marcha.mp4, marcha-lateral.mp4 y sentadilla.mp4, o sentadilla-der.mp4 y sentadilla-izq.mp4)
 .venv\Scripts\python tests\test_basico.py                  # pruebas
 ```
 

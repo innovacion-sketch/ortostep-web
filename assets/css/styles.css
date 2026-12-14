@@ -435,14 +435,23 @@ body.flow-open{overflow:hidden}
 .guia figcaption{margin-top:8px;font-size:.92rem;color:var(--ink-soft);font-weight:700}
 .guia-img{display:block;width:100%;max-width:320px;height:auto;margin:0 auto;background:var(--bg-soft);border-radius:12px;padding:6px}
 .guia-img.espejo{transform:scaleX(-1)}
-.guia-par{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.guia-par figure{margin:0;text-align:center}
-.guia-par img{display:block;width:100%;height:auto;background:var(--bg-soft);border-radius:12px;padding:6px}
-.guia-par figcaption{margin-top:4px;font-size:.85rem;font-weight:700;color:var(--ink-soft)}
 /* Prueba de movimiento opcional (paso 4) */
-.upload-card .opcional{font-size:.8rem;font-weight:700;color:var(--ink-soft)}
-.upload-card p.sin-estirar{flex:0 0 auto}
-.opciones-prueba{margin:0;padding-left:18px;color:var(--ink-soft);font-size:.93rem;display:grid;gap:4px}
+.guia-img.guia-alta{max-width:170px}
+/* Elegir la versión: fácil (1 video) o completa (1 video por pierna); solo se ven sus tarjetas */
+.prueba-mov{display:flex;flex-direction:column;gap:12px}
+.prueba-mov .sub-h{margin:28px 0 0;display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}
+.prueba-mov .opcional{font-size:.85rem;font-weight:700;color:var(--ink-soft)}
+.prueba-mov > p{margin:0;color:var(--ink-soft);font-size:.95rem}
+.elegir-prueba{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:100%;max-width:520px}
+.opcion-prueba{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 10px 12px;border:2px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);font:inherit;text-align:center;cursor:pointer}
+.opcion-prueba img{display:block;width:100%;height:auto;background:var(--bg-soft);border-radius:12px;padding:6px}
+.opcion-prueba .op-tit{font-weight:800;font-size:1rem}
+.opcion-prueba .op-sub{font-size:.82rem;font-weight:600;color:var(--ink-soft);line-height:1.3}
+.opcion-prueba[aria-pressed="true"]{border-color:var(--teal);box-shadow:0 0 0 3px var(--teal-pale)}
+.opcion-prueba[aria-pressed="true"] .op-tit::before{content:"\2713\00a0";color:var(--teal)}
+.opcion-prueba:focus-visible{outline:3px solid var(--teal-light);outline-offset:2px}
+.prueba-cards{margin-top:0}
+.upload-card[hidden]{display:none}
 .chip-saltar{align-self:center;font-size:.88rem}
 .chip-saltar[aria-pressed="true"]{border-color:var(--teal);background:var(--teal);color:#fff}
 .chip-saltar[aria-pressed="true"]::before{content:"\2713\00a0"}

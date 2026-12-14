@@ -77,7 +77,7 @@ En ningún modo los códigos aparecen en el código de la página.
 
 En el celular del cliente, sin enviar nada:
 
-- **Videos:** duración mínima (10 s para el escaneo, 6 s para marcha y sentadilla), resolución, luz y tamaño máximo. En los videos de movimiento, MediaPipe Pose revisa que se vea a la persona, sus pies y su cuerpo completo, que no haya otra persona y, en el lateral, que cruce el cuadro. La prueba de movimiento es opcional: vale la sentadilla en una pierna o la versión fácil (media sentadilla con las dos piernas, agarrado de una silla), y quien no puede hacer ninguna toca «No puedo hacer esta prueba».
+- **Videos:** duración mínima (10 s para el escaneo, 6 s para marcha y sentadilla), resolución, luz y tamaño máximo. En los videos de movimiento, MediaPipe Pose revisa que se vea a la persona, sus pies y su cuerpo completo, que no haya otra persona y, en el lateral, que cruce el cuadro. La prueba de movimiento es opcional y el cliente elige: la versión fácil (media sentadilla con las dos piernas, agarrado de una silla, 1 video), la completa (sentadilla en una pierna, 1 video por pierna) o «No puedo hacer esta prueba».
 - **Fotos:** resolución mínima, luz (ni muy oscura ni quemada) y nitidez (detecta fotos movidas o borrosas).
 - **Fotos de medida:** detecta la hoja, distingue carta de A4 aunque la foto esté inclinada, corrige la perspectiva y mide en mm el largo (desde la pared), el ancho del antepié, la posición de la 1.ª y la 5.ª cabeza metatarsal y el contorno del pie. Con eso llena el largo y sugiere la talla.
 - Si hay un error grave, la captura no se acepta. Si es solo una advertencia, se acepta y se le recomienda repetirla. El ortesista hace la revisión final.

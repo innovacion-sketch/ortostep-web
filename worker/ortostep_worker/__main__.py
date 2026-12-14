@@ -24,7 +24,9 @@ from . import exportacion
 from . import ficha as ficha_mod
 from . import marcha, reporte
 
-VIDEOS_MOVIMIENTO = ("marcha-lateral", "marcha", "sentadilla")
+# La prueba de movimiento llega como "sentadilla" (versión fácil, o pedidos de antes del
+# 2026-12-14) o como un video por pierna (versión completa).
+VIDEOS_MOVIMIENTO = ("marcha-lateral", "marcha", "sentadilla", "sentadilla-der", "sentadilla-izq")
 # Estados de disenos que ya no se pisan: el sistema de plantillas los tomó, validó o rechazó.
 ESTADOS_TOMADOS = {"en_cola_diseno", "stl_validado", "rechazado"}
 EXTENSIONES = (".mp4", ".mov", ".webm", ".m4v", ".3gp", ".mkv", ".avi")
@@ -61,7 +63,7 @@ def analizar_videos(rutas: dict[str, str], estatura: float | None) -> dict:
             out[tipo]["segundos_proceso"] = round(time.time() - t0, 1)
         except Exception as e:  # un video malo no detiene el pedido
             out[tipo] = {"error": f"No se pudo analizar: {e}"}
-    return out
+    return marcha.unir_sentadillas(out)
 
 
 def llamar_diseno(ruta_ficha: str, carpeta_salida: str, ruta_para_diseno: str = "") -> dict | None:

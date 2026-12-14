@@ -166,11 +166,15 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
     # el pedido sigue; por eso sus banderas no empiezan con "video".
     if archivos:
         m = metricas.get("sentadilla")
-        if not archivos.get("sentadilla"):
+        if not any(archivos.get(k) for k in ("sentadilla", "sentadilla-der", "sentadilla-izq")):
             bandera("prueba_movimiento_no_hecha", "El cliente no hizo la prueba de movimiento: se diseña sin el dato de alineación de rodilla.", False)
         elif m is None or m.get("error") or not (m.get("metricas") or {}):
             motivo = "no se pudo descargar" if m is None else (m.get("error") or "no se detectó la sentadilla")
             bandera("prueba_movimiento_sin_dato", f"La prueba de movimiento no se pudo medir ({motivo}): se diseña sin el dato de alineación de rodilla.", False)
+        elif m.get("faltan"):
+            # Versión completa (un video por pierna) con una pierna sin medir.
+            for lado, motivo in m["faltan"].items():
+                bandera(f"prueba_movimiento_sin_{lado}", f"La prueba de movimiento no se midió en la pierna {lado} ({motivo}): esa pierna se diseña sin el dato de alineación de rodilla.", False)
     for tipo, nombre in nombres.items():
         if not archivos:
             break

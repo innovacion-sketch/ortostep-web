@@ -694,24 +694,52 @@
             <span class="fname"></span>
             <p class="qstatus" aria-live="polite"></p>
           </div>
-          <div class="upload-card" data-key="sentadilla">
-            <h3>Prueba de movimiento <small class="opcional">(si puedes)</small> <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
-            <p class="sin-estirar">De frente a la cámara y descalzo, agarrado del respaldo de una silla puesta a tu lado. Elige la que puedas hacer sin dolor:</p>
-            <div class="guia-par">
-              <figure><img src="assets/img/guias/sentadilla-facil.svg?v=20261214" width="212" height="290" loading="lazy" alt="Animación de la versión fácil: agarrado de la silla, bajas la cadera como para sentarte y subes, con los dos pies en el piso" /><figcaption>Fácil</figcaption></figure>
-              <figure><img src="assets/img/guias/sentadilla-una.svg?v=20261214" width="212" height="290" loading="lazy" alt="Animación de la versión completa: agarrado de la silla, levantas un pie, bajas sobre la otra pierna y subes; luego cambias de pierna" /><figcaption>Completa</figcaption></figure>
+        </div>
+        <div class="prueba-mov" id="pruebaMov">
+          <h3 class="sub-h">Prueba de movimiento <small class="opcional">(si puedes)</small></h3>
+          <p>De frente a la cámara y descalzo, agarrado del respaldo de una silla puesta a tu lado. Toca la que puedas hacer sin dolor:</p>
+          <div class="elegir-prueba" role="group" aria-label="Elige la versión de la prueba de movimiento">
+            <button type="button" class="opcion-prueba" data-prueba="facil" aria-pressed="false">
+              <img src="assets/img/guias/sentadilla-facil.svg?v=20261214" width="212" height="290" loading="lazy" alt="Animación de la versión fácil: agarrado de la silla, bajas la cadera como para sentarte y subes, con los dos pies en el piso" />
+              <span class="op-tit">Fácil</span>
+              <span class="op-sub">Con los dos pies en el piso · 1 video</span>
+            </button>
+            <button type="button" class="opcion-prueba" data-prueba="completa" aria-pressed="false">
+              <img src="assets/img/guias/sentadilla-una.svg?v=20261214" width="212" height="290" loading="lazy" alt="Animación de la versión completa: agarrado de la silla, levantas un pie y bajas sobre la otra pierna; luego cambias de pierna" />
+              <span class="op-tit">Completa</span>
+              <span class="op-sub">En una pierna · 1 video por pierna</span>
+            </button>
+          </div>
+          <p>Si no puedes hacer ninguna (por edad, dolor o equilibrio), no pasa nada: toca el botón de abajo y sigue. Tu plantilla se diseña igual.</p>
+          <button type="button" class="chip chip-none chip-saltar" id="sentadillaNo" aria-pressed="false">No puedo hacer esta prueba</button>
+          <div class="demo-box small" hidden><p>Así se hace: mira el ejemplo</p><video data-src="videos/ejemplo-sentadilla.mp4" muted loop playsinline controls preload="none"></video></div>
+          <div class="capture-grid prueba-cards">
+            <div class="upload-card" data-key="sentadilla" data-prueba="facil" hidden>
+              <h3>Versión fácil <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
+              <p>Agarrado de la silla, baja la cadera como si fueras a sentarte, hasta donde puedas, y sube. Hazlo 3 veces, con los dos pies en el piso.</p>
+              <video class="uprev" controls playsinline muted></video>
+              <label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> Grabar o subir video<input type="file" accept="video/*" data-file="sentadilla" /></label>
+              <span class="fname"></span>
+              <p class="qstatus" aria-live="polite"></p>
             </div>
-            <ul class="opciones-prueba">
-              <li><strong>Fácil:</strong> baja la cadera como si fueras a sentarte, hasta donde puedas, y sube. 3 veces, con los dos pies en el piso.</li>
-              <li><strong>Completa:</strong> levanta un pie y baja despacio sobre la otra pierna, 3 veces; luego cambia de pierna.</li>
-            </ul>
-            <p>Si no puedes hacer ninguna (por edad, dolor o equilibrio), no pasa nada: toca el botón de abajo y sigue. Tu plantilla se diseña igual.</p>
-            <div class="demo-box small" hidden><p>Así se hace: mira el ejemplo</p><video data-src="videos/ejemplo-sentadilla.mp4" muted loop playsinline controls preload="none"></video></div>
-            <video class="uprev" controls playsinline muted></video>
-            <label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> Grabar o subir video<input type="file" accept="video/*" data-file="sentadilla" /></label>
-            <button type="button" class="chip chip-none chip-saltar" id="sentadillaNo" aria-pressed="false">No puedo hacer esta prueba</button>
-            <span class="fname"></span>
-            <p class="qstatus" aria-live="polite"></p>
+            <div class="upload-card" data-key="sentadilla-der" data-prueba="completa" hidden>
+              <h3>1. Parado en tu pierna derecha <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
+              <img class="guia-img guia-alta" src="assets/img/guias/sentadilla-pierna.svg?v=20261214" width="212" height="290" loading="lazy" alt="Animación: parado en la pierna derecha, marcada en naranja, levantas el pie izquierdo, bajas despacio y subes" />
+              <p>Agarrado de la silla, levanta el pie izquierdo y baja despacio sobre tu pierna derecha, hasta donde puedas, y sube. 3 veces.</p>
+              <video class="uprev" controls playsinline muted></video>
+              <label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> Grabar o subir video<input type="file" accept="video/*" data-file="sentadilla-der" /></label>
+              <span class="fname"></span>
+              <p class="qstatus" aria-live="polite"></p>
+            </div>
+            <div class="upload-card" data-key="sentadilla-izq" data-prueba="completa" hidden>
+              <h3>2. Parado en tu pierna izquierda <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
+              <img class="guia-img guia-alta espejo" src="assets/img/guias/sentadilla-pierna.svg?v=20261214" width="212" height="290" loading="lazy" alt="Animación: parado en la pierna izquierda, marcada en naranja, levantas el pie derecho, bajas despacio y subes" />
+              <p>Ahora al revés: levanta el pie derecho y baja despacio sobre tu pierna izquierda, hasta donde puedas, y sube. 3 veces.</p>
+              <video class="uprev" controls playsinline muted></video>
+              <label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> Grabar o subir video<input type="file" accept="video/*" data-file="sentadilla-izq" /></label>
+              <span class="fname"></span>
+              <p class="qstatus" aria-live="polite"></p>
+            </div>
           </div>
         </div>
       </section>

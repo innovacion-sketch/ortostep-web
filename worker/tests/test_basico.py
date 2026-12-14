@@ -182,7 +182,8 @@ def test_videos_validados_en_servidor():
 
 
 def serie_sentadilla(modo: str, valgo: float = 0.0, fps=30.0, dur=10.0):
-    """De frente a la cámara: 3 sentadillas. modo 'dos_piernas' (versión fácil) o 'una_pierna'.
+    """De frente a la cámara: 3 sentadillas. modo 'dos_piernas' (versión fácil), 'una_pierna'
+    (las dos piernas en el mismo video) o 'apoyo_izquierdo' / 'apoyo_derecho' (un video por pierna).
     valgo: cuánto se va cada rodilla hacia adentro al bajar (en fracción del ancho)."""
     t = np.arange(0, dur, 1 / fps)
     n = len(t)
@@ -197,6 +198,10 @@ def serie_sentadilla(modo: str, valgo: float = 0.0, fps=30.0, dur=10.0):
             # Primera mitad apoya la izquierda (el pie derecho arriba), luego al revés.
             arriba = (t >= dur / 2) if i_lado == 0 else (t < dur / 2)
             levantado = np.where(arriba, 0.06, 0.0)
+        elif modo in ("apoyo_izquierdo", "apoyo_derecho"):
+            # Todo el video sobre una pierna: la otra queda levantada.
+            apoya = 0 if modo == "apoyo_izquierdo" else 1
+            levantado = np.full(n, 0.0 if i_lado == apoya else 0.06)
         xy[:, cad] = np.stack([np.full(n, x), 0.50 + 0.08 * baja], 1)
         xy[:, rod] = np.stack([x - sx * valgo * baja, 0.68 + 0.02 * baja - levantado], 1)
         xy[:, tob] = np.stack([np.full(n, x), 0.87 - levantado], 1)
@@ -229,7 +234,52 @@ def test_sentadilla_una_pierna_sigue_igual():
     assert "caida_pelvis_grados" in r["metricas"]["izquierdo"]
 
 
+def test_sentadilla_un_video_por_pierna():
+    import copy
+    der = marcha.sentadilla(serie_sentadilla("apoyo_derecho", valgo=0.04))
+    izq = marcha.sentadilla(serie_sentadilla("apoyo_izquierdo", valgo=0.04))
+    assert der.get("modo") == "una_pierna" and set(der["metricas"]) == {"derecho"}, der
+    assert set(izq["metricas"]) == {"izquierdo"}, izq
+    # Los dos videos se juntan en un solo resultado "sentadilla", con la forma de siempre.
+    res = marcha.unir_sentadillas({"marcha": {"x": 1}, "sentadilla-der": der, "sentadilla-izq": izq})
+    assert set(res) == {"marcha", "sentadilla"}, res
+    s = res["sentadilla"]
+    assert s["modo"] == "una_pierna_por_video" and set(s["metricas"]) == {"derecho", "izquierdo"} and "faltan" not in s, s
+    assert all(v["fppa_grados"] > 10 for v in s["metricas"].values()), s
+    # Video en espejo (la cámara frontal cambia izquierda por derecha): manda la tarjeta.
+    res = marcha.unir_sentadillas({"sentadilla-der": izq, "sentadilla-izq": der})
+    s = res["sentadilla"]
+    assert set(s["metricas"]) == {"derecho", "izquierdo"} and s["videos"]["derecho"]["pierna_detectada"] == "izquierdo", s
+    # Sin pedidos de la versión completa, nada cambia.
+    viejo = {"sentadilla": izq}
+    assert marcha.unir_sentadillas(viejo) is viejo
+
+    p = pedido_ejemplo()
+    bueno = {"calidad": {"persona_pct": 1.0, "pies_visibles_pct": 0.95}, "metricas": {"cadencia_pasos_min": 110}}
+    p["archivos"] = {"marcha": "x/marcha.mp4", "marcha-lateral": "x/marcha-lateral.mp4",
+                     "sentadilla-der": "x/sentadilla-der.mp4", "sentadilla-izq": "x/sentadilla-izq.mp4"}
+    todo = marcha.unir_sentadillas({"marcha": bueno, "marcha-lateral": copy.deepcopy(bueno), "sentadilla-der": der, "sentadilla-izq": izq})
+    f = ficha.construir_ficha(p, todo)
+    assert not any(b["codigo"].startswith("prueba_movimiento") for b in f["banderas"]), f["banderas"]
+    assert not f["requiere_revision"]
+    assert any("FPPA" in j for j in f["diseno_sugerido"]["justificacion"]), f["diseno_sugerido"]["justificacion"]
+    # Una pierna sin medir: avisa cuál, pero el pedido sigue.
+    todo = marcha.unir_sentadillas({"marcha": bueno, "marcha-lateral": copy.deepcopy(bueno), "sentadilla-der": der,
+                                    "sentadilla-izq": {"calidad": {"persona_pct": 0.2}, "error": "No se detectó a la persona en suficientes cuadros."}})
+    f = ficha.construir_ficha(p, todo)
+    b = [x for x in f["banderas"] if x["codigo"].startswith("prueba_movimiento")]
+    assert [x["codigo"] for x in b] == ["prueba_movimiento_sin_izquierdo"] and not b[0]["bloquea"], b
+    assert not f["requiere_revision"]
+    # Ninguna pierna medida: igual que antes, se diseña sin el dato.
+    todo = marcha.unir_sentadillas({"marcha": bueno, "marcha-lateral": copy.deepcopy(bueno),
+                                    "sentadilla-der": {"error": "x"}, "sentadilla-izq": {"error": "y"}})
+    f = ficha.construir_ficha(p, todo)
+    assert any(x["codigo"] == "prueba_movimiento_sin_dato" and not x["bloquea"] for x in f["banderas"]), f["banderas"]
+    assert not f["requiere_revision"]
+
+
 if __name__ == "__main__":
     test_videos_validados_en_servidor(); test_sentadilla_dos_piernas(); test_sentadilla_una_pierna_sigue_igual()
+    test_sentadilla_un_video_por_pierna()
     test_cadencia_lateral(); test_cadencia_frontal(); test_ficha_y_reporte(); test_versiones_al_reprocesar()
     print("OK")

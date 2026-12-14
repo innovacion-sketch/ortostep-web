@@ -392,12 +392,67 @@ def sentadilla(s: Serie) -> dict:
     return out
 
 
+# La versión completa de la prueba de movimiento llega en un video por pierna (2026-12-14).
+POR_PIERNA = (("sentadilla-der", "derecho"), ("sentadilla-izq", "izquierdo"))
+
+
+def unir_sentadillas(res: dict) -> dict:
+    """Junta los dos videos de la versión completa (uno por pierna) en un solo resultado
+    'sentadilla' con la forma de siempre ({'metricas': {'derecho': .., 'izquierdo': ..}}), para que
+    la ficha, el reporte y el formato para diseño no cambien. La pierna la dice la tarjeta en que
+    se subió el video, no la detección: algunas cámaras frontales guardan el video en espejo y la
+    pierna izquierda se ve como derecha (el FPPA medido es el mismo)."""
+    if not any(k in res for k, _ in POR_PIERNA):
+        return res
+    out = dict(res)
+    metricas, videos, faltan = {}, {}, {}
+    for clave, lado in POR_PIERNA:
+        r = out.pop(clave, None)
+        if r is None:
+            faltan[lado] = "no se subió o no se pudo descargar"
+            continue
+        m = r.get("metricas") or {}
+        info = {"calidad": r.get("calidad"), "modo_detectado": r.get("modo"), "segundos_proceso": r.get("segundos_proceso")}
+        if r.get("error") or not m:
+            info["error"] = r.get("error") or "no se detectó la sentadilla"
+            faltan[lado] = info["error"]
+        else:
+            if r.get("modo") == "dos_piernas" and lado in m:
+                detectado = lado
+                info["nota"] = "Hizo la sentadilla con los dos pies en el piso: el FPPA sale menor que en una pierna."
+            else:
+                # Si cambió de pierna a media grabación, cuenta la que sostuvo más tiempo.
+                detectado = max(m, key=lambda k: (m[k] or {}).get("cuadros", 0))
+            metricas[lado] = dict(m[detectado])
+            info["pierna_detectada"] = detectado
+        videos[lado] = info
+    # Calidad con la misma forma que la de un solo video (la peor de las dos); la de cada video
+    # queda en "videos".
+    cals = [v["calidad"] for v in videos.values() if isinstance(v.get("calidad"), dict)]
+    cal = {}
+    for k in ("cuadros_analizados", "fps_analisis", "persona_pct", "pies_visibles_pct"):
+        nums = [c[k] for c in cals if isinstance(c.get(k), (int, float))]
+        if nums:
+            cal[k] = sum(nums) if k == "cuadros_analizados" else min(nums)
+    comb = {"vista": "frontal", "modo": "una_pierna_por_video", "videos": videos, "calidad": cal,
+            "nota": "FPPA 2D: útil para detectar desalineación de rodilla (tamizaje); no equivale al valgo 3D. Un video por pierna."}
+    if metricas:
+        comb["metricas"] = metricas
+        if faltan:
+            comb["faltan"] = faltan
+    else:
+        comb["metricas"] = {}
+        comb["error"] = "; ".join(f"pierna {lado}: {motivo}" for lado, motivo in faltan.items())
+    out["sentadilla"] = comb
+    return out
+
+
 def analizar(video: str, tipo: str, modelo: str, estatura_cm: float | None = None) -> dict:
     s = extraer_poses(video, modelo)
     if tipo == "marcha-lateral":
         return marcha_lateral(s, estatura_cm)
     if tipo == "marcha":
         return marcha_frontal(s)
-    if tipo == "sentadilla":
+    if tipo in ("sentadilla", "sentadilla-der", "sentadilla-izq"):
         return sentadilla(s)
     raise ValueError(tipo)

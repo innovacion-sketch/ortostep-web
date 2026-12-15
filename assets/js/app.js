@@ -246,7 +246,7 @@
   $('photoGrid').innerHTML = PHOTOS.map(function (p) {
     return '<div class="upload-card" data-key="' + p.key + '">' +
       '<h3>' + p.title + ' <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>' +
-      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261214" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
+      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261215" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
       '<p>' + p.text + '</p>' +
       '<img class="uprev" alt="Vista previa: ' + p.label + '" />' +
       '<label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Tomar o subir foto<input type="file" accept="image/*" data-file="' + p.key + '" /></label>' +
@@ -380,6 +380,7 @@
       openDialog(gate, $('gateTitle'));
       return;
     }
+    precargarEjemplos();
     if (product && PRODUCTS[product]) setProduct(product);
     if (S.restored && hasProgress()) {
       $('resumeText').textContent = 'Retomamos tu expediente donde lo dejaste (paso ' + S.step + ' de 8).';
@@ -411,7 +412,8 @@
 
   /* ---------- Ejemplos animados, paso a paso ----------
      Cada ejemplo es una serie de escenas (animaciones SVG) con su texto, que avanzan solas como un
-     video corto. Cada escena arranca desde el principio: se carga como blob nuevo cada vez. */
+     video corto. El dibujo, el texto y la barra usan el mismo reloj (e.t): una escena empieza hasta
+     que su dibujo ya está listo y se queda en su último cuadro hasta que entra la siguiente. */
   var EJEMPLOS = {
     escaneo: [
       { img: 'ej-hoja', ms: 5000, texto: 'Pon una hoja blanca en el piso, lejos de la pared.' },
@@ -440,45 +442,71 @@
   var ICO_PAUSA = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>';
   var ICO_SEGUIR = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>';
   var svgGuias = {};
-  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261214'; }
+  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261215'; }
+  // Da el dibujo ya leído, o null si no se pudo bajar (y lo vuelve a intentar la próxima vez).
   function svgGuia(n) {
-    if (!svgGuias[n]) svgGuias[n] = fetch(guiaUrl(n)).then(function (r) { return r.ok ? r.text() : null; }).catch(function () { return null; });
+    if (!svgGuias[n]) {
+      svgGuias[n] = fetch(guiaUrl(n)).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+        var s = t ? new DOMParser().parseFromString(t, 'image/svg+xml').documentElement : null;
+        return s && s.nodeName === 'svg' && s.setCurrentTime ? s : null;
+      }).catch(function () { return null; }).then(function (s) {
+        if (!s) delete svgGuias[n];
+        return s;
+      });
+    }
     return svgGuias[n];
   }
-  function ejCorrer(e) {
-    clearTimeout(e.timer);
-    if (e.pausado || !e.visible) { e.barra.style.animationPlayState = 'paused'; return; }
-    e.barra.style.animationPlayState = 'running';
-    e.desde = Date.now();
-    e.timer = setTimeout(function () { ejPaso(e, (e.i + 1) % e.pasos.length); }, Math.max(0, e.resta));
-  }
-  function ejDetener(e) {
-    clearTimeout(e.timer);
-    if (e.desde) e.resta -= Date.now() - e.desde;
-    e.desde = 0;
-    e.barra.style.animationPlayState = 'paused';
+  function precargarEjemplos() {
+    Object.keys(EJEMPLOS).forEach(function (k) { EJEMPLOS[k].forEach(function (p) { svgGuia(p.img); }); });
   }
   function ejTexto(e, k) {
     e.texto.innerHTML = '<b>Paso ' + (k + 1) + ' de ' + e.pasos.length + '.</b> ' + e.pasos[k].texto;
     e.botones.forEach(function (b, j) { if (j === k) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
   }
-  function ejPaso(e, k) {
-    var p = e.pasos[k];
-    clearTimeout(e.timer);
-    e.i = k; e.resta = p.ms; e.desde = 0;
-    ejTexto(e, k);
-    svgGuia(p.img).then(function (txt) {
-      if (e.i !== k) return;
-      var viejo = e.blob;
-      e.blob = txt && window.URL && URL.createObjectURL ? URL.createObjectURL(new Blob([txt], { type: 'image/svg+xml' })) : null;
-      e.img.classList.toggle('espejo', !!p.espejo);
-      e.img.src = e.blob || guiaUrl(p.img);
-      if (viejo) setTimeout(function () { URL.revokeObjectURL(viejo); }, 2000);
+  // El dibujo va en un shadow root para que sus estilos e ids no se mezclen con los de la página.
+  function ejMontar(e, svg) {
+    var p = e.pasos[e.i], raiz = e.raiz || e.lienzo;
+    e.svg = null;
+    e.lienzo.classList.toggle('espejo', !!p.espejo);
+    raiz.innerHTML = '';
+    var pieza = svg && e.raiz ? document.importNode(svg, true) : document.createElement('img');
+    pieza.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain';
+    if (svg && e.raiz) e.svg = pieza;
+    else { pieza.alt = ''; pieza.src = guiaUrl(p.img); }
+    raiz.appendChild(pieza);
+    if (e.svg) e.svg.pauseAnimations();
+  }
+  function ejPintar(e, ms) {
+    // Nunca llega a la duración exacta: ahí la animación del SVG volvería a empezar.
+    if (e.svg) e.svg.setCurrentTime(Math.min(ms, e.pasos[e.i].ms - 30) / 1000);
+    e.barra.style.transform = 'scaleX(' + Math.min(1, e.t / e.pasos[e.i].ms) + ')';
+  }
+  function ejCorrer(e) {
+    cancelAnimationFrame(e.raf);
+    if (e.pausado || !e.visible || !e.listo) return;
+    var antes = 0;
+    e.raf = requestAnimationFrame(function cuadro(ahora) {
+      if (antes) e.t += Math.min(100, ahora - antes);
+      antes = ahora;
+      ejPintar(e, e.t);
+      if (e.t >= e.pasos[e.i].ms) { ejPaso(e, (e.i + 1) % e.pasos.length); return; }
+      e.raf = requestAnimationFrame(cuadro);
     });
-    e.barra.style.animation = 'none';
-    void e.barra.offsetWidth;
-    e.barra.style.animation = 'ej-avance ' + p.ms + 'ms linear forwards';
-    ejCorrer(e);
+  }
+  function ejPaso(e, k) {
+    var turno = ++e.turno;
+    cancelAnimationFrame(e.raf);
+    e.listo = false;
+    var limite = new Promise(function (r) { setTimeout(function () { r(null); }, 8000); });
+    Promise.race([svgGuia(e.pasos[k].img), limite]).then(function (svg) {
+      if (turno !== e.turno) return;
+      e.i = k; e.t = 0; e.listo = true;
+      ejTexto(e, k);
+      ejMontar(e, svg);
+      // En pausa se muestra un cuadro representativo de la escena, no el primero.
+      ejPintar(e, e.pausado ? e.pasos[k].ms * 0.6 : 0);
+      ejCorrer(e);
+    });
   }
   function ejPintarPausa(e) {
     e.pausa.innerHTML = e.pausado ? ICO_SEGUIR + ' Seguir' : ICO_PAUSA + ' Pausa';
@@ -489,20 +517,21 @@
     if (!pasos) { fig.hidden = true; return; }
     fig.setAttribute('aria-label', 'Ejemplo animado, paso a paso');
     fig.innerHTML = '<p class="ej-tit">Así se hace, paso a paso</p>' +
-      '<div class="ej-cuadro"><img class="ej-img" alt="" aria-hidden="true" /><span class="ej-barra" aria-hidden="true"><i></i></span></div>' +
+      '<div class="ej-cuadro"><div class="ej-lienzo" aria-hidden="true"></div><span class="ej-barra" aria-hidden="true"><i></i></span></div>' +
       '<figcaption class="ej-texto"></figcaption>' +
       '<div class="ej-ctrl"><div class="ej-pasos" role="group" aria-label="Pasos del ejemplo">' +
       pasos.map(function (p, k) { return '<button type="button" aria-label="Ver el paso ' + (k + 1) + '">' + (k + 1) + '</button>'; }).join('') +
       '</div><button type="button" class="ej-pausa"></button></div>';
     var e = {
-      pasos: pasos, i: 0, resta: pasos[0].ms, desde: 0, timer: 0, blob: null, visible: false, pausado: reduceMotion,
-      img: fig.querySelector('.ej-img'), barra: fig.querySelector('.ej-barra i'), texto: fig.querySelector('.ej-texto'),
+      pasos: pasos, i: 0, t: 0, turno: 0, raf: 0, svg: null, listo: false, visible: false, pausado: reduceMotion,
+      lienzo: fig.querySelector('.ej-lienzo'), barra: fig.querySelector('.ej-barra i'), texto: fig.querySelector('.ej-texto'),
       botones: qsa('.ej-pasos button', fig), pausa: fig.querySelector('.ej-pausa')
     };
+    e.raiz = e.lienzo.attachShadow ? e.lienzo.attachShadow({ mode: 'open' }) : null;
     e.botones.forEach(function (b, k) { b.addEventListener('click', function () { ejPaso(e, k); }); });
     e.pausa.addEventListener('click', function () {
       e.pausado = !e.pausado;
-      if (e.pausado) ejDetener(e); else ejCorrer(e);
+      ejCorrer(e);
       ejPintarPausa(e);
     });
     ejPintarPausa(e);
@@ -513,7 +542,7 @@
       var v = ents[ents.length - 1].isIntersecting;
       if (v === e.visible) return;
       e.visible = v;
-      if (v) ejPaso(e, e.i); else ejDetener(e);
+      if (v && (!e.pausado || !e.listo)) ejPaso(e, e.i); else ejCorrer(e);
     }, { threshold: 0.35 }).observe(fig);
   }
   qsa('[data-ejemplo]', flow).forEach(crearEjemplo);

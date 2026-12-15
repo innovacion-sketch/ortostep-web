@@ -14,7 +14,7 @@
   </rect>
   <g>
     <animateTransform attributeName="transform" type="scale" values="1.45;1;1" keyTimes="0;0.35;1" calcMode="spline" keySplines="0.3 0 0.3 1;0 0 1 1" dur="5s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;1;1" keyTimes="0;0.15;1" dur="5s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values=".55;1;1" keyTimes="0;0.12;1" dur="5s" repeatCount="indefinite"/>
     <rect x="-38" y="-52" width="76" height="104" class="hoja"/>
   </g>
 </g>

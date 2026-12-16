@@ -43,6 +43,98 @@ class Serie:
     ancho: int
     alto: int
     cuadros_totales: int
+    leida: Serie | None = None  # los cuadros como venían en el video, si hubo que remuestrear
+
+
+# ---------- tiempo real de cada cuadro ----------
+# Los videos grabados en la página (MediaRecorder) no tienen cuadros por segundo fijos: con poca
+# luz el celular baja de 30 a 15, y a veces se pierden cuadros. Su cabecera trae un promedio, o en
+# webm un dato inservible (1000). El tiempo de cada cuadro se toma de su propia marca.
+TOLERANCIA_S = 0.010  # hasta aquí, índice / fps y la marca real son lo mismo para estas medidas
+HUECO_MAX_S = 0.25    # se interpola hasta medio paso, más o menos; un hueco mayor queda sin dato
+
+
+def _fps_valido(fps: float) -> bool:
+    return bool(5 <= fps <= 240)
+
+
+def reloj(pos_ms, fps_cabecera: float) -> tuple[np.ndarray, float | None]:
+    """Segundos de cada cuadro desde el primero, y los cuadros por segundo si son constantes
+    (None si varían). Si las marcas del video no sirven, usa índice / fps de la cabecera."""
+    pos = np.asarray(pos_ms, dtype=float) / 1000.0
+    n = len(pos)
+    i = np.arange(n)
+    fps = float(fps_cabecera) if _fps_valido(fps_cabecera) else 30.0
+    if n < 3 or not np.isfinite(pos).all():
+        return i / fps, fps
+    # Sirve la marca que avanza respecto a todas las anteriores. Unas pocas repetidas se
+    # interpolan; si son muchas, o el ritmo que resulta es imposible, no se confía en ninguna.
+    sirve = np.r_[True, pos[1:] > np.maximum.accumulate(pos)[:-1]]
+    buenas = np.flatnonzero(sirve)
+    if len(buenas) < max(3, 0.9 * n):
+        return i / fps, fps
+    media = (buenas[-1] - buenas[0]) / (pos[buenas[-1]] - pos[buenas[0]])
+    if not 2 <= media <= 1000:
+        return i / fps, fps
+    t = np.interp(i, buenas, pos[buenas]) - pos[0]
+    cola = i > buenas[-1]
+    t[cola] += (i[cola] - buenas[-1]) / media
+    for f in (fps, (n - 1) / t[-1]):
+        if _fps_valido(f) and np.abs(i / f - t).max() <= TOLERANCIA_S:
+            return i / f, f
+    return t, None
+
+
+def elegir_cuadros(t: np.ndarray, fps: float | None, fps_max: float) -> np.ndarray:
+    """Índices de los cuadros que se analizan para no pasar de fps_max."""
+    if fps:
+        return np.arange(0, len(t), max(1, round(fps / fps_max)))
+    # A lo más un cuadro por cada 1/fps_max segundos. El medio cuadro de margen evita perder
+    # cuadros de un video de 30 solo porque llegan unos milisegundos antes o después.
+    margen = min(float(np.median(np.diff(t))), 1 / fps_max) / 2
+    casilla = np.floor((t + margen) * fps_max)
+    return np.flatnonzero(np.diff(casilla, prepend=-1) > 0)
+
+
+def remuestrear(s: Serie, fps: float, hueco_max: float = HUECO_MAX_S) -> Serie:
+    """Pasa una serie de cuadros irregulares a una rejilla uniforme (lo que suponen los filtros y
+    la búsqueda de pasos). Interpola entre cuadros con persona si están a hueco_max o menos; los
+    huecos mayores quedan sin dato (NaN)."""
+    con = np.flatnonzero(~np.isnan(s.xy).all(axis=(1, 2)))
+    if len(con) < 2:
+        return s
+    tc = s.t[con]
+    t = np.arange(int(np.floor(s.t[-1] * fps + 1e-6)) + 1) / fps
+    b = np.clip(np.searchsorted(tc, t, side="right"), 1, len(tc) - 1)
+    a = b - 1
+    w = np.clip((t - tc[a]) / (tc[b] - tc[a]), 0, 1)
+    cerca = np.where(np.abs(t - tc[a]) <= np.abs(tc[b] - t), a, b)
+    largo = tc[b] - tc[a] > hueco_max
+    w = np.where(largo, cerca == b, w)
+    sin_dato = np.abs(tc[cerca] - t) > 0.5 / fps
+    sin_dato &= largo | (t < tc[0]) | (t > tc[-1])
+    peso = w[:, None, None]
+    xy = (1 - peso) * s.xy[con[a]] + peso * s.xy[con[b]]
+    vis = (1 - peso[:, 0]) * s.vis[con[a]] + peso[:, 0] * s.vis[con[b]]
+    xy[sin_dato], vis[sin_dato] = np.nan, 0.0
+    return Serie(t, xy, vis, fps, s.ancho, s.alto, s.cuadros_totales, leida=s)
+
+
+def leer_reloj(video: str) -> tuple[np.ndarray, float | None]:
+    """Recorre el video sin analizarlo para saber el tiempo de cada cuadro."""
+    import cv2
+
+    cap = cv2.VideoCapture(video)
+    if not cap.isOpened():
+        raise RuntimeError(f"No se pudo abrir el video: {video}")
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    pos = []
+    while cap.grab():
+        pos.append(cap.get(cv2.CAP_PROP_POS_MSEC))
+    cap.release()
+    if not pos:
+        raise RuntimeError("El video no tiene cuadros que se puedan leer.")
+    return reloj(pos, fps)
 
 
 def extraer_poses(video: str, modelo: str, fps_max: float = 30.0) -> Serie:
@@ -51,13 +143,9 @@ def extraer_poses(video: str, modelo: str, fps_max: float = 30.0) -> Serie:
     from mediapipe.tasks import python as mp_python
     from mediapipe.tasks.python import vision
 
+    t, fps = leer_reloj(video)
+    elegidos = set(elegir_cuadros(t, fps, fps_max).tolist())
     cap = cv2.VideoCapture(video)
-    if not cap.isOpened():
-        raise RuntimeError(f"No se pudo abrir el video: {video}")
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    if not (5 <= fps <= 240):
-        fps = 30.0
-    paso = max(1, round(fps / fps_max))
     opciones = vision.PoseLandmarkerOptions(
         base_options=mp_python.BaseOptions(model_asset_path=modelo),
         running_mode=vision.RunningMode.VIDEO,
@@ -68,19 +156,21 @@ def extraer_poses(video: str, modelo: str, fps_max: float = 30.0) -> Serie:
     )
     ts, puntos, visib = [], [], []
     i = 0
+    t_ms = -1
     ancho = alto = 0
     with vision.PoseLandmarker.create_from_options(opciones) as det:
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break
-            if i % paso == 0:
+        while cap.grab():
+            if i in elegidos:
+                ok, frame = cap.retrieve()
+                if not ok:
+                    break
                 alto, ancho = frame.shape[:2]
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                t_ms = int(round(i * 1000.0 / fps))
+                marca = i * 1000.0 / fps if fps else t[i] * 1000.0
+                t_ms = max(t_ms + 1, int(round(marca)))  # MediaPipe exige que siempre avance
                 res = det.detect_for_video(img, t_ms)
-                ts.append(i / fps)
+                ts.append(t[i])
                 if res.pose_landmarks:
                     lm = res.pose_landmarks[0]
                     puntos.append([[p.x, p.y] for p in lm])
@@ -90,7 +180,16 @@ def extraer_poses(video: str, modelo: str, fps_max: float = 30.0) -> Serie:
                     visib.append([0.0] * 33)
             i += 1
     cap.release()
-    return Serie(np.array(ts), np.array(puntos, dtype=float), np.array(visib, dtype=float), fps / paso, ancho, alto, i)
+    ts = np.array(ts)
+    if fps:
+        tasa = fps / max(1, round(fps / fps_max))
+    else:
+        tasa = (len(ts) - 1) / ts[-1] if len(ts) > 1 else fps_max
+    s = Serie(ts, np.array(puntos, dtype=float), np.array(visib, dtype=float), float(tasa), ancho, alto, i)
+    # Los filtros están ajustados para unos 30 cuadros por segundo: un video parejo de 24 o más
+    # (el "24" de las cámaras es 23.976) se usa tal cual; uno irregular, o parejo pero lento (15
+    # con poca luz), se pasa a la rejilla.
+    return s if fps and tasa >= 0.79 * fps_max else remuestrear(s, fps_max)
 
 
 # ---------- utilidades ----------
@@ -140,6 +239,7 @@ def angulo(a, b, c) -> float:
 
 
 def calidad(s: Serie, indices=(TOB_I, TOB_D, TAL_I, TAL_D, PUN_I, PUN_D)) -> dict:
+    s = s.leida or s  # se juzga lo que sí se grabó, no los cuadros interpolados
     det = ~np.isnan(s.xy[:, CAD_I, 0])
     pies = det & (s.vis[:, list(indices)] > 0.5).all(axis=1)
     return {
@@ -352,9 +452,12 @@ def sentadilla(s: Serie) -> dict:
     dif = suavizar(ti[:, 1] - td[:, 1], 5)  # positivo: tobillo izquierdo más abajo → apoyo izquierdo
     cad_y = suavizar(((_px(s, CAD_I) + _px(s, CAD_D)) / 2)[:, 1], 5)
     minimo = max(5, int(0.5 * s.fps))
+    # Si la grabación se congeló, el hueco queda sin dato y suavizar() lo rellena con una recta: esos
+    # instantes no cuentan como apoyo ni para buscar lo más hondo (podían mover el FPPA 10 grados).
+    hay = np.ones(len(s.t), bool) if s.leida is None else ~np.isnan(s.xy[:, CAD_I, 1])
     res: dict = {}
     for lado, signo, C, R, T, Cot in (("izquierdo", 1, CAD_I, ROD_I, TOB_I, CAD_D), ("derecho", -1, CAD_D, ROD_D, TOB_D, CAD_I)):
-        apoyo = signo * dif > umbral
+        apoyo = (signo * dif > umbral) & hay
         if apoyo.sum() < minimo:
             continue
         idx = np.where(apoyo)[0]
@@ -371,7 +474,7 @@ def sentadilla(s: Serie) -> dict:
     # Versión fácil: los dos pies en el piso y la cadera baja como para sentarse.
     pies_y = suavizar((ti[:, 1] + td[:, 1]) / 2, 5)
     alto = pies_y - cad_y  # de la cadera a los tobillos, en px; se acorta al bajar
-    validos = (np.abs(dif) <= umbral) & ~np.isnan(alto)
+    validos = (np.abs(dif) <= umbral) & ~np.isnan(alto) & hay
     if validos.sum() >= minimo:
         de_pie = float(np.nanpercentile(alto[validos], 90))
         bajada = 1 - alto / de_pie if de_pie > 0 else np.zeros_like(alto)

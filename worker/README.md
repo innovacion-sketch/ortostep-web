@@ -9,6 +9,8 @@ Convierte cada pedido que llega a Supabase en una **ficha de diseño de plantill
 5. Sube a Supabase `ficha.json` y un `reporte.html` para el ortesista, y registra el estado en la tabla `disenos`.
 6. Si se configura `DISENO_CMD`, llama al **sistema de diseño de plantillas** con la ficha y sube los archivos 3D que genere.
 
+Los videos llegan de la grabadora de la página (`assets/js/grabadora.js`), en mp4 o webm. Con poca luz el celular graba menos cuadros por segundo, y a veces se salta algunos, así que el tiempo de cada cuadro se lee del propio video y los videos irregulares se pasan a 30 cuadros por segundo antes de medir. Las pruebas usan los videos de `tests/videos`: la construcción del Dockerfile falla si faltan.
+
 Los videos se borran de la computadora al terminar cada pedido, porque son datos de salud.
 
 ## Instalación (Windows)

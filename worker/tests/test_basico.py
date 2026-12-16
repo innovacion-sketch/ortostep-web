@@ -14,9 +14,10 @@ from ortostep_worker import ficha, marcha, reporte  # noqa: E402
 AQUI = os.path.dirname(os.path.abspath(__file__))
 
 
-def serie_caminando(cadencia=108.0, fps=30.0, dur=12.0, ancho=1920, alto=1080, asim=0.0):
-    """Persona caminando de izquierda a derecha y regresando (vista lateral)."""
-    t = np.arange(0, dur, 1 / fps)
+def serie_caminando(cadencia=108.0, fps=30.0, dur=12.0, ancho=1920, alto=1080, asim=0.0, t=None):
+    """Persona caminando de izquierda a derecha y regresando (vista lateral). t: instantes propios,
+    para simular videos con cuadros irregulares."""
+    t = np.arange(0, dur, 1 / fps) if t is None else np.asarray(t, dtype=float)
     n = len(t)
     xy = np.full((n, 33, 2), np.nan)
     f_zancada = cadencia / 120.0  # zancadas por segundo
@@ -282,4 +283,7 @@ if __name__ == "__main__":
     test_videos_validados_en_servidor(); test_sentadilla_dos_piernas(); test_sentadilla_una_pierna_sigue_igual()
     test_sentadilla_un_video_por_pierna()
     test_cadencia_lateral(); test_cadencia_frontal(); test_ficha_y_reporte(); test_versiones_al_reprocesar()
+    # El Dockerfile corre este archivo: aquí van también las del tiempo de los videos grabados en la página.
+    import test_tiempo_video
+    test_tiempo_video.correr()
     print("OK")

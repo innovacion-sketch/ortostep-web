@@ -118,10 +118,16 @@ def test_ficha_y_reporte():
 
 class SupabaseFalso:
     """Simula Supabase para probar el flujo de procesar_pedido sin red."""
-    def __init__(self, ultimo=None):
+    def __init__(self, ultimo=None, automatico=False, falla=None):
         self.ultimo, self.subidos, self.filas, self.estados = ultimo, {}, [], []
+        self.automatico, self.falla = automatico, falla
     def descargar(self, ruta, destino):
-        raise AssertionError("no debería descargar sin videos")
+        assert self.falla, "no debería descargar sin videos"
+        import requests
+        resp = requests.Response(); resp.status_code = self.falla
+        raise requests.HTTPError("falla", response=resp)
+    def diseno_automatico(self):
+        return self.automatico
     def subir(self, ruta, contenido, tipo):
         self.subidos[ruta] = len(contenido); return ruta
     def ultimo_diseno(self, pedido_id):
@@ -153,6 +159,76 @@ def test_versiones_al_reprocesar():
     p2 = copy.deepcopy(p); p2["datos"]["medidas"]["talla_mx"] = "Otra"
     f2 = ficha.construir_ficha(p2)
     assert any(b["codigo"] == "sin_talla" for b in f2["banderas"]) and f2["requiere_revision"]
+
+
+def test_diseno_automatico():
+    """El aviso «sin pagar» solo sale con el interruptor encendido; un video perdido no atora el pedido."""
+    import requests
+    from ortostep_worker.__main__ import procesar_pedido
+    reglas, p = ficha.cargar_reglas(), pedido_ejemplo()
+    def banderas(pedido, **kw):
+        sb = SupabaseFalso(**kw); r = procesar_pedido(sb, pedido, reglas)
+        return [b["codigo"] for b in sb.filas[0]["banderas"]], r["estado"]
+    b, estado = banderas(p, automatico=True)
+    assert "sin_pago" in b and estado == "ficha_lista", (b, estado)          # avisa, no detiene
+    assert "sin_pago" not in banderas(p)[0]
+    assert "sin_pago" not in banderas(dict(p, pagado=True), automatico=True)[0]
+    assert "sin_pago" not in banderas(dict(p, gratis=True), automatico=True)[0]
+    con_videos = dict(p, archivos={"marcha": "x/marcha.mp4", "marcha-lateral": "x/lateral.mp4"})
+    b, estado = banderas(con_videos, automatico=True, falla=400)             # el archivo no existe: se marca
+    assert "video_marcha_faltante" in b and estado == "requiere_revision", (b, estado)
+    try:
+        banderas(con_videos, automatico=True, falla=503)                     # falla pasajera: se reintenta entero
+        raise AssertionError("debía fallar")
+    except requests.HTTPError:
+        pass
+
+
+def test_vigilar_no_disena_dos_veces():
+    """Si la ficha se guardó y falló solo el último paso, el reintento no crea otra versión. Un reproceso a propósito, sí."""
+    import contextlib, io
+    from ortostep_worker import __main__ as programa, supabase_api
+
+    class Base(SupabaseFalso):
+        def __init__(self, fallas=0, version=0, falla_subir=0):
+            super().__init__({"version": version, "estado": "en_cola_diseno"} if version else None)
+            self.fallas, self.falla_subir, self.estado, self.vueltas = fallas, falla_subir, "nuevo", 0
+        def pedidos_pendientes(self):
+            self.vueltas += 1
+            if self.vueltas > 8:
+                raise KeyboardInterrupt
+            return [pedido_ejemplo()] if self.estado == "nuevo" else []
+        def subir(self, ruta, contenido, tipo):
+            if self.falla_subir:
+                self.falla_subir -= 1
+                raise OSError("almacenamiento caído")
+            return super().subir(ruta, contenido, tipo)
+        def guardar_diseno(self, fila):
+            super().guardar_diseno(fila)
+            self.ultimo = {"version": fila["version"], "estado": "en_cola_diseno"}      # el sistema de plantillas la toma enseguida
+        def marcar_pedido(self, pedido_id, estado):
+            if self.fallas:
+                self.fallas -= 1
+                raise OSError("503")
+            self.estado = estado
+
+    def correr(**kw):
+        sb = Base(**kw)
+        original, dormir = supabase_api.Supabase, programa.time.sleep
+        supabase_api.Supabase, programa.time.sleep = (lambda *a: sb), (lambda s: None)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                programa.main(["x", "vigilar"])
+        except KeyboardInterrupt:
+            pass
+        finally:
+            supabase_api.Supabase, programa.time.sleep = original, dormir
+        return [f["version"] for f in sb.filas], sb.estado
+    assert correr() == ([1], "ficha_lista")
+    assert correr(fallas=1) == ([1], "ficha_lista") and correr(fallas=3) == ([1], "ficha_lista")
+    assert correr(version=1) == ([2], "ficha_lista")                         # lo pusieron en «nuevo» para rehacerlo
+    assert correr(version=1, falla_subir=2) == ([2], "ficha_lista")
+    assert correr(falla_subir=99) == ([], "error_ficha")
 
 
 def test_videos_validados_en_servidor():
@@ -289,9 +365,10 @@ def test_sentadilla_un_video_por_pierna():
 
 
 if __name__ == "__main__":
-    test_videos_validados_en_servidor(); test_sentadilla_dos_piernas(); test_sentadilla_una_pierna_sigue_igual()
-    test_sentadilla_un_video_por_pierna()
-    test_cadencia_lateral(); test_cadencia_frontal(); test_ficha_y_reporte(); test_versiones_al_reprocesar()
+    for nombre, prueba in list(globals().items()):
+        if nombre.startswith("test_"):
+            prueba()
+            print("ok", nombre)
     # El Dockerfile corre este archivo: aquí van también las del tiempo de los videos grabados en la página.
     import test_tiempo_video
     test_tiempo_video.correr()

@@ -30,7 +30,7 @@ class Supabase:
     # ---- tablas ----
     def pedidos_pendientes(self, limite: int = 5) -> list[dict]:
         r = self.s.get(f"{self.url}/rest/v1/pedidos", params={
-            "select": "id,folio,creado,estado,producto,gratis,datos,archivos",
+            "select": "id,folio,creado,estado,producto,gratis,pagado,datos,archivos",
             "estado": "eq.nuevo", "order": "creado.asc", "limit": str(limite)}, timeout=30)
         r.raise_for_status()
         return r.json()
@@ -38,15 +38,24 @@ class Supabase:
     def pedido(self, id_o_folio: str) -> dict | None:
         campo = "folio" if id_o_folio.upper().startswith("OS-") else "id"
         r = self.s.get(f"{self.url}/rest/v1/pedidos", params={
-            "select": "id,folio,creado,estado,producto,gratis,datos,archivos", campo: f"eq.{id_o_folio}"}, timeout=30)
+            "select": "id,folio,creado,estado,producto,gratis,pagado,datos,archivos", campo: f"eq.{id_o_folio}"}, timeout=30)
         r.raise_for_status()
         filas = r.json()
         return filas[0] if filas else None
 
     def marcar_pedido(self, pedido_id: str, estado: str) -> None:
-        r = self.s.patch(f"{self.url}/rest/v1/pedidos", params={"id": f"eq.{pedido_id}"},
+        # Si lo cancelaron mientras se hacía su ficha, se queda cancelado.
+        r = self.s.patch(f"{self.url}/rest/v1/pedidos", params={"id": f"eq.{pedido_id}", "estado": "neq.cancelado"},
                          json={"estado": estado}, headers={"Prefer": "return=minimal"}, timeout=30)
         r.raise_for_status()
+
+    def diseno_automatico(self) -> bool:
+        """¿Está encendido el interruptor de supabase/schema_v5_diseno_automatico.sql?"""
+        r = self.s.get(f"{self.url}/rest/v1/ajustes", params={"select": "valor", "clave": "eq.diseno_automatico"}, timeout=30)
+        if r.status_code == 404:      # base sin la v4
+            return False
+        r.raise_for_status()
+        return any(f["valor"] == "si" for f in r.json())
 
     def ultimo_diseno(self, pedido_id: str) -> dict | None:
         r = self.s.get(f"{self.url}/rest/v1/disenos", params={

@@ -18,6 +18,9 @@ ZONA_TALON = "Talón"
 ZONA_ANTEPIE = "Parte delantera de la planta"
 ZONA_ARCO = "Arco"
 ZONAS_DORSALES = {"Dedos (dorso)", "Empeine", "Tobillo"}
+# La agrega __main__ cuando el pedido entra a diseño sin pago (supabase/schema_v5_diseno_automatico.sql).
+BANDERA_SIN_PAGO = {"codigo": "sin_pago", "bloquea": False,
+                    "mensaje": "Este pedido entró a diseño sin estar pagado: confirma el pago antes de imprimirlo."}
 
 
 def zona_exacta(d: dict) -> str:

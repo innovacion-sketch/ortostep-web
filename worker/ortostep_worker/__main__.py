@@ -20,6 +20,8 @@ import tempfile
 import time
 import traceback
 
+import requests
+
 from . import exportacion
 from . import ficha as ficha_mod
 from . import marcha, reporte
@@ -29,6 +31,7 @@ from . import marcha, reporte
 VIDEOS_MOVIMIENTO = ("marcha-lateral", "marcha", "sentadilla", "sentadilla-der", "sentadilla-izq")
 # Estados de disenos que ya no se pisan: el sistema de plantillas los tomó, validó o rechazó.
 ESTADOS_TOMADOS = {"en_cola_diseno", "stl_validado", "rechazado"}
+INTENTOS = 5                          # después, el pedido queda en «error_ficha» para revisarlo a mano
 EXTENSIONES = (".mp4", ".mov", ".webm", ".m4v", ".3gp", ".mkv", ".avi")
 
 
@@ -88,10 +91,18 @@ def procesar_pedido(sb, pedido: dict, reglas: dict) -> dict:
         for tipo in VIDEOS_MOVIMIENTO:
             if archivos.get(tipo):
                 ext = os.path.splitext(archivos[tipo])[1] or ".mp4"
-                rutas[tipo] = sb.descargar(archivos[tipo], os.path.join(trabajo, tipo + ext))
+                try:
+                    rutas[tipo] = sb.descargar(archivos[tipo], os.path.join(trabajo, tipo + ext))
+                except requests.HTTPError as e:
+                    if e.response is None or e.response.status_code not in (400, 404):
+                        raise         # falla pasajera o de la clave: se reintenta el pedido completo
+                    print("    El archivo no existe en Supabase:", tipo)   # la ficha lo marca como video faltante
         estatura = (pedido.get("datos") or {}).get("estatura_cm")
         metricas = analizar_videos(rutas, estatura)
         f = ficha_mod.construir_ficha(pedido, metricas, reglas)
+        # Con el diseño automático entran pedidos sin pagar: la diseñadora tiene que saberlo.
+        if not pedido.get("gratis") and not pedido.get("pagado") and sb.diseno_automatico():
+            f["banderas"].append(dict(ficha_mod.BANDERA_SIN_PAGO))
         # Versión: si la última ficha ya la tomó el sistema de plantillas (o ya tiene STL o fue
         # rechazada), un reproceso crea una versión nueva en lugar de pisarla.
         ultimo = sb.ultimo_diseno(pedido["id"])
@@ -191,16 +202,32 @@ def main(argv: list[str]) -> int:
         return 0
     intervalo = int(os.environ.get("INTERVALO_SEGUNDOS", "60"))
     print(f"Vigilando pedidos nuevos cada {intervalo} s. Ctrl+C para salir.")
+    fallos: dict[str, int] = {}       # intentos fallidos de cada pedido
+    previas: dict[str, int] = {}      # versión de su ficha antes del primer intento
     while True:
         try:
             for p in sb.pedidos_pendientes():
                 print(time.strftime("%H:%M:%S"), "Procesando", p.get("folio"))
                 try:
-                    print("   ", procesar_pedido(sb, p, reglas))
+                    ultimo = sb.ultimo_diseno(p["id"])
+                    version = ultimo["version"] if ultimo else 0
+                    if version > previas.setdefault(p["id"], version):
+                        # El intento anterior sí guardó la ficha y solo faltó marcar el pedido: repetirla lo diseñaría dos veces.
+                        sb.marcar_pedido(p["id"], "ficha_lista" if ultimo["estado"] in ESTADOS_TOMADOS else ultimo["estado"])
+                    else:
+                        print("   ", procesar_pedido(sb, p, reglas))
+                    fallos.pop(p["id"], None)
+                    previas.pop(p["id"])
                 except Exception:
                     traceback.print_exc()
+                    # Una falla pasajera no debe dejar el pedido atorado: se reintenta en las vueltas siguientes.
+                    fallos[p["id"]] = fallos.get(p["id"], 0) + 1
+                    if fallos[p["id"]] < INTENTOS:
+                        continue
                     try:
                         sb.marcar_pedido(p["id"], "error_ficha")
+                        fallos.pop(p["id"])
+                        previas.pop(p["id"], None)
                     except Exception:
                         pass
         except Exception as e:

@@ -41,15 +41,27 @@ Los videos se borran de la computadora al terminar cada pedido, porque son datos
 | `ficha_lista` | Ficha generada, sin banderas, esperando el diseño 3D |
 | `disenado` | El sistema de diseño generó los archivos 3D |
 | `requiere_revision` | Tiene banderas: el ortesista debe revisarlo antes de diseñar |
-| `error_ficha` | Algo falló; ver la consola |
+| `error_ficha` | Falló 5 veces seguidas. El motivo está en los Logs. Para reintentar: `update pedidos set estado = 'nuevo' where folio = 'OS-…';` |
 
 ## Ajustar las reglas
 
 Copia `ortostep_worker/reglas_default.json` como **`reglas.json`** en esta carpeta y cambia solo lo que quieras: alturas de arco, copa de talón, posteos, posición de la almohadilla, relleno por peso, bloqueos. Casi todos los valores son **puntos de partida de opinión experta**, no umbrales clínicos validados; el ortesista debe calibrarlos.
 
-## Cuándo se genera el diseño (2026-11-29)
+## Cuándo se genera el diseño
 
-Un pedido pasa al sistema de plantillas **solo** cuando:
+**Hoy (desde el 2026-12-16), mientras duran las pruebas: todos los pedidos.** `supabase/schema_v5_diseno_automatico.sql` agrega un interruptor, la fila `diseno_automatico` de la tabla `ajustes`:
+
+```sql
+update public.ajustes set valor = 'no' where clave = 'diseno_automatico';   -- apagar
+update public.ajustes set valor = 'si' where clave = 'diseno_automatico';   -- encender
+```
+
+- Con `si`, el pedido se diseña aunque no esté pagado y aunque tenga banderas (por ejemplo, un video que no sirve), y el sistema de plantillas deja sus STL en Drive. La diseñadora ve las banderas y, si no está pagado, también `sin_pago`. Las fichas que se detuvieron **antes** de encenderlo se quedan detenidas.
+- Nunca pasa un pedido sin talla («Otra talla»), cancelado o ya rechazado por diseño.
+- El sistema de plantillas deja de tomar pedidos cuando tiene 30 casos de la página sin validar. Ese tope se cambia ahí con la variable `ORTOSTEP_COLA`.
+- Diseñar no es fabricar: antes de imprimir, confirma el pago en `panel_pedidos` (la situación dice «SIN PAGAR»).
+
+**Con el interruptor en `no`**, un pedido pasa al sistema de plantillas **solo** cuando:
 
 1. **Sus videos sirven.** Se revisan en el celular al subirlos (MediaPipe) y otra vez aquí, con el modelo completo. Si alguno de los 2 videos caminando no sirve (no se ve a la persona o sus pies, o no se detectan pasos), la ficha queda en `requiere_revision` con la bandera `video_…`. La prueba de movimiento no detiene el pedido.
 2. **Está pagado**, o es gratis por código. La base de datos solo entrega a diseño los pedidos con `pagado = true` o `gratis = true`. Para marcar un pago, en el SQL Editor:

@@ -9,7 +9,8 @@
    OrtostepGrabadora.abrir(toma) → Promise
      { archivo: File, duracion: segundos }   la persona eligió «Usar este video»
      null                                    canceló (no cambia nada)
-     rechazo con .codigo: 'navegador' | 'permiso' | 'camara' | 'grabar' (abre la cámara, pero no logra grabar)
+     rechazo con .codigo: 'navegador' | 'permiso' | 'espera' (la cámara nunca contestó) | 'camara' |
+       'grabar' (abre la cámara, pero no logra grabar), y .detalle con el nombre del error del navegador
    ========================================================== */
 (function () {
   'use strict';
@@ -22,26 +23,28 @@
   }
   // Hay celulares que dicen que sí graban en un formato y cortan la grabación al empezar, sin dar error.
   // El formato que falla se descarta para el resto de la visita y se sigue con el siguiente.
+  var FORMATOS = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm']; // vp8 pesa menos en celulares modestos
   var fallidos = {};
   function tiposDeVideo() {
-    var lista = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
-    var ok = MediaRecorder.isTypeSupported ? lista.filter(function (x) { return MediaRecorder.isTypeSupported(x); }) : [];
+    var ok = MediaRecorder.isTypeSupported ? FORMATOS.filter(function (x) { return MediaRecorder.isTypeSupported(x); }) : [];
     ok.push(''); // al final, lo que el navegador elija solo
     var buenos = ok.filter(function (x) { return !fallidos[x]; });
     if (buenos.length) return buenos;
     fallidos = {}; return ok; // todos fallaron (cámara ocupada, poca memoria): la próxima vez se prueban otra vez
   }
   var fallas = 0; // tomas seguidas que no se pudieron grabar: a la segunda se ofrece la cámara del teléfono
-  function descartarFormato(tipo) { // un archivo dañado descarta la familia completa (todos los mp4 o todos los webm)
+  function descartarFormato(tipo) { // una toma dañada o cortada descarta la familia completa (todos los mp4 o todos los webm): usan el mismo codificador
     var f = /mp4/.test(tipo) ? 'mp4' : /webm/.test(tipo) ? 'webm' : null;
-    ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].forEach(function (x) { if (f && x.indexOf(f) > 0) fallidos[x] = true; });
+    fallidos[tipo] = true;
+    FORMATOS.forEach(function (x) { if (f && x.indexOf(f) > 0) fallidos[x] = true; });
   }
   function noGrabo(texto) {
     fallas++;
     if (fallas >= 2) { fallas = 0; terminar(null, error('grabar')); } else interrumpir(texto);
   }
   var ladoFijo = 'environment'; // con el celular fijo se recuerda la cámara elegida para el siguiente video
-  function error(codigo, e) { var x = new Error((e && e.message) || codigo); x.codigo = codigo; return x; }
+  function error(codigo, e) { var x = new Error((e && e.message) || codigo); x.codigo = codigo; x.detalle = (e && e.name) || ''; return x; }
+  function nada() { /* a propósito */ }
 
   /* ---------- Sonido: pitidos de la cuenta, del inicio y del final ---------- */
   var audio = null;
@@ -121,16 +124,17 @@
   /* ---------- Cámara ---------- */
   var PAUSADA = 'La cámara se pausó a media grabación (una llamada u otra aplicación). Grábala otra vez.';
   // Anota cuándo llegó el último cuadro, para notar si la imagen se congela mientras se graba.
+  // Hay navegadores que anuncian esa señal y nunca la mandan: solo se le hace caso si ya llegó alguna vez.
   function vigilarCuadros(mia, f) {
     var v = $('gbVivo');
-    mia.cuadro = performance.now();
+    mia.cuadro = performance.now(); mia.avisa = false;
     if (!v.requestVideoFrameCallback) return;
-    function otro() { if (A !== mia || mia.flujo !== f) return; mia.cuadro = performance.now(); v.requestVideoFrameCallback(otro); }
+    function otro() { if (A !== mia || mia.flujo !== f) return; mia.avisa = true; mia.cuadro = performance.now(); v.requestVideoFrameCallback(otro); }
     v.requestVideoFrameCallback(otro);
   }
   function congelada() {
     var v = $('gbVivo');
-    if (!v.requestVideoFrameCallback && v.currentTime !== A.reproducido) { A.reproducido = v.currentTime; A.cuadro = performance.now(); }
+    if (!A.avisa && v.currentTime !== A.reproducido) { A.reproducido = v.currentTime; A.cuadro = performance.now(); }
     // Varias revisiones seguidas: si solo fue el celular trabado un momento, el cuadro llega enseguida.
     A.sinCuadro = performance.now() - A.cuadro > 1500 ? (A.sinCuadro || 0) + 1 : 0;
     return A.sinCuadro > 5;
@@ -141,53 +145,104 @@
     f.getTracks().forEach(function (t) { t.onended = t.onmute = null; t.stop(); });
     $('gbVivo').srcObject = null;
   }
-  function pedirCamara(lado) {
+  function pedirCamara(lado, simple) { // simple: sin pedir tamaño ni cuadros, por si eso es lo que falla
     return navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: lado }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      video: simple ? { facingMode: { ideal: lado } } : { facingMode: { ideal: lado }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
       audio: false
     });
   }
+  // La cámara abrió, pero se apagó o no manda imagen. Se abre otra vez; a la tercera se ofrece la del teléfono.
+  function fallaCamara(texto, detalle) {
+    if (detalle === 'sin-imagen' && A.sirvio && A.sirvio !== A.lado) { // la otra cámara sí daba imagen: se regresa a esa
+      A.lado = A.sirvio; interrumpir('Esa cámara no dio imagen. Usamos la otra.'); return;
+    }
+    A.caidas++;
+    if (A.caidas >= 3) terminar(null, error('camara', { name: detalle })); else interrumpir(texto);
+  }
+  // Imagen negra: la cámara está tapada o el celular tiene apagado el acceso a la cámara (barra de arriba).
+  var NEGRA = 'La imagen se ve negra. Quita lo que tape la cámara. Si sigue igual, ' + (/Android/i.test(navigator.userAgent || '')
+    ? 'baja la barra de arriba de tu celular y activa «Acceso a la cámara».' : 'cierra las demás aplicaciones e inténtalo otra vez.');
+  function vigilarLuz(mia, f) { // mientras se prepara la toma; al terminar la cuenta, empezarCuenta revisa mia.negras
+    var v = $('gbVivo'), c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+    c.width = 16; c.height = 16; mia.negras = 0;
+    function ver() {
+      if (A !== mia || mia.flujo !== f || (mia.estado !== 'listo' && mia.estado !== 'cuenta')) return;
+      setTimeout(ver, 900);
+      if (!v.videoWidth || v.readyState < 2) return; // todavía no llega el primer cuadro
+      var max = 0, d, texto = $('gbAviso').textContent;
+      try { x.drawImage(v, 0, 0, 16, 16); d = x.getImageData(0, 0, 16, 16).data; } catch (e) { return; }
+      for (var i = 0; i < d.length; i += 4) max = Math.max(max, d[i], d[i + 1], d[i + 2]);
+      mia.negras = max < 10 ? mia.negras + 1 : 0;
+      if (mia.estado !== 'listo') return;
+      if (mia.negras >= 3 && !texto) aviso(NEGRA); else if (!mia.negras && texto === NEGRA) aviso('');
+    }
+    setTimeout(ver, 900);
+  }
   function abrirCamara(alternativa) {
     var mia = A, turno = ++A.turno;
-    estado('abriendo'); guia(A.toma.antes);
+    function vigente() { return A === mia && mia.turno === turno && mia.estado === 'abriendo' && !document.hidden; }
+    estado('abriendo'); if (!mia.reintentos) guia(A.toma.antes);
     soltarCamara();
+    // Si es la primera vez, se dice qué contestar: cerrar la pregunta tocando afuera cuenta como un «no».
+    try {
+      navigator.permissions.query({ name: 'camera' }).then(function (p) {
+        if (vigente() && p.state === 'prompt') guia('Te van a preguntar si la página puede usar la cámara: toca «Permitir».');
+      }).catch(nada);
+    } catch (e) { /* este navegador no lo dice */ }
     setTimeout(function () {
-      if (A !== mia || mia.turno !== turno || mia.estado !== 'abriendo' || document.hidden) return;
+      if (!vigente()) return;
       mia.tardo = true;
-      guia('Si tu celular pregunta por la cámara, toca «Permitir».');
+      // Chrome atiende las peticiones de cámara una por una: si esta se atoró, las siguientes esperan detrás. Solo recargar la suelta.
+      guia('Si tu celular pregunta por la cámara, toca «Permitir». Si no ves ninguna pregunta, ' + (mia.recargar ? 'recarga la página: tu avance está guardado.' : 'toca «Volver a intentar».'));
+      $('gbBoton').disabled = false; $('gbBoton').textContent = mia.recargar ? 'Recargar la página' : 'Volver a intentar';
     }, 8000);
-    return pedirCamara(A.lado).then(function (f) {
+    return pedirCamara(A.lado, mia.reintentos >= 2).then(function (f) {
       if (A !== mia || mia.turno !== turno || document.hidden) { // se cerró, o se abrió otra, mientras se pedía permiso
         f.getTracks().forEach(function (t) { t.stop(); });
         return;
       }
       A.flujo = f;
-      if (A.toma.fijo) ladoFijo = A.lado; // solo se recuerda una cámara que sí abrió
       var pista = f.getVideoTracks()[0], ajustes = pista && pista.getSettings ? pista.getSettings() : {}, v = $('gbVivo');
-      pista.onended = function () { if (A === mia && A.flujo === f) interrumpir('La cámara se apagó. Vuelve a intentarlo.'); };
+      pista.onended = function () { if (A === mia && A.flujo === f) fallaCamara('La cámara se apagó. La abrimos otra vez.', 'se-apago'); };
       // Una llamada u otra app puede pausar la cámara sin cerrarla: el video seguiría, pero en negro.
       pista.onmute = function () {
         setTimeout(function () {
-          if (A === mia && A.flujo === f && pista.muted && (A.estado === 'cuenta' || A.estado === 'grabando')) interrumpir(PAUSADA);
+          if (A === mia && A.flujo === f && pista.muted && (A.estado === 'cuenta' || A.estado === 'grabando')) fallaCamara(PAUSADA, 'en-pausa');
         }, 500);
       };
       vigilarCuadros(mia, f);
       v.classList.toggle('espejo', (ajustes.facingMode || '') === 'user'); // solo lo que ves; el video se guarda al derecho
       v.srcObject = f;
-      v.play().catch(function () {});
+      v.play().catch(function () { v.addEventListener('loadedmetadata', function () { v.play().catch(nada); }, { once: true }); });
+      setTimeout(function () {
+        if (A === mia && A.flujo === f && A.estado === 'listo' && !document.hidden && !v.videoWidth) fallaCamara('La cámara no mostró imagen. La abrimos otra vez.', 'sin-imagen');
+      }, 5000);
       mantenerEncendida();
       if (navigator.mediaDevices.enumerateDevices) navigator.mediaDevices.enumerateDevices().then(function (d) {
         if (A !== mia) return;
         A.camaras = d.filter(function (x) { return x.kind === 'videoinput'; }).length;
         $('gbCambiar').hidden = !(A.camaras > 1 && A.estado === 'listo');
       }).catch(function () {});
-      mia.tardo = false;
+      mia.tardo = false; mia.reintentos = 0;
       estado('listo'); guia(A.toma.antes);
+      vigilarLuz(mia, f);
       $('gbBoton').focus({ preventScroll: true });
     }, function (e) {
       if (A !== mia || mia.turno !== turno) return;
-      if (alternativa) { A.lado = alternativa; return abrirCamara(); } // la otra cámara no abrió: se regresa a la que sí
-      var n = e && e.name;
+      var n = (e && e.name) || '';
+      // Cámara ocupada por un momento (otra aplicación la está soltando): se insiste antes de rendirse.
+      // Nunca después de un «no»: sin un toque nuevo, el navegador lo niega solo.
+      if (/^(NotReadable|Abort|Overconstrained|InvalidState|NotFound)Error$/.test(n) && mia.reintentos < (n === 'NotFoundError' ? 1 : alternativa ? 2 : 3)) {
+        var pausa = [500, 1200, 2500][mia.reintentos++];
+        guia('La cámara está tardando en abrir. Lo intentamos otra vez…');
+        setTimeout(function () { if (vigente()) abrirCamara(alternativa); }, pausa);
+        return;
+      }
+      if (alternativa && n !== 'NotAllowedError') { // se regresa a la que sí abre, y se dice
+        aviso(A.lado === 'user' ? 'No pudimos abrir la cámara de adelante. Usamos la de atrás.' : 'No pudimos abrir la cámara de atrás. Usamos la de adelante.');
+        A.lado = alternativa; mia.reintentos = 0;
+        return abrirCamara();
+      }
       terminar(null, error(n === 'NotAllowedError' || n === 'SecurityError' ? 'permiso' : 'camara', e));
     });
   }
@@ -201,7 +256,12 @@
     $('gbVoz').textContent = 'La grabación empieza en ' + A.espera + ' segundos.';
     function paso() {
       var s = Math.ceil((fin - performance.now()) / 1000);
-      if (s <= 0) { pararReloj(); grabar(); return; }
+      if (s <= 0) {
+        pararReloj();
+        // Todo negro: se avisa en vez de grabar. Solo una vez, por si el celular es el que no deja ver la imagen.
+        if (A.negras >= 3 && !A.yaNegra) { A.yaNegra = true; estado('listo'); aviso(NEGRA); pitido(300, 500); return; }
+        grabar(); return;
+      }
       if (s === ultimo) return;
       ultimo = s; $('gbCuenta').textContent = s;
       pitido(s <= 3 ? 880 : 660, 90);
@@ -220,7 +280,7 @@
     A.grabacion = g;
     function seCorto() { // con la cámara viva, lo que falló fue la grabación: la siguiente usa otro formato
       var p = A.flujo && A.flujo.getVideoTracks()[0], texto = 'La grabación se interrumpió. Grábala otra vez.';
-      if (p && p.readyState === 'live' && !p.muted) { fallidos[tipo] = true; noGrabo(texto); } else interrumpir(texto);
+      if (p && p.readyState === 'live' && !p.muted) { descartarFormato(tipo); noGrabo(texto); } else interrumpir(texto);
     }
     function vigente() { return A === mia && A.grabacion === g && !g.tirar; }
     mr.ondataavailable = function (ev) { if (ev.data && ev.data.size) partes.push(ev.data); };
@@ -237,7 +297,7 @@
         return;
       }
       A.grabacion = null;
-      if (!blob.size) { fallidos[tipo] = true; noGrabo('El video no se guardó. Grábalo otra vez.'); return; }
+      if (!blob.size) { descartarFormato(tipo); noGrabo('El video no se guardó. Grábalo otra vez.'); return; }
       var nombre = toma.archivo + (t.indexOf('mp4') >= 0 ? '.mp4' : t.indexOf('quicktime') >= 0 ? '.mov' : '.webm');
       revisar(new File([blob], nombre, { type: t, lastModified: Date.now() }), g.dur, tipo || t);
     };
@@ -248,7 +308,7 @@
     pararReloj();
     A.sinCuadro = 0;
     function pintar() {
-      if (congelada()) { interrumpir(PAUSADA); return; }
+      if (congelada()) { fallaCamara(PAUSADA, 'congelada'); return; }
       var s = A.segundos(), b = $('gbBoton'), texto = toma.guia[0][1];
       toma.guia.forEach(function (x) { if (s >= x[0]) texto = x[1]; });
       guia(texto);
@@ -294,7 +354,7 @@
 
   /* ---------- Revisar la toma ---------- */
   function revisar(archivo, duracion, tipo) {
-    A.resultado = { archivo: archivo, duracion: duracion };
+    A.resultado = { archivo: archivo, duracion: duracion }; A.caidas = 0;
     soltarCamara(); aviso('');
     var v = $('gbToma'), mia = A;
     soltarToma();
@@ -323,12 +383,12 @@
   }
 
   /* ---------- Abrir y cerrar ---------- */
-  function abrir(toma) {
+  function abrir(toma, recargar) { // recargar: cómo recargar la página sin perder nada; sin ella solo se ofrece reintentar
     if (!disponible()) return Promise.reject(error('navegador'));
     if (A) terminar(null);
     return new Promise(function (res, rej) {
       A = { toma: toma, lado: toma.fijo ? ladoFijo : 'environment', espera: toma.espera || 3, camaras: 0, estado: '', flujo: null, grabacion: null, reloj: null,
-        resultado: null, url: null, candado: null, turno: 0, res: res, rej: rej, desde: 0, tardo: false, foco: document.activeElement };
+        resultado: null, url: null, candado: null, turno: 0, res: res, rej: rej, desde: 0, tardo: false, reintentos: 0, caidas: 0, negras: 0, yaNegra: false, sirvio: '', recargar: recargar || null, foco: document.activeElement };
       $('gbTitulo').textContent = toma.titulo;
       aviso(''); $('gbVoz').textContent = '';
       $('grabador').hidden = false;
@@ -349,14 +409,15 @@
     if (err) a.rej(err); else a.res(resultado);
   }
 
+  // Cancelar, «atrás» o Esc. Si la cámara nunca contestó, se explica y se ofrece la del teléfono.
+  function cancelar() { if (A) terminar(null, A.tardo && A.estado === 'abriendo' ? error('espera') : null); }
   function conectar() {
     if (!$('grabador')) return;
-    $('gbCerrar').addEventListener('click', function () {
-      if (A) terminar(null, A.tardo && A.estado === 'abriendo' ? error('camara') : null);
-    });
+    $('gbCerrar').addEventListener('click', cancelar);
     $('gbBoton').addEventListener('click', function () {
       if (!A) return;
-      if (A.estado === 'listo') { if (!(performance.now() - A.cancelo < 700)) empezarCuenta(); }
+      if (A.estado === 'abriendo') { if (!A.tardo) return; if (A.recargar) A.recargar(); else { A.reintentos = 0; abrirCamara(); } }
+      else if (A.estado === 'listo') { if (!(performance.now() - A.cancelo < 700)) empezarCuenta(); }
       else if (A.estado === 'cuenta') { if (!reciente()) { pararReloj(); estado('listo'); A.cancelo = A.desde; } }
       else if (A.estado === 'grabando' && A.segundos() >= A.toma.min) acabar(A.segundos());
     });
@@ -375,7 +436,11 @@
       if (!A || reciente()) return;
       prepararAudio(); A.resultado = null; soltarToma(); abrirCamara();
     });
-    $('gbVivo').addEventListener('loadedmetadata', pintarGiro);
+    $('gbVivo').addEventListener('loadedmetadata', function () {
+      pintarGiro();
+      if (!A || !A.flujo || !$('gbVivo').videoWidth) return;
+      A.sirvio = A.lado; if (A.toma.fijo) ladoFijo = A.lado; // solo se recuerda una cámara que sí dio imagen
+    });
     $('gbVivo').addEventListener('resize', function () {
       pintarGiro();
       var g = A && A.grabacion, v = $('gbVivo');
@@ -400,7 +465,7 @@
   window.OrtostepGrabadora = {
     disponible: disponible,
     abrir: abrir,
-    cerrar: function () { terminar(null); },
+    cerrar: function (todo) { if (todo) terminar(null); else cancelar(); }, // todo: se cierra el pedido completo, sin mensajes
     abierta: function () { return !!A; },
     grabando: function () { return !!(A && A.estado === 'grabando'); }
   };

@@ -4,6 +4,8 @@ from __future__ import annotations
 import html
 import json
 
+from .ficha import zona_exacta
+
 
 def _e(x) -> str:
     return html.escape("—" if x is None or x == "" else str(x))
@@ -56,7 +58,7 @@ def generar(ficha: dict) -> str:
                       f"<td>{d['poste_medial_retropie_grados']}°</td><td>{(str(a['centro_desde_talon_mm']) + ' mm') if a else 'no'}</td>"
                       f"<td>{'sí' if d['talon_suave'] else 'no'}</td><td>{d['espesor_base_mm']}</td></tr>")
     banderas = "".join(f"<li class='{'b' if b['bloquea'] else 'i'}'>{'⛔' if b['bloquea'] else 'ℹ️'} {_e(b['mensaje'])}</li>" for b in ficha["banderas"]) or "<li>Sin banderas.</li>"
-    dolor = ", ".join(f"{d.get('zona')} {d.get('intensidad')}/10" for d in (cl["dolor"] or [])) or "sin dolor"
+    dolor = ", ".join(f"{zona_exacta(d)} {d.get('intensidad')}/10" for d in (cl["dolor"] or [])) or "sin dolor"
     marcha = []
     for k, nombre in (("marcha-lateral", "Marcha lateral"), ("marcha", "Marcha frontal"), ("sentadilla", "Sentadilla")):
         m = (ficha["marcha"] or {}).get(k)

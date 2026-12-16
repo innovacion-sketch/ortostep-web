@@ -88,6 +88,15 @@ def test_ficha_y_reporte():
     ps = copy.deepcopy(p); ps["datos"]["producto"] = "sandalia"
     es = exportacion.para_diseno(ps, ficha.construir_ficha(ps))
     assert es["producto"]["tipo"] == "SANDALIA" and es["producto"]["horma_para_diseno"] == "CLASICA" and es["producto"]["soportado_por_sistema_de_diseno"]
+    # Dolor: la diseñadora lee la parte exacta y el pie; los pedidos de antes siguen igual.
+    assert e["autodeclarado"]["dolor"][0]["zona"] == "Talón"
+    pd = copy.deepcopy(p); pd["datos"]["dolor"] = [
+        {"zona": "Parte delantera de la planta", "detalle": "Planta, en la base del dedo gordo", "pie": "derecho", "desde": "Más de 1 año", "intensidad": 7, "cuando": []},
+        {"zona": "Tobillo", "detalle": "Tendón de Aquiles", "pie": "ambos", "desde": "Menos de 1 mes", "intensidad": 3, "cuando": []}]
+    fd = ficha.construir_ficha(pd); ed = exportacion.para_diseno(pd, fd)
+    assert [x["zona"] for x in ed["autodeclarado"]["dolor"]] == ["Planta, en la base del dedo gordo · pie derecho", "Tendón de Aquiles · los dos pies"]
+    assert fd["diseno_sugerido"]["por_pie"]["derecho"]["almohadilla_metatarsal"] and any(b["codigo"] == "dolor_dorsal" for b in fd["banderas"])
+    assert "Tendón de Aquiles · los dos pies 3/10" in reporte.generar(fd)
     m = exportacion.medidas_json(f)
     assert m["right"] == {"footLength": 250, "footWidth": 96}
     # Talla corta para el pie medido: bandera que obliga a revisión.

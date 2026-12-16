@@ -16,6 +16,7 @@ assets/js/app.js        Lógica: revisión de capturas, guardado, envío
 assets/js/grabadora.js  Graba los videos dentro de la página (cuenta regresiva, fin automático, repetir)
 assets/js/medicion.js   Mide el pie en la foto sobre la hoja (carta o A4, en el navegador)
 assets/js/postura.js    Revisa con MediaPipe que en los videos se vean el cuerpo y los pies
+assets/js/zonas-dolor.js  Forma de cada zona del mapa de dolor (va sobre los dibujos de assets/img/pies)
 assets/img/             Imágenes
 supabase/schema.sql     Base de datos: pedidos, archivos y códigos
 supabase/schema_v2_disenos.sql   Tabla y bucket de fichas de diseño
@@ -78,6 +79,9 @@ En el celular del cliente, sin enviar nada:
 
 - **Los videos no se eligen de la galería:** se graban en el momento, se ven antes de aceptarlos y se pueden repetir. Si la nueva toma no sirve, se conserva la anterior. Un video cortado (llamada, otra app, celular girado) se descarta con aviso.
 - **Videos:** duración mínima (10 s para el escaneo, 6 s para marcha y sentadilla), resolución, luz y tamaño máximo. En los videos de movimiento, MediaPipe Pose revisa que se vea a la persona, sus pies y su cuerpo completo, que no haya otra persona y, en el lateral, que cruce el cuadro. La prueba de movimiento es opcional y el cliente elige: la versión fácil (media sentadilla con las dos piernas, agarrado de una silla, 1 video), la completa (sentadilla en una pierna, 1 video por pierna) o «No puedo hacer esta prueba».
+- **Tomar o elegir la foto:** en el celular, «Tomar foto» abre la cámara y «o elegir una que ya tengo» abre la galería. Son dos botones a propósito: en Android reciente, uno solo abre Google Fotos sin ofrecer la cámara.
+- **Mapa de dolor:** tres vistas (planta, por arriba y por detrás) con los dos pies. Cada zona se guarda con el nombre general que usan las reglas (`zona`), la parte exacta (`detalle`) y el pie (`pie`: derecho, izquierdo o ambos). Si agregas una zona, ponla en `zonas-dolor.js` y en `ZONES` de `app.js`.
+- **Página al día:** al publicar, sube el número `?v=` de `index.html` y `app.js`. La página lo compara con el del servidor: se actualiza sola si no hay un pedido a medias y, si lo hay, solo avisa con un botón.
 - **Fotos:** resolución mínima, luz (ni muy oscura ni quemada) y nitidez (detecta fotos movidas o borrosas).
 - **Fotos de medida:** detecta la hoja, distingue carta de A4 aunque la foto esté inclinada, corrige la perspectiva y mide en mm el largo (desde la pared), el ancho del antepié, la posición de la 1.ª y la 5.ª cabeza metatarsal y el contorno del pie. Con eso llena el largo y sugiere la talla.
 - Si hay un error grave, la captura no se acepta. Si es solo una advertencia, se acepta y se le recomienda repetirla. El ortesista hace la revisión final.

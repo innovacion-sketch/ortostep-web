@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from .ficha import zona_exacta
+
 VERSION = 1
 HORMAS = {"clasica": "CLASICA", "deportiva": "DEPORTIVA"}
 # Decisión del usuario (2026-11-24): Sandalia y Bostoniana se diseñan como plantilla CLASICA
@@ -100,7 +102,8 @@ def para_diseno(pedido: dict, ficha: dict) -> dict:
             "horas_de_pie": act.get("horas_de_pie"),
             "calzado": act.get("calzado"),
             "marca_modelo": act.get("marca_modelo"),
-            "dolor": datos.get("dolor") if isinstance(datos.get("dolor"), list) else [],
+            # El sistema de diseño solo muestra «zona»: ahí va la parte exacta y el pie.
+            "dolor": [{**d, "zona": zona_exacta(d)} for d in datos["dolor"] if isinstance(d, dict)] if isinstance(datos.get("dolor"), list) else [],
             "condiciones": [c for c in (datos.get("salud") or []) if c != "Ninguna de las anteriores"],
             "nota_salud": datos.get("salud_nota"),
             "objetivo": datos.get("objetivo"),

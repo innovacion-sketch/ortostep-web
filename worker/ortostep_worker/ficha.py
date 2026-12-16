@@ -20,6 +20,14 @@ ZONA_ARCO = "Arco"
 ZONAS_DORSALES = {"Dedos (dorso)", "Empeine", "Tobillo"}
 
 
+def zona_exacta(d: dict) -> str:
+    """La zona de dolor como la lee la diseñadora: la parte exacta y en qué pie. Las reglas usan el
+    nombre general («zona»); los pedidos de antes solo traen ese."""
+    nombre = d.get("detalle") or d.get("zona") or ""
+    pie = d.get("pie")
+    return nombre + (" · los dos pies" if pie == "ambos" else f" · pie {pie}" if pie else "")
+
+
 def cargar_reglas(ruta_extra: str | None = None) -> dict:
     with open(os.path.join(AQUI, "reglas_default.json"), encoding="utf-8") as f:
         reglas = json.load(f)

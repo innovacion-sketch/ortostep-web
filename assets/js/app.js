@@ -20,6 +20,16 @@
   var qsa = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
   var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  /* Este programa necesita la página con la que se publicó. Si el celular mostró su copia anterior de la página,
+     se pide la nueva y se recarga una sola vez; seguir a medias borraría el avance guardado. */
+  if (!$('dolorDibujo')) {
+    var yaSeRecargo = true;
+    try { yaSeRecargo = sessionStorage.getItem('ortostep-mezcla') === '1'; sessionStorage.setItem('ortostep-mezcla', '1'); } catch (e) { /* sin memoria no se arriesga un ciclo */ }
+    if (!yaSeRecargo && window.fetch) fetch(location.pathname, { cache: 'reload' }).then(function () { location.reload(); }, function () { /* sin conexión */ });
+    return;
+  }
+  try { sessionStorage.removeItem('ortostep-mezcla'); } catch (e) { /* nada */ }
+
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -152,8 +162,11 @@
     var ua = navigator.userAgent || '';
     var n = /Instagram/i.test(ua) ? 'Instagram' : /FBAN|FBAV|FB_IAB|FBIOS/i.test(ua) ? 'Facebook'
       : /TikTok|musical_ly|Bytedance/i.test(ua) ? 'TikTok' : /Snapchat/i.test(ua) ? 'Snapchat' : /Pinterest/i.test(ua) ? 'Pinterest'
-      : /LinkedInApp/i.test(ua) ? 'LinkedIn' : '';
-    return n || (/Android/i.test(ua) && /; wv\)/.test(ua) ? 'esta aplicación' : '');
+      : /LinkedInApp/i.test(ua) ? 'LinkedIn' : /WhatsApp/i.test(ua) ? 'WhatsApp' : '';
+    if (n) return n;
+    // Vistas web sin nombre: en Android se anuncian con «wv»; en iPhone les falta «Safari» (salvo la página puesta en la pantalla de inicio).
+    var ios = /iPhone|iPad|iPod/i.test(ua) && !/Safari\//i.test(ua) && !window.navigator.standalone;
+    return ios || (/Android/i.test(ua) && /; wv\)/.test(ua)) ? 'esta aplicación' : '';
   }
   function navegadorBueno() { return /iPhone|iPad|iPod/i.test(navigator.userAgent || '') ? 'Safari' : 'Chrome'; }
   function pintarNavegador() {
@@ -220,10 +233,33 @@
   function priceText(p) { return money(PRODUCTS[p].price) + ' MXN · el par'; }
   function esCalzado(p) { return p === 'sandalia' || p === 'bostoniana'; }
   var STEP_NAMES = ['Tus datos', 'Tu escaneo', 'Tus fotos', 'Tu marcha en video', 'Mapa de dolor', 'Cuestionario de salud', 'Tu actividad y tu calzado', 'Tu objetivo y envío'];
+  /* Mapa de dolor. zona = nombre general con el que trabaja el programa de extracción (worker/…/ficha.py);
+     nombre = la parte exacta, la que ven el cliente y la diseñadora. El dibujo y la forma de cada zona
+     están en assets/img/pies y assets/js/zonas-dolor.js. */
+  var VISTAS = [
+    { id: 'planta', tab: 'Planta', pies: ['der', 'izq'], nota: 'Así se ven tus plantas de frente: tu pie derecho queda a la izquierda.' },
+    { id: 'dorso', tab: 'Por arriba', pies: ['izq', 'der'], nota: 'Así ves tus pies cuando miras hacia abajo.' },
+    { id: 'atras', tab: 'Por detrás', pies: ['izq', 'der'], nota: 'Así ve tus talones y tobillos alguien que está detrás de ti.' }
+  ];
   var ZONES = {
-    'p-dedos': 'Dedos (planta)', 'p-metatarso': 'Parte delantera de la planta', 'p-arco': 'Arco',
-    'p-talon': 'Talón', 'd-dedos': 'Dedos (dorso)', 'd-empeine': 'Empeine', 'd-tobillo': 'Tobillo'
+    'p-gordo': { vista: 'planta', zona: 'Dedos (planta)', nombre: 'Dedo gordo (planta)' },
+    'p-dedos': { vista: 'planta', zona: 'Dedos (planta)', nombre: 'Los otros dedos (planta)' },
+    'p-met1': { vista: 'planta', zona: 'Parte delantera de la planta', nombre: 'Planta, en la base del dedo gordo' },
+    'p-metatarso': { vista: 'planta', zona: 'Parte delantera de la planta', nombre: 'Planta, al centro de la parte delantera' },
+    'p-met5': { vista: 'planta', zona: 'Parte delantera de la planta', nombre: 'Planta, en la base del dedo chico' },
+    'p-arco': { vista: 'planta', zona: 'Arco', nombre: 'Arco' },
+    'p-borde': { vista: 'planta', zona: 'Borde externo', nombre: 'Borde de afuera' },
+    'p-talon': { vista: 'planta', zona: 'Talón', nombre: 'Talón' },
+    'd-dedos': { vista: 'dorso', zona: 'Dedos (dorso)', nombre: 'Dedos, por arriba' },
+    'd-juanete': { vista: 'dorso', zona: 'Dedos (dorso)', nombre: 'Juanete (hueso del dedo gordo)' },
+    'd-empeine': { vista: 'dorso', zona: 'Empeine', nombre: 'Empeine' },
+    'd-tobillo': { vista: 'dorso', zona: 'Tobillo', nombre: 'Tobillo, por delante' },
+    'a-aquiles': { vista: 'atras', zona: 'Tobillo', nombre: 'Tendón de Aquiles' },
+    'a-interno': { vista: 'atras', zona: 'Tobillo', nombre: 'Tobillo, lado de adentro' },
+    'a-externo': { vista: 'atras', zona: 'Tobillo', nombre: 'Tobillo, lado de afuera' },
+    'a-talon': { vista: 'atras', zona: 'Tobillo', nombre: 'Talón, por detrás' }
   };
+  var PIES = { der: 'derecho', izq: 'izquierdo' };
   var CUANDO = ['Al despertar', 'Al caminar', 'Al correr', 'Al estar de pie mucho tiempo', 'Al final del día'];
   var PHOTOS = [
     { key: 'planta', guia: 'foto-planta', title: '1. La planta de tu pie', label: 'planta', text: 'Siéntate, cruza un pie sobre la rodilla contraria y fotografía su planta completa, del talón a los dedos, llenando la pantalla. Una sola foto: del pie que más te molesta o el que salga más claro.' },
@@ -284,12 +320,19 @@
   $('photoGrid').innerHTML = PHOTOS.map(function (p) {
     return '<div class="upload-card" data-key="' + p.key + '">' +
       '<h3>' + p.title + ' <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>' +
-      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261216" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
+      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261217" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
       '<p>' + p.text + '</p>' +
       '<img class="uprev" alt="Vista previa: ' + p.label + '" />' +
-      '<label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Tomar o subir foto<input type="file" accept="image/*" data-file="' + p.key + '" /></label>' +
+      '<div class="foto-botones" data-foto="' + p.key + '"></div>' +
       '<span class="fname"></span><p class="qstatus" aria-live="polite"></p></div>';
   }).join('');
+  /* Botones de cada foto. «capture» abre directo la cámara del celular. Sin él, los Android recientes solo
+     muestran la galería, sin opción de cámara; por eso elegir una foto que ya se tiene va en su propio botón. */
+  qsa('.foto-botones', flow).forEach(function (caja) {
+    var k = caja.getAttribute('data-foto');
+    caja.innerHTML = '<label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> <span class="solo-cel foto-txt">Tomar foto</span><span class="solo-pc">Elegir foto</span><input type="file" accept="image/*" capture="environment" data-file="' + k + '" /></label>' +
+      '<label class="foto-galeria solo-cel">o elegir una que ya tengo<input type="file" accept="image/*" data-file="' + k + '" /></label>';
+  });
 
   function cardFor(key) {
     if (key.indexOf('scan-') === 0) return $('scanCard-' + key.slice(5));
@@ -352,13 +395,15 @@
     });
     return o;
   }
+  var guardando = 0; // capturas que se están escribiendo en el celular
+  var miGuardado = 0; // fecha del último avance que guardó o leyó esta pestaña
   function save() {
     if (S.done) return; // pedido ya enviado: guardar otra vez haría que el siguiente pedido usara el mismo número
     pintarPasos();
     try {
       var f = collectForm();
       localStorage.setItem(LS_KEY, JSON.stringify({
-        v: 1, updated: Date.now(), product: S.product, step: S.step, maxStep: S.maxStep,
+        v: 1, updated: (miGuardado = Date.now()), product: S.product, step: S.step, maxStep: S.maxStep,
         fields: f.fields, radios: f.radios, salud: f.salud, consent: f.consent,
         pain: S.pain, dolor: S.dolor, prueba: S.prueba, files: filesParaGuardar(), cupon: S.cupon,
         orderId: S.orderId, uploaded: S.uploaded, dudoso: S.dudoso,
@@ -379,6 +424,7 @@
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) {}
     if (!saved || saved.v !== 1) return Promise.resolve(false);
+    miGuardado = saved.updated || 0;
     Object.keys(saved.fields || {}).forEach(function (id) { var el = $(id); if (el) el.value = saved.fields[id]; });
     Object.keys(saved.radios || {}).forEach(function (name) {
       var el = flow.querySelector('input[name="' + name + '"][value="' + String(saved.radios[name]).replace(/"/g, '\\"') + '"]');
@@ -388,7 +434,13 @@
       qsa('input[name="salud"]', flow).forEach(function (el) { if (el.value === v) el.checked = true; });
     });
     $('f-consent').checked = !!saved.consent;
-    S.pain = saved.pain || {};
+    S.pain = {};
+    Object.keys(saved.pain || {}).forEach(function (k) {
+      if (!ZONES[k]) return;
+      var z = S.pain[k] = saved.pain[k];
+      // De la versión anterior: no dice el pie (se pregunta) y estas zonas abarcaban más; conservan su nombre general hasta tocar el dibujo.
+      if (!z.pies && /^(p-dedos|p-metatarso|d-dedos|d-tobillo)$/.test(k)) z.nombre = ZONES[k].zona;
+    });
     S.dolor = saved.dolor || (saved.sinDolor ? 'no' : Object.keys(S.pain).length ? 'si' : '');
     S.prueba = PRUEBA_KEYS[saved.prueba] ? saved.prueba : saved.sinSentadilla ? 'no' : (saved.files && saved.files.sentadilla ? 'facil' : '');
     S.cupon = saved.cupon || null; S.orderId = saved.orderId || null; S.uploaded = saved.uploaded || {}; S.dudoso = saved.dudoso || '';
@@ -480,7 +532,7 @@
     if (S.sending) return; // a medio envío no se cierra: la persona no se enteraría de si llegó
     if (S.done && !despues) { terminarPedido(); return; }
     histSalir(despues);
-    if (window.OrtostepGrabadora) window.OrtostepGrabadora.cerrar();
+    if (window.OrtostepGrabadora) window.OrtostepGrabadora.cerrar(true);
     save();
     closeDialog(flow);
   }
@@ -531,7 +583,7 @@
   var ICO_PAUSA = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>';
   var ICO_SEGUIR = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>';
   var svgGuias = {};
-  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261216'; }
+  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261217'; }
   // Da el dibujo ya leído, o null si no se pudo bajar (y lo vuelve a intentar la próxima vez).
   function svgGuia(n) {
     if (!svgGuias[n]) {
@@ -827,6 +879,7 @@
     if (step === 5) {
       if (!S.dolor) errs.push('Dinos si te duele algo en los pies: «Sí, me duele» o «No me duele nada»');
       else if (S.dolor === 'si' && !Object.keys(S.pain).length) errs.push('Marca al menos una zona de dolor, o elige «No me duele nada»');
+      else if (S.dolor === 'si') Object.keys(S.pain).forEach(function (k) { if (!piesDe(k)) errs.push('Dinos en qué pie te duele: ' + nombreDe(k)); });
     }
     if (step === 6) {
       if (!qsa('input[name="salud"]:checked', flow).length) errs.push('Marca tus condiciones de salud, o elige «Ninguna de las anteriores»');
@@ -1038,9 +1091,10 @@
         } else {
           FILES[key] = file;
           delete S.uploaded[key];
+          guardando++;
           idb.put(key, file).catch(function () {
             meta.notSaved = true; paintCard(key);
-          });
+          }).then(function () { guardando--; });
         }
       }
       paintCard(key);
@@ -1245,14 +1299,15 @@
     var card = cardFor(key); if (!card) return;
     var meta = S.files[key], blob = FILES[key];
     var qs = card.querySelector('.qstatus'), prev = card.querySelector('.uprev'), fn = card.querySelector('.fname');
-    var recBtn = card.querySelector('[data-grabar] span'), alt = card.querySelector('.cam-alt');
+    var recBtn = card.querySelector('[data-grabar] span'), alt = card.querySelector('.cam-alt'), foto = card.querySelector('.foto-txt');
+    if (foto) foto.textContent = FILES[key] ? 'Tomar otra foto' : 'Tomar foto';
     if (alt) alt.remove();
     card.classList.remove('done', 'warn', 'error');
     if (urls[key]) { URL.revokeObjectURL(urls[key]); delete urls[key]; }
     prev.classList.remove('show'); prev.removeAttribute('src');
     if (fn) fn.textContent = '';
     if (!meta) { qs.className = 'qstatus'; qs.innerHTML = ''; if (recBtn) recBtn.textContent = 'Grabar video'; return; }
-    if (meta.level === 'busy') { qs.className = 'qstatus show busy'; qs.textContent = 'Revisando ' + (RULES[key].type === 'image' ? 'tu foto' : 'tu video') + '…'; return; }
+    if (meta.level === 'busy') { qs.className = 'qstatus show busy'; qs.textContent = 'Revisando ' + (RULES[key].type === 'video' ? 'tu video' : 'tu foto') + '…'; return; }
     card.classList.add(meta.level === 'ok' ? 'done' : meta.level === 'warn' ? 'warn' : 'error');
     var head = meta.level === 'ok' ? '✓ Captura válida' : meta.level === 'warn' ? 'Recibida, con observaciones. Te recomendamos repetirla:' : 'No la podemos usar. Repítela:';
     var html = '<span>' + head + (meta.info && meta.level === 'ok' ? ' · ' + esc(meta.info) : '') + '</span>';
@@ -1270,9 +1325,28 @@
     if (RULES[key].pose) pintarPostura(card, meta);
   }
 
+  /* Con poca memoria, el celular puede cerrar la página mientras está abierta la cámara: al volver se recarga
+     y la foto no llega. Se anota qué foto se estaba tomando para explicarlo en su tarjeta. */
+  var FOTO_KEY = 'ortostep-foto';
+  function anotarFoto(k) { try { if (k) sessionStorage.setItem(FOTO_KEY, k); else sessionStorage.removeItem(FOTO_KEY); } catch (e) { /* no es indispensable */ } }
+  function fotoPerdida() {
+    var k = null;
+    try { k = sessionStorage.getItem(FOTO_KEY); } catch (e) { return; }
+    anotarFoto(null);
+    var card = k && RULES[k] && cardFor(k);
+    if (!card || flow.hidden) return;
+    showCardMsg(card, 'err', RULES[k].type === 'video'
+      ? 'Tu celular cerró la página mientras grababas y el video no llegó. Cierra otras aplicaciones y grábalo otra vez.'
+      : 'Tu celular cerró la página mientras tomabas la foto y no llegó. Cierra otras aplicaciones y tómala otra vez. Si se repite, tómala con la cámara de tu celular y toca «o elegir una que ya tengo».');
+    card.scrollIntoView({ block: 'center' });
+  }
+  flow.addEventListener('click', function (e) { if (!isDesktop() && e.target.matches('input[type=file][capture]')) anotarFoto(e.target.getAttribute('data-file')); });
+  flow.addEventListener('cancel', function (e) { if (e.target.matches('input[type=file]')) anotarFoto(null); }, true);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) anotarFoto(null); }); // la página sigue viva
   flow.addEventListener('change', function (e) {
     var inp = e.target;
     if (!inp.matches('input[type=file][data-file]')) return;
+    anotarFoto(null);
     var f = inp.files && inp.files[0], k = inp.getAttribute('data-file');
     if (f && RULES[k].type === 'video' && f.lastModified && Date.now() - f.lastModified > 15 * 60000) {
       showCardMsg(cardFor(k), 'err', 'Ese video es de antes. Necesitamos que lo grabes en este momento.');
@@ -1337,16 +1411,50 @@
   // La página no pudo grabar (permiso negado, navegador de Instagram o Facebook, cámara ocupada). Se
   // explica cómo arreglarlo y, en celular, queda la cámara del propio teléfono («capture»: abre la
   // cámara, no la galería).
-  function sinCamara(key, codigo) {
-    var card = cardFor(key), pc = flow.classList.contains('is-desktop'), dentro = navegadorInterno();
-    var texto = dentro && !pc ? 'La cámara no funciona dentro de ' + dentro + '. Abre ' + siteUrl().replace(/^https?:\/\//, '').replace(/\/$/, '') + ' en ' + navegadorBueno() + '.'
-      : codigo === 'permiso' ? 'No tenemos permiso para usar la cámara. Actívalo en la configuración de tu navegador para esta página y toca otra vez «Grabar».'
-      : codigo === 'navegador' ? 'Este navegador no deja grabar dentro de la página. Abre ' + siteUrl().replace(/^https?:\/\//, '').replace(/\/$/, '') + ' en Safari (iPhone) o en Chrome (Android).'
+  // Pasos para dar el permiso de la cámara después de un «no», según el navegador.
+  function pasosPermiso() {
+    var ua = navigator.userAgent || '', otra = 'Regresa aquí y toca otra vez «Grabar video».';
+    if (isDesktop()) return ['Toca el ícono que está a la izquierda de la dirección de la página.', 'Activa «Cámara» y recarga la página.'];
+    if (/iPhone|iPad|iPod|Macintosh/i.test(ua)) {
+      var app = /CriOS/.test(ua) ? 'Chrome' : /EdgiOS/.test(ua) ? 'Edge' : /FxiOS/.test(ua) ? 'Firefox' : /GSA\//.test(ua) ? 'Google' : '';
+      var ios = +((/OS (\d+)_/.exec(ua) || [])[1] || 0); // la sección «Apps» existe desde iOS 18
+      return app ? ['Abre la Configuración de tu iPhone' + (ios && ios < 18 ? ', baja hasta la lista de aplicaciones y toca ' : ' y entra a Apps → ') + app + '.', 'Activa «Cámara».', otra]
+        : ['Toca otra vez «Grabar video» y elige «Permitir».', 'Si ya no te pregunta: toca el botón de menú que está a la izquierda de la dirección (o «aA») y entra a «Configuración del sitio».', 'En «Cámara» elige «Permitir», recarga la página y toca «Grabar video».'];
+    }
+    var nav = /SamsungBrowser/i.test(ua) ? 'Samsung Internet' : /MiuiBrowser|HuaweiBrowser|EdgA|Firefox|OPR\//i.test(ua) ? 'tu navegador' : 'Chrome';
+    return nav === 'Chrome'
+      ? ['Toca los tres puntos (⋮) de Chrome y entra a «Controles de sitios» → «Permisos».', 'Activa «Cámara». No toques «Borrar datos»: se perdería tu avance.', otra,
+        'Si no aparece ahí: Ajustes de tu celular → Apps → Chrome → Permisos → Cámara → «Permitir solo con la app en uso».']
+      : ['Entra a los Ajustes de tu celular → Apps → ' + nav + ' → Permisos → Cámara y permítela.', otra, 'Si sigue igual, abre esta página en Chrome.'];
+  }
+  // Para que una captura de pantalla baste para saber qué pasó.
+  function detalleTecnico(codigo, detalle) {
+    var ua = navigator.userAgent || '';
+    var so = /Android \d+|(?:iPhone )?OS \d+/.exec(ua), nav = '', dentro = navegadorInterno();
+    // Del nombre más específico al más general: casi todos dicen también «Chrome» o «Version».
+    ['EdgA', 'EdgiOS', 'OPR', 'SamsungBrowser', 'MiuiBrowser', 'HuaweiBrowser', 'FxiOS', 'Firefox', 'CriOS', 'GSA', 'Chrome', 'Version'].some(function (n) {
+      var m = new RegExp(n + '\\/(\\d+)').exec(ua);
+      if (m) nav = (n === 'Version' ? 'Safari' : n) + ' ' + m[1];
+      return !!m;
+    });
+    return [codigo, detalle, dentro && 'dentro de ' + dentro, nav, so && so[0], 'v' + MI_VERSION].filter(Boolean).join(' · ');
+  }
+  function sinCamara(key, codigo, err) {
+    var card = cardFor(key), pc = flow.classList.contains('is-desktop'), dentro = navegadorInterno(), sitio = siteUrl().replace(/^https?:\/\//, '').replace(/\/$/, '');
+    var cerro = codigo === 'permiso' && /dismissed/i.test((err && err.message) || ''); // cerró la pregunta tocando afuera
+    var texto = dentro && !pc ? 'No pudimos abrir la cámara dentro de ' + dentro + '. Abre ' + sitio + ' en ' + navegadorBueno() + '.'
+      : cerro ? 'La pregunta de la cámara se cerró sin contestar. Toca otra vez «Grabar video» y elige «Permitir».'
+      : codigo === 'permiso' ? 'No tenemos permiso para usar la cámara. Para activarlo:'
+      : codigo === 'espera' ? 'Tu navegador no contestó al pedirle la cámara. Recarga la página (tu avance está guardado), toca otra vez «Grabar video» y, si te pregunta, elige «Permitir».' + (pc ? '' : ' También puedes usar el botón de abajo, que abre la cámara de tu celular.')
+      : codigo === 'navegador' ? 'Este navegador no deja grabar dentro de la página. Abre ' + sitio + ' en Safari (iPhone) o en Chrome (Android).'
       : codigo === 'grabar' && pc ? 'No pudimos grabar el video en esta computadora. Abre la página en tu celular para grabar tus videos.'
       : codigo === 'grabar' ? 'Tu celular no pudo grabar el video dentro de la página. Grábalo con este botón, que abre la cámara de tu celular.'
       : pc ? 'No encontramos una cámara en esta computadora. Abre la página en tu celular para grabar tus videos.'
       : 'No pudimos abrir la cámara. Cierra otras aplicaciones que la estén usando y toca otra vez «Grabar».';
     showCardMsg(card, 'err', texto);
+    var qs = card.querySelector('.qstatus');
+    if (codigo === 'permiso' && !cerro && !(dentro && !pc)) qs.insertAdjacentHTML('beforeend', '<ol>' + pasosPermiso().map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ol>');
+    qs.insertAdjacentHTML('beforeend', '<small class="detalle">Detalle: ' + esc(detalleTecnico(codigo, err && err.detalle)) + '</small>');
     if (pc || card.querySelector('.cam-alt')) return;
     var alt = document.createElement('label');
     alt.className = 'upload-btn cam-alt';
@@ -1358,10 +1466,11 @@
     if (!G || !G.disponible()) { sinCamara(key, 'navegador'); return; }
     histPoner(true, { camara: 1 });
     function cerrada() { var s = histEstado(); if (!saliendo && s && s.camara) window.history.back(); }
-    G.abrir(TOMAS[key]).then(function (r) {
+    // Una captura que no cupo en el celular se perdería al recargar: en ese caso solo se ofrece reintentar.
+    G.abrir(TOMAS[key], sinGuardar() ? null : function () { save(); location.reload(); }).then(function (r) {
       cerrada();
       if (r) handleFile(key, r.archivo, { duration: r.duracion, recorded: true });
-    }, function (e) { cerrada(); sinCamara(key, e.codigo); });
+    }, function (e) { cerrada(); sinCamara(key, e.codigo, e); });
   }
   qsa('[data-grabar]', flow).forEach(function (b) {
     b.addEventListener('click', function () { grabar(b.getAttribute('data-grabar')); });
@@ -1386,29 +1495,99 @@
   $('useSuggest').addEventListener('click', function () { $('f-talla').value = $('tallaSuggest').dataset.talla; $('f-talla').dataset.auto = '0'; save(); });
 
   /* ---------- Mapa de dolor ---------- */
+  var vistaDolor = 'planta', QUITADAS = {}; // QUITADAS: respuestas de una zona desmarcada, por si se toca otra vez
+  function nombreDe(key) { return (S.pain[key] && S.pain[key].nombre) || ZONES[key].nombre; }
+  function enPie(key, pie) { return !!(S.pain[key] && S.pain[key].pies && S.pain[key].pies[pie]); }
+  function piesDe(key) { var d = enPie(key, 'der'), i = enPie(key, 'izq'); return d && i ? 'ambos' : d ? 'derecho' : i ? 'izquierdo' : ''; }
+  function piesTexto(key) { var p = piesDe(key); return p === 'ambos' ? 'los dos pies' : p ? 'pie ' + p : 'falta decir en qué pie'; }
+  // Del amarillo (leve) al rojo oscuro (fuerte), como en un mapa de dolor clínico.
+  function colorDolor(n) {
+    var a = n <= 5 ? [242, 169, 59] : [226, 74, 42], b = n <= 5 ? [226, 74, 42] : [158, 14, 30], t = n <= 5 ? (n - 1) / 4 : (n - 5) / 5;
+    return 'rgb(' + a.map(function (x, i) { return Math.round(x + (b[i] - x) * t); }).join(',') + ')';
+  }
+  (function dibujarMapa() {
+    var Z = window.ORTOSTEP_ZONAS || {};
+    $('dolorDibujo').innerHTML = '<div class="dolor-tabs" role="tablist" aria-label="Vista del pie">' + VISTAS.map(function (v) {
+      return '<button type="button" role="tab" id="dt-' + v.id + '" aria-controls="dv-' + v.id + '" data-vista="' + v.id + '">' + v.tab + '<span class="cuenta" hidden></span></button>';
+    }).join('') + '</div>' + VISTAS.map(function (v) {
+      var z = Z[v.id] || { alto: 460, zonas: {} };
+      return '<div class="dolor-vista" role="tabpanel" id="dv-' + v.id + '" aria-labelledby="dt-' + v.id + '"><div class="dolor-pies">' + v.pies.map(function (p) {
+        return '<figure class="dolor-pie' + (p === 'izq' ? ' espejo' : '') + '"><figcaption>Pie ' + PIES[p] + '</figcaption><div class="dolor-lienzo">' +
+          '<img src="assets/img/pies/' + v.id + '.svg?v=20261217" width="200" height="' + z.alto + '" alt="" aria-hidden="true" draggable="false" />' +
+          '<svg viewBox="0 0 200 ' + z.alto + '" role="group" aria-label="Zonas del pie ' + PIES[p] + '">' + Object.keys(z.zonas).map(function (k) {
+            return '<path class="zona" data-zone="' + k + '" data-pie="' + p + '" tabindex="0" role="button" aria-pressed="false" aria-label="' + esc(ZONES[k].nombre) + ', pie ' + PIES[p] + '" d="' + z.zonas[k] + '"/>';
+          }).join('') + '</svg></div></figure>';
+      }).join('') + '</div><p class="dolor-nota-vista">' + v.nota + '</p></div>';
+    }).join('');
+    $('dolorLista').innerHTML = VISTAS.map(function (v) {
+      return '<h4>' + v.tab + '</h4>' + Object.keys(ZONES).filter(function (k) { return ZONES[k].vista === v.id; }).map(function (k) {
+        return '<div class="dolor-fila"><span>' + esc(ZONES[k].nombre) + '</span>' + botonesPie(k) + '</div>';
+      }).join('');
+    }).join('');
+  })();
+  function botonesPie(k) {
+    return '<span class="dolor-lados">' + ['der', 'izq'].map(function (p) {
+      return '<button type="button" class="chip" data-zone="' + k + '" data-pie="' + p + '" aria-pressed="' + enPie(k, p) + '" aria-label="' + esc(ZONES[k].nombre) + ', pie ' + PIES[p] + '">' + (p === 'der' ? 'Derecho' : 'Izquierdo') + '</button>';
+    }).join('') + '</span>';
+  }
+  function verVista(id, enfocar) {
+    vistaDolor = id;
+    VISTAS.forEach(function (v) {
+      var on = v.id === id, t = $('dt-' + v.id);
+      t.setAttribute('aria-selected', on ? 'true' : 'false'); t.tabIndex = on ? 0 : -1;
+      $('dv-' + v.id).hidden = !on;
+      if (on && enfocar) t.focus();
+    });
+  }
   function syncZoneUI(key) {
-    var on = !!S.pain[key];
     qsa('[data-zone="' + key + '"]', flow).forEach(function (el) {
+      var on = enPie(key, el.getAttribute('data-pie'));
       el.classList.toggle('sel', on);
       el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (el.classList.contains('zona')) el.style.setProperty('--dolor', on ? colorDolor(S.pain[key].nivel) : '');
     });
   }
-  function toggleZone(key) {
-    if (S.pain[key]) delete S.pain[key];
-    else {
-      S.pain[key] = { desde: 'Menos de 1 mes', nivel: 5, cuando: [] };
-    }
+  function pintarMarcadas() {
+    var keys = Object.keys(S.pain).filter(function (k) { return ZONES[k]; });
+    $('dolorMarcadas').innerHTML = keys.length ? '<strong>Marcaste:</strong> ' + keys.map(function (k) {
+      return '<button type="button" class="dolor-marca" data-ver="' + k + '"><i style="background:' + colorDolor(S.pain[k].nivel) + '"></i>' + esc(nombreDe(k)) + ' · ' + piesTexto(k) + '</button>';
+    }).join('') : 'Todavía no marcas ninguna zona.';
+    VISTAS.forEach(function (v) {
+      var c = $('dt-' + v.id).querySelector('.cuenta'), n = keys.filter(function (k) { return ZONES[k].vista === v.id; }).length;
+      c.hidden = !n; c.textContent = n; c.setAttribute('aria-label', n + (n === 1 ? ' zona marcada' : ' zonas marcadas'));
+    });
+  }
+  function toggleZone(key, pie) {
+    var z = S.pain[key];
+    if (!z) z = S.pain[key] = QUITADAS[key] || { desde: 'Menos de 1 mes', nivel: 5, cuando: [] };
+    if (!z.pies) z.pies = {};
+    z.pies[pie] = !z.pies[pie];
+    if (!z.pies.der && !z.pies.izq) { QUITADAS[key] = z; delete S.pain[key]; }
     syncZoneUI(key); renderPainDetails(); hideAlert(); save();
   }
-  qsa('.zone', flow).forEach(function (z) {
-    z.addEventListener('click', function () { toggleZone(z.getAttribute('data-zone')); });
-    z.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleZone(z.getAttribute('data-zone')); }
-    });
+  function tocarZona(e) {
+    var z = e.target.closest('[data-zone][data-pie]'); if (!z) return;
+    var d = S.pain[z.getAttribute('data-zone')];
+    if (d && d.nombre && !piesDe(z.getAttribute('data-zone')) && !$('painDetails').contains(z)) delete d.nombre; // señaló la parte exacta en el dibujo o la lista
+    toggleZone(z.getAttribute('data-zone'), z.getAttribute('data-pie'));
+  }
+  $('dolorDibujo').addEventListener('click', function (e) {
+    var t = e.target.closest('[data-vista]');
+    if (t) verVista(t.getAttribute('data-vista')); else tocarZona(e);
   });
-  qsa('#painChips .chip[data-zone]', flow).forEach(function (ch) {
-    ch.addEventListener('click', function () { toggleZone(ch.getAttribute('data-zone')); });
+  $('dolorMarcadas').addEventListener('click', function (e) {
+    var m = e.target.closest('[data-ver]'), c = m && $('pd-' + m.getAttribute('data-ver'));
+    if (c) { c.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' }); c.focus({ preventScroll: true }); }
   });
+  $('dolorDibujo').addEventListener('keydown', function (e) {
+    var t = e.target.closest('[data-vista]');
+    if (t && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      var i = VISTAS.map(function (v) { return v.id; }).indexOf(vistaDolor), n = VISTAS.length;
+      e.preventDefault(); verVista(VISTAS[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n].id, true);
+    } else if (e.target.matches('.zona') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tocarZona(e); }
+  });
+  $('dolorLista').addEventListener('click', tocarZona);
+  verVista('planta');
   // Prueba de movimiento opcional: versión fácil (1 video), completa (1 video por pierna) o
   // «No puedo hacer esta prueba» (por edad, dolor o equilibrio). Las tarjetas de subida solo se
   // muestran para la versión elegida. (Con la página anterior en caché, los botones no existen y
@@ -1445,16 +1624,19 @@
   $('painYes').addEventListener('click', function () { elegirDolor('si'); });
   $('painNone').addEventListener('click', function () { elegirDolor('no'); });
   function renderPainDetails() {
-    var box = $('painDetails'), keys = Object.keys(S.pain);
-    if (!keys.length) { box.innerHTML = ''; return; }
+    var box = $('painDetails'), keys = Object.keys(S.pain).filter(function (k) { return ZONES[k]; });
+    var foco = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null;
+    var volver = foco && foco.getAttribute('data-zone') && '[data-zone="' + foco.getAttribute('data-zone') + '"][data-pie="' + foco.getAttribute('data-pie') + '"]';
+    pintarMarcadas();
     box.innerHTML = keys.map(function (k) {
       var d = S.pain[k];
       var chips = CUANDO.map(function (c) {
         return '<button type="button" class="chip" aria-pressed="' + (d.cuando.indexOf(c) >= 0) + '" data-cuando="' + esc(c) + '" data-zkey="' + k + '">' + esc(c) + '</button>';
       }).join('');
-      return '<div class="pain-detail">' +
-        '<h4>' + ZONES[k] + '</h4>' +
-        '<div class="fgrid two">' +
+      return '<div class="pain-detail" id="pd-' + k + '" tabindex="-1" style="--dolor:' + colorDolor(d.nivel) + '">' +
+        '<h4>' + esc(nombreDe(k)) + '</h4>' +
+        '<div class="field"><span class="label">¿En qué pie?</span>' + botonesPie(k) + '</div>' +
+        '<div class="fgrid two" style="margin-top:12px">' +
           '<div class="field"><label for="pd-desde-' + k + '">¿Desde cuándo te duele?</label>' +
             '<select id="pd-desde-' + k + '" data-pfield="desde" data-zkey="' + k + '">' +
               ['Menos de 1 mes', 'De 1 a 6 meses', 'De 6 meses a 1 año', 'Más de 1 año'].map(function (o) {
@@ -1462,17 +1644,24 @@
               }).join('') +
             '</select></div>' +
           '<div class="field"><label for="pd-nivel-' + k + '">¿Cuánto duele? <span class="range-val" data-rval="' + k + '">' + d.nivel + '</span> / 10</label>' +
-            '<input id="pd-nivel-' + k + '" type="range" min="1" max="10" step="1" value="' + d.nivel + '" data-pfield="nivel" data-zkey="' + k + '" /></div>' +
+            '<input id="pd-nivel-' + k + '" type="range" min="1" max="10" step="1" value="' + d.nivel + '" data-pfield="nivel" data-zkey="' + k + '" />' +
+            '<div class="dolor-escala" aria-hidden="true"><span>Leve</span><span>Muy fuerte</span></div></div>' +
         '</div>' +
         '<div class="field" style="margin-top:12px"><span class="label">¿Cuándo duele más?</span><div class="mini-chips">' + chips + '</div></div>' +
       '</div>';
     }).join('');
+    if (volver) { var el = box.querySelector(volver); if (el) el.focus({ preventScroll: true }); }
   }
+  $('painDetails').addEventListener('click', tocarZona);
   $('painDetails').addEventListener('input', function (e) {
     var el = e.target, k = el.getAttribute('data-zkey'), f = el.getAttribute('data-pfield');
     if (!k || !f || !S.pain[k]) return;
     S.pain[k][f] = f === 'nivel' ? +el.value : el.value;
-    if (f === 'nivel') $('painDetails').querySelector('[data-rval="' + k + '"]').textContent = el.value;
+    if (f === 'nivel') {
+      $('painDetails').querySelector('[data-rval="' + k + '"]').textContent = el.value;
+      $('pd-' + k).style.setProperty('--dolor', colorDolor(+el.value));
+      syncZoneUI(k); pintarMarcadas();
+    }
   });
   $('painDetails').addEventListener('change', function (e) {
     var el = e.target, k = el.getAttribute('data-zkey'), f = el.getAttribute('data-pfield');
@@ -1595,7 +1784,7 @@
     it.push(li(validate(2).length === 0, 'Pies: ' + esc(textoMedidas()) + ' · ' + countAccepted(['scan-derecho', 'scan-izquierdo']) + ' de 2 videos · Talla ' + esc(val('f-talla') || '—') + ' · Arco: ' + esc(checkedVal('arco') || '—'), 2));
     it.push(li(validate(3).length === 0, 'Fotos: ' + countAccepted(PHOTOS.map(function (x) { return x.key; })) + ' de 7', 3));
     it.push(li(validate(4).length === 0, 'Videos caminando: ' + countAccepted(['marcha', 'marcha-lateral']) + ' de 2 · Prueba de movimiento: ' + textoPrueba(), 4));
-    var pz = Object.keys(S.pain).map(function (k) { return ZONES[k] + ' (' + S.pain[k].nivel + '/10)'; }).join(', ');
+    var pz = Object.keys(S.pain).map(function (k) { return nombreDe(k) + ', ' + piesTexto(k) + ' (' + S.pain[k].nivel + '/10)'; }).join('; ');
     it.push(li(validate(5).length === 0, 'Mapa de dolor: ' + esc(S.dolor === 'no' ? 'sin dolor' : (pz || 'sin zonas marcadas')), 5));
     var salud = gatherHealth();
     it.push(li(validate(6).length === 0, 'Salud: ' + esc(salud.length ? salud.join(', ') : 'sin responder'), 6));
@@ -1631,7 +1820,7 @@
         o[k] = c; return o;
       }, {}),
       dolor: S.dolor !== 'si' ? 'sin dolor' : Object.keys(S.pain).map(function (k) {
-        var d = S.pain[k]; return { zona: ZONES[k], desde: d.desde, intensidad: d.nivel, cuando: d.cuando };
+        var d = S.pain[k]; return { zona: ZONES[k].zona, detalle: nombreDe(k), pie: piesDe(k), desde: d.desde, intensidad: d.nivel, cuando: d.cuando };
       }),
       salud: gatherHealth(), salud_nota: val('f-salud-otro'),
       actividad: {
@@ -1670,7 +1859,7 @@
     L.push('');
     L.push('MAPA DE DOLOR');
     if (d.dolor === 'sin dolor') L.push('Sin dolor.');
-    else d.dolor.forEach(function (z) { L.push('- ' + z.zona + ': ' + z.intensidad + '/10, ' + z.desde.toLowerCase() + (z.cuando.length ? ', peor ' + z.cuando.join(', ').toLowerCase() : '')); });
+    else d.dolor.forEach(function (z) { L.push('- ' + z.detalle + ' (' + (z.pie === 'ambos' ? 'los dos pies' : 'pie ' + z.pie) + '): ' + z.intensidad + '/10, ' + z.desde.toLowerCase() + (z.cuando.length ? ', peor ' + z.cuando.join(', ').toLowerCase() : '')); });
     L.push('');
     L.push('SALUD');
     L.push(d.salud.join(', '));
@@ -1877,6 +2066,50 @@
   });
   $('btnManualClose').addEventListener('click', function () { showPanel(null); closeFlow(); });
 
+  /* ---------- Página al día ----------
+     Al reabrir una pestaña, Chrome y Safari pueden mostrar la copia que tenían guardada sin preguntar al
+     servidor, y la persona se queda con una versión anterior. Aquí se compara la versión propia con la
+     publicada (el «?v=» de app.js en index.html). Si hay una más nueva:
+     - con el pedido cerrado, o recién cargada y sin tocar nada, la página se recarga sola;
+     - a medio pedido solo se avisa con un botón: recargar al volver de la cámara perdería la foto. */
+  var MI_VERSION = +(((document.querySelector('script[src*="app.js?v="]') || {}).src || '').split('?v=')[1] || 0);
+  var versionVista = 0, tocada = false;
+  ['pointerdown', 'keydown', 'input'].forEach(function (t) {
+    document.addEventListener(t, function () { tocada = true; }, { capture: true, passive: true });
+  });
+  function algunaCaptura(f) { return Object.keys(S.files).some(function (k) { return f(S.files[k]); }); }
+  function enCurso() { // hay algo a medias que una recarga perdería
+    var G = window.OrtostepGrabadora;
+    return S.sending || S.done || guardando > 0 || (G && G.abierta()) || algunaCaptura(function (m) { return m.level === 'busy'; });
+  }
+  function sinGuardar() { return algunaCaptura(function (m) { return m.notSaved; }); } // no cupo en este celular: recargar la borraría
+  var versionNueva = 0, versionDespues = 0;
+  function verNueva(si) { $('nuevaAviso').hidden = !si; flow.classList.toggle('con-nueva', si); }
+  function buscarVersion(alCargar) {
+    if (!MI_VERSION || !window.fetch || Date.now() - versionVista < 60000) return;
+    versionVista = Date.now();
+    // «no-cache» pregunta al servidor si cambió; si no, la respuesta llega vacía y no gasta datos.
+    fetch(location.pathname, { cache: 'no-cache' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+      var v = +((/app\.js\?v=(\d+)/.exec(t) || [])[1] || 0), yaRecargo = false;
+      if (v <= MI_VERSION) return;
+      try { yaRecargo = sessionStorage.getItem('ortostep-version') === String(v); sessionStorage.setItem('ortostep-version', String(v)); } catch (e) { yaRecargo = true; }
+      if (sinGuardar() || v === versionDespues) return;
+      // Sin guardar antes: aquí no hay nada nuevo, y otra pestaña puede tener un avance más reciente.
+      if (!yaRecargo && !enCurso() && (flow.hidden || (alCargar && !tocada))) { location.reload(); return; }
+      versionNueva = v; verNueva(true);
+    }).catch(function () { /* sin conexión: se revisa la próxima vez */ });
+  }
+  $('nuevaBoton').addEventListener('click', function () {
+    if (sinGuardar()) { $('nuevaTexto').textContent = 'Una de tus capturas no cupo en la memoria de este celular y se borraría al actualizar. Toca «Después» y termina tu pedido en esta visita.'; return; }
+    if (enCurso()) { $('nuevaTexto').textContent = 'Espera a que termine lo que está en curso y toca otra vez «Actualizar».'; return; }
+    var otro = null; try { otro = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) { /* nada */ }
+    if (!otro || !(otro.updated > miGuardado)) save(); // si otra pestaña avanzó más, no se pisa
+    anotarFoto(null); location.reload();
+  });
+  $('nuevaDespues').addEventListener('click', function () { versionDespues = versionNueva; verNueva(false); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) buscarVersion(false); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) buscarVersion(false); });
+
   /* ---------- Inicio ---------- */
   setProduct('clasica');
   restore().then(function (had) {
@@ -1887,5 +2120,7 @@
     if (s && s.fin) histSalir(sinAncla); // recargó en la pantalla de «¡Listo!»: el pedido ya se envió
     else if (s) { if (isDesktop()) flow.classList.add('is-desktop'); openFlow(S.product, true); }
     else if (/^#(empezar-escaneo|pedido)$/.test(location.hash)) openFlow(S.product);
+    fotoPerdida();
+    buscarVersion(true);
   });
 })();

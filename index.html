@@ -22,7 +22,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="preload" as="image" href="assets/img/portada.webp" />
-<link rel="stylesheet" href="assets/css/styles.css?v=20261215" />
+<link rel="stylesheet" href="assets/css/styles.css?v=20261216" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -369,7 +369,7 @@
         </details>
         <details class="faq-item">
           <summary>¿Qué pasa si mi escaneo o una foto salen mal?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
-          <div class="faq-answer"><p>La página revisa cada captura en cuanto la subes (duración, luz, nitidez, resolución, que se vean tus pies y tu cuerpo completo, y el tamaño de la hoja) y te avisa si conviene repetirla. Después, el ortesista revisa todo tu expediente; si algo no sirve, te pedimos repetirlo sin costo.</p></div>
+          <div class="faq-answer"><p>La página revisa cada captura en cuanto la haces (duración, luz, nitidez, resolución, que se vean tus pies y tu cuerpo completo, y el tamaño de la hoja) y te avisa si conviene repetirla. Después, el ortesista revisa todo tu expediente; si algo no sirve, te pedimos repetirlo sin costo.</p></div>
         </details>
         <details class="faq-item">
           <summary>¿Y si no me quedan bien?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
@@ -418,9 +418,9 @@
     <p class="gate-url" id="gateUrl">ortostep.com.mx</p>
     <div class="gate-actions">
       <button type="button" class="btn btn-teal" id="gateClose">Entendido, volver a la página</button>
-      <button type="button" class="btn btn-ghost btn-wrap" id="gateContinue">Ya tengo mis videos y fotos: continuar aquí</button>
+      <button type="button" class="btn btn-ghost btn-wrap" id="gateContinue">Continuar en esta computadora</button>
     </div>
-    <p class="gate-small">Si sigues aquí, podrás subir videos y fotos que ya hayas grabado con tu celular.</p>
+    <p class="gate-small">Los videos se graban en el momento, con la cámara. En una computadora es mucho más difícil: te recomendamos tu celular.</p>
   </div>
 </div>
 
@@ -465,6 +465,15 @@
         </div>
       </div>
 
+      <div class="nav-aviso" id="navAviso" role="note" hidden>
+        <strong>Abre esta página en <span id="navNombre">tu navegador</span></strong>
+        <p id="navTexto"></p>
+        <div class="nav-botones">
+          <a class="btn btn-teal btn-sm" id="navChrome" hidden>Abrir en Chrome</a>
+          <button type="button" class="btn btn-outline btn-sm" id="navCopiar">Copiar el enlace</button>
+        </div>
+      </div>
+
       <div class="resume-banner" id="resumeBanner" hidden>
         <span id="resumeText">Retomamos tu expediente donde lo dejaste.</span>
         <button type="button" id="resetFlow">Empezar de nuevo</button>
@@ -472,7 +481,15 @@
 
       <div class="flow-progress">
         <div class="fp-label"><span id="progStepName">Tus datos</span><span id="progStepCount">Paso 1 de 8</span></div>
-        <div class="prog-segs" id="progSegs" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <nav class="pasos" id="pasos" aria-label="Secciones de tu expediente">
+        <button type="button" class="paso-atras" id="btnAtras" aria-label="Regresar a la sección anterior" hidden>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>
+        </button>
+        <ol id="pasosLista"></ol>
+      </nav>
+      <div class="pasos-notas">
+        <p class="pasos-ayuda" id="pasosAyuda" hidden>Toca un número para regresar a esa sección y corregir. No se borra nada de lo que llevas.</p>
         <p class="flow-resume">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
           <span>Tu avance se guarda en este celular. Si tienes que salir, vuelve a esta página desde el mismo navegador y continúa donde te quedaste.</span>
@@ -534,7 +551,7 @@
 
         <h3 class="sub-h">1. Foto para medir tu pie</h3>
         <div class="measure-guide">
-          <img class="measure-svg" src="assets/img/guias/medida.svg?v=20261215" width="220" height="170" alt="Animación: el talón contra la pared, todo el pie dentro de la hoja y la foto desde arriba" />
+          <img class="measure-svg" src="assets/img/guias/medida.svg?v=20261216" width="220" height="170" alt="Animación: el talón contra la pared, todo el pie dentro de la hoja y la foto desde arriba" />
           <ol class="measure-steps">
             <li><strong>Hoja contra la pared:</strong> pega el lado corto de la hoja a la pared, sobre un piso que <strong>no sea blanco</strong>. Si tu piso es blanco, pon debajo una toalla o tela oscura.</li>
             <li><strong>Talón contra la pared:</strong> párate descalzo con el talón tocando la pared y todo el pie dentro de la hoja. Súbete el pantalón arriba del tobillo.</li>
@@ -565,7 +582,7 @@
         </div>
 
         <h3 class="sub-h">2. Vuelta en video a cada pie</h3>
-        <figure class="guia"><img src="assets/img/guias/escaneo.svg?v=20261215" width="240" height="180" loading="lazy" alt="Animación: el pie queda quieto sobre la hoja y el celular le da una vuelta completa alrededor" /><figcaption>Tu pie no se mueve: el celular le da la vuelta completa, despacio.</figcaption></figure>
+        <figure class="guia"><img src="assets/img/guias/escaneo.svg?v=20261216" width="240" height="180" loading="lazy" alt="Animación: el pie queda quieto sobre la hoja y el celular le da una vuelta completa alrededor" /><figcaption>Tu pie no se mueve: el celular le da la vuelta completa, despacio.</figcaption></figure>
         <figure class="ejemplo" data-ejemplo="escaneo"></figure>
         <div class="guide-cards">
           <div class="guide-card">
@@ -581,38 +598,22 @@
           <div class="guide-card">
             <div class="gnum">3</div>
             <h3>Repite con el otro pie</h3>
-            <p>Haz lo mismo con el otro pie. Revisamos cada video en cuanto termina: si algo sale mal, lo repites aquí mismo.</p>
+            <p>Haz lo mismo con el otro pie. Al terminar ves tu video y lo revisamos: si algo sale mal, lo grabas otra vez aquí mismo.</p>
           </div>
         </div>
         <div class="capture-grid">
           <div class="capture-card" id="scanCard-derecho" data-side="derecho">
             <h3>Pie derecho <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
             <p>Descalzo, sobre la hoja y con buena luz.</p>
-            <div class="rec">
-              <video class="rec-live" playsinline muted></video>
-              <p class="rec-guide" aria-live="polite"></p>
-              <div class="rec-bar"><i></i></div>
-              <p class="rec-time"></p>
-              <button type="button" class="btn btn-teal btn-sm rec-stop" disabled>Terminar grabación</button>
-            </div>
             <video class="uprev" controls playsinline muted></video>
-            <button type="button" class="btn btn-teal btn-sm" data-scan="derecho">Grabar con la cámara</button>
-            <div class="link-alt"><label class="upload-btn">o sube un video que ya grabaste<input type="file" accept="video/*" data-file="scan-derecho" /></label></div>
+            <button type="button" class="btn btn-teal btn-grabar" data-grabar="scan-derecho"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> <span>Grabar video</span></button>
             <p class="qstatus" aria-live="polite"></p>
           </div>
           <div class="capture-card" id="scanCard-izquierdo" data-side="izquierdo">
             <h3>Pie izquierdo <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
             <p>Descalzo, sobre la hoja y con buena luz.</p>
-            <div class="rec">
-              <video class="rec-live" playsinline muted></video>
-              <p class="rec-guide" aria-live="polite"></p>
-              <div class="rec-bar"><i></i></div>
-              <p class="rec-time"></p>
-              <button type="button" class="btn btn-teal btn-sm rec-stop" disabled>Terminar grabación</button>
-            </div>
             <video class="uprev" controls playsinline muted></video>
-            <button type="button" class="btn btn-teal btn-sm" data-scan="izquierdo">Grabar con la cámara</button>
-            <div class="link-alt"><label class="upload-btn">o sube un video que ya grabaste<input type="file" accept="video/*" data-file="scan-izquierdo" /></label></div>
+            <button type="button" class="btn btn-teal btn-grabar" data-grabar="scan-izquierdo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> <span>Grabar video</span></button>
             <p class="qstatus" aria-live="polite"></p>
           </div>
         </div>
@@ -659,7 +660,7 @@
       <section class="fstep" data-step="3" aria-labelledby="h-step3">
         <p class="eyebrow">Paso 3 · Tus fotos</p>
         <h2 id="h-step3">Siete fotos que nos dicen mucho</h2>
-        <p class="flead">Cada foto tiene su guía. Tómalas con luz natural y sin filtros. Revisamos la luz, la nitidez y la resolución de cada una en cuanto la subes.</p>
+        <p class="flead">Cada foto tiene su guía. Tómalas con luz natural y sin filtros. Revisamos la luz, la nitidez y la resolución de cada una al momento.</p>
         <figure class="ejemplo" data-ejemplo="fotos"></figure>
         <div class="capture-grid" id="photoGrid"></div>
         <div class="fnote">
@@ -672,25 +673,25 @@
       <section class="fstep" data-step="4" aria-labelledby="h-step4">
         <p class="eyebrow">Paso 4 · Tu marcha en video</p>
         <h2 id="h-step4">Cómo caminas y cómo te mueves</h2>
-        <p class="flead">Dos videos caminando y una prueba de movimiento. Pon tu celular <strong>fijo</strong> en un mueble a la altura de tu cadera, a 3 o 4 metros de donde caminas (o que alguien lo sostenga quieto). Que se vea todo tu cuerpo, de la cabeza a los pies. Si tu celular lo permite, graba en 60 fps. Revisamos cada video en cuanto lo subes.</p>
-        <figure class="guia"><img src="assets/img/guias/camara.svg?v=20261215" width="320" height="165" loading="lazy" alt="Esquema: el celular fijo sobre un mueble a la altura de la cadera, a 3 o 4 metros, y la persona completa de la cabeza a los pies" /><figcaption>Celular fijo a la altura de tu cadera, a 3 o 4 metros.</figcaption></figure>
+        <p class="flead">Dos videos caminando y una prueba de movimiento. Pon tu celular <strong>fijo</strong> en un mueble a la altura de tu cadera, a 3 o 4 metros (o que alguien lo sostenga quieto); para caminar de frente, empieza más lejos, a unos 6 metros. Que se vea todo tu cuerpo, de la cabeza a los pies. Toca «Grabar video»: hay una cuenta regresiva para que llegues a tu lugar, la grabación termina sola y, si no te gusta, la repites. Si te grabas solo, toca «Cambiar cámara» para verte en la pantalla mientras te acomodas.</p>
+        <figure class="guia"><img src="assets/img/guias/camara.svg?v=20261216" width="320" height="165" loading="lazy" alt="Esquema: el celular fijo sobre un mueble a la altura de la cadera, a 3 o 4 metros, y la persona completa de la cabeza a los pies" /><figcaption>Celular fijo a la altura de tu cadera, a 3 o 4 metros.</figcaption></figure>
         <div class="capture-grid">
           <div class="upload-card" data-key="marcha">
             <h3>Caminando de frente <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
-            <img class="guia-img" src="assets/img/guias/marcha-frente.svg?v=20261215" width="320" height="165" loading="lazy" alt="Animación: camina hacia el celular, da la vuelta y regresa dándole la espalda" />
-            <p>De frente: camina hacia la cámara unos 10 pasos y regresa dándole la espalda, con tu calzado habitual y a tu paso normal. De 10 a 40 segundos.</p>
+            <img class="guia-img" src="assets/img/guias/marcha-frente.svg?v=20261216" width="320" height="165" loading="lazy" alt="Animación: camina hacia el celular, da la vuelta y regresa dándole la espalda" />
+            <p>De frente: empieza a unos 6 metros del celular (o lo más lejos que puedas), camina hacia él y regresa dándole la espalda, con tu calzado habitual y a tu paso normal. Sigue de ida y vuelta hasta que termine.</p>
             <figure class="ejemplo" data-ejemplo="marcha"></figure>
             <video class="uprev" controls playsinline muted></video>
-            <label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> Grabar o subir video<input type="file" accept="video/*" data-file="marcha" /></label>
+            <button type="button" class="btn btn-teal btn-grabar" data-grabar="marcha"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> <span>Grabar video</span></button>
             <span class="fname"></span>
             <p class="qstatus" aria-live="polite"></p>
           </div>
           <div class="upload-card" data-key="marcha-lateral">
             <h3>Caminando de lado <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
-            <img class="guia-img" src="assets/img/guias/marcha-lado.svg?v=20261215" width="320" height="165" loading="lazy" alt="Animación de lo que ve la cámara: caminas de perfil de un lado al otro del cuadro, das la vuelta y regresas" />
-            <p>De perfil: con el celular en el mismo lugar, camina de un lado al otro frente a la cámara unos 6 a 8 pasos, da la vuelta y regresa. Que se vea todo tu cuerpo en todo momento. De 10 a 40 segundos.</p>
+            <img class="guia-img" src="assets/img/guias/marcha-lado.svg?v=20261216" width="320" height="165" loading="lazy" alt="Animación de lo que ve la cámara: caminas de perfil de un lado al otro del cuadro, das la vuelta y regresas" />
+            <p>De perfil: con el celular en el mismo lugar, camina de un lado al otro frente a la cámara unos 6 a 8 pasos, da la vuelta y regresa, hasta que termine. Que se vea todo tu cuerpo en todo momento. Pon el celular acostado (horizontal) para que quepas.</p>
             <video class="uprev" controls playsinline muted></video>
-            <label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> Grabar o subir video<input type="file" accept="video/*" data-file="marcha-lateral" /></label>
+            <button type="button" class="btn btn-teal btn-grabar" data-grabar="marcha-lateral"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> <span>Grabar video</span></button>
             <span class="fname"></span>
             <p class="qstatus" aria-live="polite"></p>
           </div>
@@ -700,12 +701,12 @@
           <p>De frente a la cámara y descalzo, agarrado del respaldo de una silla puesta a tu lado. Toca la que puedas hacer sin dolor:</p>
           <div class="elegir-prueba" role="group" aria-label="Elige la versión de la prueba de movimiento">
             <button type="button" class="opcion-prueba" data-prueba="facil" aria-pressed="false">
-              <img src="assets/img/guias/sentadilla-facil.svg?v=20261215" width="212" height="290" loading="lazy" alt="Animación de la versión fácil: agarrado de la silla, bajas la cadera como para sentarte y subes, con los dos pies en el piso" />
+              <img src="assets/img/guias/sentadilla-facil.svg?v=20261216" width="212" height="290" loading="lazy" alt="Animación de la versión fácil: agarrado de la silla, bajas la cadera como para sentarte y subes, con los dos pies en el piso" />
               <span class="op-tit">Fácil</span>
               <span class="op-sub">Con los dos pies en el piso · 1 video</span>
             </button>
             <button type="button" class="opcion-prueba" data-prueba="completa" aria-pressed="false">
-              <img src="assets/img/guias/sentadilla-una.svg?v=20261215" width="212" height="290" loading="lazy" alt="Animación de la versión completa: agarrado de la silla, levantas un pie y bajas sobre la otra pierna; luego cambias de pierna" />
+              <img src="assets/img/guias/sentadilla-una.svg?v=20261216" width="212" height="290" loading="lazy" alt="Animación de la versión completa: agarrado de la silla, levantas un pie y bajas sobre la otra pierna; luego cambias de pierna" />
               <span class="op-tit">Completa</span>
               <span class="op-sub">En una pierna · 1 video por pierna</span>
             </button>
@@ -716,27 +717,27 @@
           <div class="capture-grid prueba-cards">
             <div class="upload-card" data-key="sentadilla" data-prueba="facil" hidden>
               <h3>Versión fácil <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
-              <p>Agarrado de la silla, baja la cadera como si fueras a sentarte, hasta donde puedas, y sube. Hazlo 3 veces, con los dos pies en el piso.</p>
+              <p>Agarrado de la silla, baja la cadera como si fueras a sentarte, hasta donde puedas, y sube. Hazlo 3 veces, con los dos pies en el piso. La grabación dura 30 segundos: al acabar, quédate quieto hasta oír el pitido largo.</p>
               <video class="uprev" controls playsinline muted></video>
-              <label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> Grabar o subir video<input type="file" accept="video/*" data-file="sentadilla" /></label>
+              <button type="button" class="btn btn-teal btn-grabar" data-grabar="sentadilla"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> <span>Grabar video</span></button>
               <span class="fname"></span>
               <p class="qstatus" aria-live="polite"></p>
             </div>
             <div class="upload-card" data-key="sentadilla-der" data-prueba="completa" hidden>
               <h3>1. Parado en tu pierna derecha <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
-              <img class="guia-img guia-alta" src="assets/img/guias/sentadilla-pierna.svg?v=20261215" width="212" height="290" loading="lazy" alt="Animación: parado en la pierna derecha, marcada en naranja, levantas el pie izquierdo, bajas despacio y subes" />
-              <p>Agarrado de la silla, levanta el pie izquierdo y baja despacio sobre tu pierna derecha, hasta donde puedas, y sube. 3 veces.</p>
+              <img class="guia-img guia-alta" src="assets/img/guias/sentadilla-pierna.svg?v=20261216" width="212" height="290" loading="lazy" alt="Animación: parado en la pierna derecha, marcada en naranja, levantas el pie izquierdo, bajas despacio y subes" />
+              <p>Agarrado de la silla, levanta el pie izquierdo y baja despacio sobre tu pierna derecha, hasta donde puedas, y sube. 3 veces. La grabación dura 30 segundos: al acabar, quédate quieto hasta oír el pitido largo.</p>
               <video class="uprev" controls playsinline muted></video>
-              <label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> Grabar o subir video<input type="file" accept="video/*" data-file="sentadilla-der" /></label>
+              <button type="button" class="btn btn-teal btn-grabar" data-grabar="sentadilla-der"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> <span>Grabar video</span></button>
               <span class="fname"></span>
               <p class="qstatus" aria-live="polite"></p>
             </div>
             <div class="upload-card" data-key="sentadilla-izq" data-prueba="completa" hidden>
               <h3>2. Parado en tu pierna izquierda <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>
-              <img class="guia-img guia-alta espejo" src="assets/img/guias/sentadilla-pierna.svg?v=20261215" width="212" height="290" loading="lazy" alt="Animación: parado en la pierna izquierda, marcada en naranja, levantas el pie derecho, bajas despacio y subes" />
-              <p>Ahora al revés: levanta el pie derecho y baja despacio sobre tu pierna izquierda, hasta donde puedas, y sube. 3 veces.</p>
+              <img class="guia-img guia-alta espejo" src="assets/img/guias/sentadilla-pierna.svg?v=20261216" width="212" height="290" loading="lazy" alt="Animación: parado en la pierna izquierda, marcada en naranja, levantas el pie derecho, bajas despacio y subes" />
+              <p>Ahora al revés: levanta el pie derecho y baja despacio sobre tu pierna izquierda, hasta donde puedas, y sube. 3 veces. La grabación dura 30 segundos: al acabar, quédate quieto hasta oír el pitido largo.</p>
               <video class="uprev" controls playsinline muted></video>
-              <label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> Grabar o subir video<input type="file" accept="video/*" data-file="sentadilla-izq" /></label>
+              <button type="button" class="btn btn-teal btn-grabar" data-grabar="sentadilla-izq"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><path d="M14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/></svg> <span>Grabar video</span></button>
               <span class="fname"></span>
               <p class="qstatus" aria-live="polite"></p>
             </div>
@@ -747,8 +748,16 @@
       <!-- PASO 5 · MAPA DE DOLOR -->
       <section class="fstep" data-step="5" aria-labelledby="h-step5">
         <p class="eyebrow">Paso 5 · Mapa de dolor</p>
-        <h2 id="h-step5">Marca dónde te duele</h2>
-        <p class="flead">Toca las zonas del dibujo (o los botones de abajo) donde sientes dolor. Por cada zona te preguntamos desde cuándo, cuánto duele y cuándo duele más.</p>
+        <h2 id="h-step5">¿Te duele algo en los pies?</h2>
+        <p class="flead">Si no te duele nada, también puedes pedir tus plantillas. Elige lo que va contigo.</p>
+        <div class="dolor-opciones" role="group" aria-labelledby="h-step5">
+          <button type="button" class="dolor-op" id="painYes" aria-pressed="false"><strong>Sí, me duele</strong><span>Marco en el dibujo dónde</span></button>
+          <button type="button" class="dolor-op" id="painNone" aria-pressed="false"><strong>No me duele nada</strong><span>Sigo sin marcar zonas</span></button>
+        </div>
+        <p class="dolor-nota" id="dolorNota" hidden>Anotado: sin zonas de dolor. Toca «Continuar». Si después recuerdas alguna molestia, puedes regresar aquí.</p>
+        <div id="dolorMapa" hidden>
+        <h3 class="sub-h">Marca dónde te duele</h3>
+        <p class="dolor-texto">Toca las zonas del dibujo (o los botones de abajo). Por cada zona te preguntamos desde cuándo, cuánto duele y cuándo duele más.</p>
         <div class="pain-wrap">
           <div class="pain-fig">
             <h3>PLANTA DEL PIE</h3>
@@ -788,9 +797,9 @@
           <button type="button" class="chip" data-zone="d-dedos" aria-pressed="false">5 · Dedos (dorso)</button>
           <button type="button" class="chip" data-zone="d-empeine" aria-pressed="false">6 · Empeine</button>
           <button type="button" class="chip" data-zone="d-tobillo" aria-pressed="false">7 · Tobillo</button>
-          <button type="button" class="chip chip-none" id="painNone" aria-pressed="false">No me duele nada</button>
         </div>
         <div id="painDetails"></div>
+        </div>
       </section>
 
       <!-- PASO 6 · SALUD -->
@@ -956,6 +965,7 @@
           Regresar
         </button>
         <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" id="btnResumen" hidden>Ir al resumen</button>
         <button type="button" class="btn btn-teal" id="btnNext">
           Continuar
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -1004,7 +1014,7 @@
       <p>Tu expediente está completo en este celular. Para registrar tu pedido, envíanoslo por WhatsApp:</p>
       <ol class="done-steps">
         <li>Toca <strong>«Enviar resumen por WhatsApp»</strong>: se abre el chat con tus respuestas ya escritas. Envía el mensaje.</li>
-        <li>En ese mismo chat adjunta <strong>tus videos</strong> (2 de tus pies, 2 caminando y la prueba de movimiento si la hiciste) y <strong>tus 9 fotos</strong> (2 de medida y 7 guiadas) desde la galería.</li>
+        <li>Con los botones de abajo, guarda o comparte <strong>tus videos</strong> y mándalos en ese mismo chat, junto con <strong>tus 9 fotos</strong> (2 de medida y 7 guiadas).</li>
         <li>Te respondemos con tu folio y las opciones de pago.</li>
       </ol>
       <div class="done-actions">
@@ -1015,6 +1025,42 @@
         <button type="button" class="btn btn-ghost" id="btnManualClose">Volver a la página</button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- ============ GRABADORA DE VIDEO (assets/js/grabadora.js) ============ -->
+<div class="overlay grabador" id="grabador" hidden role="dialog" aria-modal="true" aria-labelledby="gbTitulo">
+  <div class="gb-pantalla">
+    <video id="gbVivo" playsinline muted aria-label="Lo que ve la cámara"></video>
+    <video id="gbToma" playsinline muted loop controls hidden aria-label="El video que acabas de grabar"></video>
+    <div class="gb-cuenta" id="gbCuenta" aria-hidden="true"></div>
+  </div>
+  <div class="gb-arriba">
+    <button type="button" class="gb-chico" id="gbCerrar">Cancelar</button>
+    <strong id="gbTitulo" class="gb-titulo"></strong>
+    <button type="button" class="gb-chico" id="gbCambiar" hidden>Cambiar cámara</button>
+  </div>
+  <div class="gb-abajo">
+    <p class="gb-aviso" id="gbAviso" role="alert" hidden></p>
+    <p class="gb-giro" id="gbGiro" hidden>Pon el celular acostado (horizontal) para que quepas de lado a lado. Si la imagen no gira, quita el bloqueo de rotación.</p>
+    <p class="gb-guia" id="gbGuia"></p>
+    <div class="gb-medidor" id="gbMedidor" hidden>
+      <div class="rec-bar"><i id="gbBarra"></i></div>
+      <p><span class="rec-dot"></span><span id="gbTiempo"></span></p>
+    </div>
+    <div class="gb-espera" id="gbEspera" role="group" aria-label="Cuánto tiempo necesitas antes de que empiece">
+      <span>Empieza en</span>
+      <button type="button" data-espera="3" aria-pressed="true">3 s</button>
+      <button type="button" data-espera="10" aria-pressed="false">10 s</button>
+      <button type="button" data-espera="20" aria-pressed="false">20 s</button>
+    </div>
+    <p class="gb-volumen" id="gbVolumen" hidden>Sube el volumen: un pitido te avisa cuándo empieza y otro cuándo termina.</p>
+    <button type="button" class="btn btn-teal btn-lg btn-block gb-boton" id="gbBoton">Grabar</button>
+    <div class="gb-revisar" id="gbRevisar" hidden>
+      <button type="button" class="btn btn-teal btn-lg" id="gbUsar">Usar este video</button>
+      <button type="button" class="btn btn-ghost btn-lg" id="gbRepetir">Grabar otra vez</button>
+    </div>
+    <p class="sr-only" id="gbVoz" aria-live="assertive"></p>
   </div>
 </div>
 
@@ -1065,10 +1111,11 @@
 
 <noscript><p style="position:fixed;bottom:0;left:0;right:0;margin:0;padding:12px;background:#7C1F1F;color:#fff;text-align:center;z-index:300">Para hacer tu pedido necesitas activar JavaScript en tu navegador.</p></noscript>
 
-<script src="assets/js/config.js?v=20261215"></script>
-<script src="assets/js/ajustes.js?v=20261215"></script>
-<script src="assets/js/medicion.js?v=20261215"></script>
-<script src="assets/js/postura.js?v=20261215"></script>
-<script src="assets/js/app.js?v=20261215"></script>
+<script src="assets/js/config.js?v=20261216"></script>
+<script src="assets/js/ajustes.js?v=20261216"></script>
+<script src="assets/js/medicion.js?v=20261216"></script>
+<script src="assets/js/postura.js?v=20261216"></script>
+<script src="assets/js/grabadora.js?v=20261216"></script>
+<script src="assets/js/app.js?v=20261216"></script>
 </body>
 </html>

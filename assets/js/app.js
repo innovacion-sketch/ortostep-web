@@ -115,12 +115,14 @@
   }
   document.addEventListener('keydown', function (e) {
     if (!activeDialog) return;
+    var G = window.OrtostepGrabadora, enGrabadora = !!(G && G.abierta());
     if (e.key === 'Escape') {
-      if (activeDialog === gate) closeDialog(gate);
+      if (enGrabadora) G.cerrar();
+      else if (activeDialog === gate) closeDialog(gate);
       else if (!S.sending) closeFlow();
     }
     if (e.key === 'Tab') {
-      var f = qsa('a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex="0"]', activeDialog)
+      var f = qsa('a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex="0"]', enGrabadora ? $('grabador') : activeDialog)
         .filter(function (el) { return el.offsetParent !== null || el === document.activeElement; });
       if (!f.length) return;
       var first = f[0], last = f[f.length - 1];
@@ -144,6 +146,35 @@
       ? location.origin + location.pathname
       : 'https://ortostep.com.mx/';
   }
+  // Instagram, Facebook, TikTok… abren los enlaces en su propio navegador, donde la cámara suele fallar
+  // y el avance no pasa a Safari o Chrome. Se avisa desde el primer paso, no hasta que toca grabar.
+  function navegadorInterno() {
+    var ua = navigator.userAgent || '';
+    var n = /Instagram/i.test(ua) ? 'Instagram' : /FBAN|FBAV|FB_IAB|FBIOS/i.test(ua) ? 'Facebook'
+      : /TikTok|musical_ly|Bytedance/i.test(ua) ? 'TikTok' : /Snapchat/i.test(ua) ? 'Snapchat' : /Pinterest/i.test(ua) ? 'Pinterest'
+      : /LinkedInApp/i.test(ua) ? 'LinkedIn' : '';
+    return n || (/Android/i.test(ua) && /; wv\)/.test(ua) ? 'esta aplicación' : '');
+  }
+  function navegadorBueno() { return /iPhone|iPad|iPod/i.test(navigator.userAgent || '') ? 'Safari' : 'Chrome'; }
+  function pintarNavegador() {
+    var dentro = navegadorInterno(), G = window.OrtostepGrabadora, graba = !!(G && G.disponible());
+    var ver = !!dentro || (!graba && !isDesktop());
+    $('navAviso').hidden = !ver;
+    if (!ver) return;
+    $('navNombre').textContent = navegadorBueno();
+    $('navTexto').textContent = (dentro ? 'Estás dentro de ' + dentro + ' y ahí la cámara puede fallar al grabar tus videos. Toca el menú (⋯) y elige «Abrir en el navegador», o copia el enlace y pégalo en ' + navegadorBueno() + '.'
+      : 'Este navegador no puede grabar tus videos. Copia el enlace y pégalo en ' + navegadorBueno() + '.') + ' Hazlo antes de empezar: tu avance no se pasa de un navegador a otro.';
+    if (/Android/i.test(navigator.userAgent)) {
+      $('navChrome').href = 'intent://' + siteUrl().replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end';
+      $('navChrome').hidden = false;
+    }
+  }
+  $('navCopiar').addEventListener('click', function () {
+    var b = this, url = siteUrl() + '#empezar-escaneo';
+    function listo() { b.textContent = 'Enlace copiado'; setTimeout(function () { b.textContent = 'Copiar el enlace'; }, 3000); }
+    function aMano() { window.prompt('Copia este enlace:', url); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(listo, aMano); else aMano();
+  });
   function makeQR() {
     if (qrDone) return; qrDone = true;
     var url = siteUrl();
@@ -219,20 +250,27 @@
   var MEDIDAS = { derecho: 'medida-der', izquierdo: 'medida-izq' };
 
   var S = {
-    product: 'clasica', step: 1, files: {}, pain: {}, sinDolor: false, prueba: '',
-    cupon: null, orderId: null, uploaded: {}, sending: false, restored: false
+    product: 'clasica', step: 1, maxStep: 1, files: {}, pain: {}, dolor: '', prueba: '',
+    cupon: null, orderId: null, uploaded: {}, dudoso: '', sending: false, restored: false
   };
+  // S.dolor = 'si' (marca zonas), 'no' (no le duele nada) o '' (sin contestar).
+  // S.maxStep = la sección más lejana a la que ha llegado: a todas esas puede regresar.
   var FILES = {};      // key -> File/Blob aceptado
+  var PREVIO = {};     // key -> captura anterior, mientras se revisa la nueva
+  var AVISOS = {};     // key -> por qué no sirvió la captura nueva (se conserva la anterior)
+  var SIN_LEER = {};   // key -> datos de una captura guardada que todavía no se ha podido leer del celular
+  var DANADOS = {};    // key -> veces seguidas que el video grabado no se pudo abrir
+  var TURNO = {};      // key -> número de revisión: si se repite una captura, solo cuenta la última
   var urls = {};       // key -> objectURL de la vista previa
   var pendingProduct = 'clasica';
 
   var flowMain = $('flowMain'), alertBox = $('flowAlert');
   var steps = qsa('.fstep', flow);
-  var segs = $('progSegs').children;
 
   function val(id) { var el = $(id); return el ? String(el.value || '').trim() : ''; }
   function checkedVal(name) { var el = flow.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : ''; }
-  function accepted(key) { var m = S.files[key]; return !!(m && m.level !== 'err' && FILES[key]); }
+  // Mientras se revisa una captura nueva ('busy') no cuenta como lista, aunque exista la anterior: si no, se enviaría la vieja.
+  function accepted(key) { var m = S.files[key]; return !!(m && m.level !== 'err' && m.level !== 'busy' && FILES[key]); }
   // Prueba de movimiento (opcional): S.prueba = 'facil' (1 video con los dos pies en el piso),
   // 'completa' (1 video por pierna) o 'no' (no la puede hacer). Solo se envían los videos de la
   // versión elegida, aunque el celular guarde los de la otra.
@@ -246,7 +284,7 @@
   $('photoGrid').innerHTML = PHOTOS.map(function (p) {
     return '<div class="upload-card" data-key="' + p.key + '">' +
       '<h3>' + p.title + ' <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>' +
-      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261215" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
+      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261216" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
       '<p>' + p.text + '</p>' +
       '<img class="uprev" alt="Vista previa: ' + p.label + '" />' +
       '<label class="upload-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Tomar o subir foto<input type="file" accept="image/*" data-file="' + p.key + '" /></label>' +
@@ -267,12 +305,16 @@
         if (!('indexedDB' in window)) return rej(new Error('sin IndexedDB'));
         var r = indexedDB.open('ortostep', 1);
         r.onupgradeneeded = function () { r.result.createObjectStore('files'); };
-        r.onsuccess = function () { res(r.result); };
+        r.onsuccess = function () { r.result.onclose = function () { dbp = null; }; res(r.result); };
         r.onerror = function () { rej(r.error); };
       });
       return dbp;
     }
+    // Si el celular cerró la conexión mientras la página estaba en segundo plano, se abre otra vez.
     function tx(mode, fn) {
+      return unaVez(mode, fn).catch(function () { dbp = null; return unaVez(mode, fn); });
+    }
+    function unaVez(mode, fn) {
       return open().then(function (db) {
         return new Promise(function (res, rej) {
           var t = db.transaction('files', mode), req = fn(t.objectStore('files'));
@@ -300,14 +342,27 @@
     var salud = qsa('input[name="salud"]:checked', flow).map(function (el) { return el.value; });
     return { fields: fields, radios: radios, salud: salud, consent: $('f-consent').checked };
   }
+  // Una captura a medio revisar no se guarda: si la página se recarga, sigue la anterior.
+  function filesParaGuardar() {
+    var o = {};
+    Object.keys(SIN_LEER).forEach(function (k) { o[k] = SIN_LEER[k]; });
+    Object.keys(S.files).forEach(function (k) {
+      var m = S.files[k].level === 'busy' ? (PREVIO[k] && PREVIO[k].meta) : S.files[k];
+      if (m) o[k] = m;
+    });
+    return o;
+  }
   function save() {
+    if (S.done) return; // pedido ya enviado: guardar otra vez haría que el siguiente pedido usara el mismo número
+    pintarPasos();
     try {
       var f = collectForm();
       localStorage.setItem(LS_KEY, JSON.stringify({
-        v: 1, updated: Date.now(), product: S.product, step: S.step,
+        v: 1, updated: Date.now(), product: S.product, step: S.step, maxStep: S.maxStep,
         fields: f.fields, radios: f.radios, salud: f.salud, consent: f.consent,
-        pain: S.pain, sinDolor: S.sinDolor, prueba: S.prueba, files: S.files, cupon: S.cupon,
-        orderId: S.orderId, uploaded: S.uploaded
+        pain: S.pain, dolor: S.dolor, prueba: S.prueba, files: filesParaGuardar(), cupon: S.cupon,
+        orderId: S.orderId, uploaded: S.uploaded, dudoso: S.dudoso,
+        auto: { largo: $('f-largo').dataset.auto || '', talla: $('f-talla').dataset.auto || '' }
       }));
     } catch (e) { /* almacenamiento no disponible */ }
   }
@@ -333,26 +388,44 @@
       qsa('input[name="salud"]', flow).forEach(function (el) { if (el.value === v) el.checked = true; });
     });
     $('f-consent').checked = !!saved.consent;
-    S.pain = saved.pain || {}; S.sinDolor = !!saved.sinDolor;
+    S.pain = saved.pain || {};
+    S.dolor = saved.dolor || (saved.sinDolor ? 'no' : Object.keys(S.pain).length ? 'si' : '');
     S.prueba = PRUEBA_KEYS[saved.prueba] ? saved.prueba : saved.sinSentadilla ? 'no' : (saved.files && saved.files.sentadilla ? 'facil' : '');
-    S.cupon = saved.cupon || null; S.orderId = saved.orderId || null; S.uploaded = saved.uploaded || {};
+    S.cupon = saved.cupon || null; S.orderId = saved.orderId || null; S.uploaded = saved.uploaded || {}; S.dudoso = saved.dudoso || '';
     S.step = Math.min(8, Math.max(1, saved.step || 1));
+    S.maxStep = Math.min(8, Math.max(S.step, saved.maxStep || 1));
     if (PRODUCTS[saved.product]) S.product = saved.product;
     Object.keys(ZONES).forEach(syncZoneUI);
-    $('painNone').setAttribute('aria-pressed', S.sinDolor ? 'true' : 'false');
+    pintarDolor();
     pintarPrueba();
     renderPainDetails(); syncUso(); suggestTalla();
     if (S.cupon) { $('f-cupon').value = S.cupon.code; paintCupon(); }
     var meta = saved.files || {};
+    // Avances de la versión anterior: sin «rev», una captura repetida llevaría el mismo nombre que la ya subida.
+    if (S.orderId) Object.keys(meta).forEach(function (k) { if (!meta[k].rev && !S.uploaded[k]) meta[k].rev = Date.now().toString(36); });
     var jobs = Object.keys(meta).map(function (key) {
-      if (!RULES[key] || meta[key].level === 'err') return null;
+      if (!RULES[key] || meta[key].level === 'err' || meta[key].level === 'busy') return null;
+      SIN_LEER[key] = meta[key];
       return idb.get(key).then(function (blob) {
-        if (blob) { FILES[key] = blob; S.files[key] = meta[key]; }
+        delete SIN_LEER[key];
+        if (S.files[key]) return; // mientras se leía, la persona hizo otra
+        // Si el tamaño no coincide, lo guardado es una toma anterior: mejor pedirla otra vez que enviar la equivocada.
+        if (blob && blob.size === meta[key].size) { FILES[key] = blob; S.files[key] = meta[key]; }
         paintCard(key);
       }).catch(function () { paintCard(key); });
     });
     S.restored = true;
-    return Promise.all(jobs).then(function () { return true; });
+    // Recuerda si el largo y la talla los puso la página, para corregirlos si se repite la foto.
+    if (saved.auto) { $('f-largo').dataset.auto = saved.auto.largo; $('f-talla').dataset.auto = saved.auto.talla; }
+    return Promise.all(jobs).then(function () {
+      if (saved.auto) return true;
+      var mx = largoMedido(); // avances de la versión anterior, que no traen la marca
+      if (mx && val('f-largo') === mx) {
+        $('f-largo').dataset.auto = '1';
+        if (val('f-talla') && val('f-talla') === $('tallaSuggest').dataset.talla) $('f-talla').dataset.auto = '1';
+      }
+      return true;
+    });
   }
 
   /* ---------- Abrir / cerrar ---------- */
@@ -390,24 +463,40 @@
     ['flowSend', 'flowDone', 'flowManual'].forEach(function (p) { $(p).classList.remove('show'); });
     flowMain.style.display = '';
     openDialog(flow, flow.querySelector('.fstep[data-step="' + S.step + '"] h2'));
-    goTo(S.step, true);
+    pintarNavegador();
+    goTo(S.step, 'inicio');
+    medirBarras();
+    histAbrir();
     flow.scrollTop = 0;
   }
-  function closeFlow() {
-    stopRecording(true);
+  // Lo que tapan las barras fijas de arriba, para que nada a lo que se desplace la página quede debajo.
+  function altoBarras() { return flow.querySelector('.flow-top').offsetHeight + $('pasos').offsetHeight; }
+  function medirBarras() {
+    flow.style.setProperty('--alto-top', flow.querySelector('.flow-top').offsetHeight + 'px');
+    flow.style.scrollPaddingTop = (altoBarras() + 8) + 'px';
+  }
+  window.addEventListener('resize', function () { if (!flow.hidden) medirBarras(); });
+  function closeFlow(despues) {
+    if (S.sending) return; // a medio envío no se cierra: la persona no se enteraría de si llegó
+    if (S.done && !despues) { terminarPedido(); return; }
+    histSalir(despues);
+    if (window.OrtostepGrabadora) window.OrtostepGrabadora.cerrar();
     save();
     closeDialog(flow);
   }
   qsa('[data-flow-open]').forEach(function (b) {
     b.addEventListener('click', function () { openFlow(b.getAttribute('data-product')); });
   });
-  $('flowClose').addEventListener('click', closeFlow);
+  $('flowClose').addEventListener('click', function () { closeFlow(); });
   qsa('.prod-switch button', flow).forEach(function (b) {
     b.addEventListener('click', function () { setProduct(b.getAttribute('data-prod')); });
   });
   $('resetFlow').addEventListener('click', function () {
     if (!window.confirm('¿Borrar todo tu avance y empezar de nuevo? Se eliminarán tus respuestas, videos y fotos guardados en este celular.')) return;
-    clearSaved().then(function () { location.hash = ''; location.reload(); });
+    S.done = true; // que un guardado pendiente no reviva el avance borrado
+    clearSaved().then(function () {
+      histSalir(function () { sinAncla(); S.step = 1; histPoner(true); location.reload(); });
+    });
   });
 
   /* ---------- Ejemplos animados, paso a paso ----------
@@ -428,7 +517,7 @@
       { img: 'ej-foto-suela', ms: 5000, texto: 'Fotos 6 y 7: voltea los zapatos que más usas y fotografía cada suela completa, desde arriba.' }
     ],
     marcha: [
-      { img: 'camara', ms: 4800, texto: 'Pon el celular fijo en un mueble, a la altura de tu cadera y a 3 o 4 metros.' },
+      { img: 'camara-lejos', ms: 4800, texto: 'Pon el celular fijo en un mueble, a la altura de tu cadera, y aléjate unos 6 metros.' },
       { img: 'marcha-frente', ms: 9000, texto: 'Camina hacia el celular a tu paso normal, da la vuelta y regresa dándole la espalda.' },
       { img: 'ej-marcha-vista', ms: 9000, texto: 'Así te ve la cámara: todo tu cuerpo, de la cabeza a los pies, todo el tiempo.' }
     ],
@@ -442,7 +531,7 @@
   var ICO_PAUSA = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>';
   var ICO_SEGUIR = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>';
   var svgGuias = {};
-  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261215'; }
+  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261216'; }
   // Da el dibujo ya leído, o null si no se pudo bajar (y lo vuelve a intentar la próxima vez).
   function svgGuia(n) {
     if (!svgGuias[n]) {
@@ -547,37 +636,138 @@
   }
   qsa('[data-ejemplo]', flow).forEach(crearEjemplo);
 
+  /* ---------- Botón «atrás» del celular ----------
+     Cada sección es una entrada del historial del navegador: el botón o gesto de regresar lleva a la
+     sección anterior en vez de sacar a la persona de la página. Cada entrada guarda cuántas lleva el
+     flujo (i), para quitarlas todas al salir. */
+  var saliendo = false;
+  function histEstado() { var s = window.history.state; return s && s.ortostep ? s : null; }
+  function histPoner(nuevo, datos) {
+    try {
+      var s = histEstado();
+      if (s && s.i >= 40 && !(datos && datos.camara)) nuevo = false; // el navegador guarda unas 50: con más, «Salir» no podría quitarlas
+      var o = { ortostep: 1, i: s ? s.i + (nuevo ? 1 : 0) : 1, paso: S.step };
+      Object.keys(datos || {}).forEach(function (k) { o[k] = datos[k]; });
+      if (!nuevo) delete o.antes;
+      window.history[nuevo || !s ? 'pushState' : 'replaceState'](o, '');
+    } catch (e) { /* sin historial (vista previa, archivo local): los botones de la página siguen sirviendo */ }
+  }
+  function histAbrir() {
+    var s = histEstado();
+    if (s && s.camara) window.history.back(); // recargó con la grabadora abierta: la entrada de abajo ya es esta sección
+    else if (!s || s.paso !== S.step) histPoner(false); // si ya es de esta sección, conserva «antes»
+  }
+  function sinAncla() { try { window.history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* nada */ } }
+  function histSalir(despues) {
+    var s = histEstado(), listo = false;
+    function fin() {
+      if (listo) return; listo = true; saliendo = false;
+      window.removeEventListener('popstate', fin);
+      if (despues) despues();
+    }
+    if (!s) { fin(); return; }
+    saliendo = true;
+    window.addEventListener('popstate', fin);
+    setTimeout(fin, 700);
+    window.history.go(-s.i);
+  }
+  var regresando = 0; // dos toques seguidos en «Regresar» no deben retroceder dos veces
+  window.addEventListener('popstate', function () {
+    regresando = 0;
+    if (saliendo) return;
+    var s = histEstado(), G = window.OrtostepGrabadora;
+    if (G && G.abierta()) { G.cerrar(); return; }
+    if (flow.hidden) {
+      if (s && !s.fin) { S.step = Math.min(s.paso, S.maxStep); openFlow(S.product, true); }
+      return;
+    }
+    if (S.sending) { histPoner(true); return; } // a media subida no se cambia de pantalla
+    if (S.done) { terminarPedido(); return; }
+    if (!s) { closeFlow(); return; }
+    if ($('flowManual').classList.contains('show') || $('flowSend').classList.contains('show')) showPanel(null);
+    if (s.paso !== S.step) goTo(Math.min(s.paso, S.maxStep), 'historial');
+  });
+
   /* ---------- Navegación ---------- */
-  function goTo(n, initial) {
+  var CORTOS = ['Datos', 'Escaneo', 'Fotos', 'Marcha', 'Dolor', 'Salud', 'Actividad', 'Envío'];
+  $('pasosLista').innerHTML = STEP_NAMES.map(function (_, i) {
+    return '<li><button type="button" data-paso="' + (i + 1) + '"><span>' + (i + 1) + '</span><small aria-hidden="true">' + CORTOS[i] + '</small></button></li>';
+  }).join('');
+  var pasos = qsa('#pasosLista button');
+  function pintarPasos() {
+    pasos.forEach(function (b, i) {
+      var n = i + 1, actual = n === S.step, abierto = n <= S.maxStep;
+      var listo = abierto && n < 8 && !validate(n).length;
+      b.disabled = !abierto;
+      b.className = (listo ? 'listo' : abierto && !actual && n < 8 ? 'falta' : '') + (actual ? ' actual' : '');
+      if (actual) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+      b.setAttribute('aria-label', 'Sección ' + n + ': ' + STEP_NAMES[i] +
+        (actual ? ' (estás aquí)' : listo ? ', completa' : abierto ? (n < 8 ? ', falta algo' : '') : ', todavía no llegas'));
+    });
+  }
+  // modo: 'inicio' al abrir el flujo, 'historial' si llegó con el botón «atrás» del celular.
+  // 'atras' con el botón «Regresar»: cambia la entrada en lugar de agregar otra, para que «atrás» no dé vueltas.
+  function goTo(n, modo) {
+    var antes = S.step;
     S.step = n;
+    S.maxStep = Math.max(S.maxStep, n);
     steps.forEach(function (s) { s.classList.toggle('active', +s.getAttribute('data-step') === n); });
-    for (var i = 0; i < segs.length; i++) segs[i].className = i < n - 1 ? 'done' : (i === n - 1 ? 'now' : '');
     $('progStepName').textContent = STEP_NAMES[n - 1];
     $('progStepCount').textContent = 'Paso ' + n + ' de 8';
     $('btnBack').style.visibility = n === 1 ? 'hidden' : 'visible';
+    $('btnAtras').hidden = n === 1;
     $('btnNext').style.display = n === 8 ? 'none' : '';
+    $('btnResumen').hidden = !(S.maxStep === 8 && n < 7);
+    $('pasosAyuda').hidden = S.maxStep < 2;
     hideAlert();
     if (n === 8) buildSummary();
-    if (!initial) {
-      flow.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
-      var h = flow.querySelector('.fstep.active h2');
+    if (!modo && n !== antes) histPoner(true, { antes: antes });
+    if (modo === 'atras') histPoner(false);
+    var lista = $('pasosLista'), aqui = pasos[n - 1].parentNode;
+    lista.scrollLeft = aqui.offsetLeft - lista.offsetLeft - (lista.clientWidth - aqui.offsetWidth) / 2;
+    if (modo !== 'inicio') {
+      // Al inicio de la sección, no de la página: en celulares chicos el título quedaba fuera de la pantalla.
+      var sec = flow.querySelector('.fstep.active'), h = sec.querySelector('h2');
+      var y = flow.scrollTop + sec.getBoundingClientRect().top - flow.getBoundingClientRect().top - altoBarras();
+      flow.scrollTo({ top: Math.max(0, y), behavior: reduceMotion ? 'auto' : 'smooth' });
       if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
     }
     save();
   }
-  $('btnBack').addEventListener('click', function () { if (S.step > 1) goTo(S.step - 1); });
+  function regresar() {
+    if (S.step < 2 || performance.now() < regresando) return;
+    var s = histEstado();
+    if (s && s.antes === S.step - 1) { regresando = performance.now() + 700; window.history.back(); } else goTo(S.step - 1, 'atras');
+  }
+  $('btnBack').addEventListener('click', regresar);
+  $('btnAtras').addEventListener('click', regresar);
+  $('pasosLista').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-paso]'), n = b && !b.disabled && +b.getAttribute('data-paso');
+    if (n && n <= S.maxStep && n !== S.step) goTo(n);
+  });
+  $('btnResumen').addEventListener('click', function () {
+    var errs = validate(S.step);
+    if (errs.length) { showAlert(errs); return; }
+    goTo(8);
+  });
   $('btnNext').addEventListener('click', function () {
     var errs = validate(S.step);
     if (errs.length) { showAlert(errs); return; }
     if (S.step < 8) goTo(S.step + 1);
   });
+  // errs: textos, o { texto, paso } para los que se corrigen en otra sección (llevan un botón para ir).
   function showAlert(errs) {
     alertBox.innerHTML = '<strong>Para continuar, completa:</strong><ul>' +
-      errs.map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul>';
+      errs.map(function (e) {
+        return '<li>' + esc(e.texto || e) + (e.paso ? ' <button type="button" data-goto="' + e.paso + '">Ir a la sección ' + e.paso + '</button>' : '') + '</li>';
+      }).join('') + '</ul>';
     alertBox.classList.add('show');
-    alertBox.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+    alertBox.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
     alertBox.focus({ preventScroll: true });
   }
+  alertBox.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-goto]'); if (b) goTo(+b.getAttribute('data-goto'));
+  });
   function hideAlert() { alertBox.classList.remove('show'); alertBox.innerHTML = ''; }
 
   /* ---------- Validación ---------- */
@@ -589,8 +779,9 @@
   }
   function fileErr(key, text) {
     var m = S.files[key];
-    if (m && m.level === 'busy') return text + ' (todavía la estamos revisando)';
-    if (m && m.level === 'err') return text + ' (la última no se pudo usar; repítela)';
+    var video = RULES[key].type === 'video';
+    if (m && m.level === 'busy') return text + (video ? ' (todavía lo estamos revisando; espera un momento)' : ' (todavía la estamos revisando; espera un momento)');
+    if (m && m.level === 'err') return text + (video ? ' (el último no se pudo usar; repítelo)' : ' (la última no se pudo usar; repítela)');
     return text;
   }
   function validate(step) {
@@ -630,11 +821,12 @@
       else if (S.prueba === 'completa') {
         if (!accepted('sentadilla-der')) errs.push(fileErr('sentadilla-der', 'Tu video parado en la pierna derecha (o elige la versión fácil)'));
         if (!accepted('sentadilla-izq')) errs.push(fileErr('sentadilla-izq', 'Tu video parado en la pierna izquierda (o elige la versión fácil)'));
-        if (accepted('sentadilla-der') && accepted('sentadilla-izq') && mismoArchivo('sentadilla-der', 'sentadilla-izq')) errs.push('Subiste el mismo video en las dos piernas: graba uno parado en tu pierna derecha y otro parado en la izquierda');
+        if (accepted('sentadilla-der') && accepted('sentadilla-izq') && mismoArchivo('sentadilla-der', 'sentadilla-izq')) errs.push('Es el mismo video en las dos piernas: graba uno parado en tu pierna derecha y otro parado en la izquierda');
       }
     }
     if (step === 5) {
-      if (!S.sinDolor && Object.keys(S.pain).length === 0) errs.push('Marca al menos una zona de dolor, o elige «No me duele nada»');
+      if (!S.dolor) errs.push('Dinos si te duele algo en los pies: «Sí, me duele» o «No me duele nada»');
+      else if (S.dolor === 'si' && !Object.keys(S.pain).length) errs.push('Marca al menos una zona de dolor, o elige «No me duele nada»');
     }
     if (step === 6) {
       if (!qsa('input[name="salud"]:checked', flow).length) errs.push('Marca tus condiciones de salud, o elige «Ninguna de las anteriores»');
@@ -660,7 +852,7 @@
     if (!val('f-dir-estado')) errs.push('Tu estado');
     if (!$('f-consent').checked) errs.push('Aceptar el aviso de privacidad y los términos');
     [1, 2, 3, 4, 5, 6, 7].forEach(function (n) {
-      validate(n).forEach(function (e) { errs.push('Paso ' + n + ': ' + e.charAt(0).toLowerCase() + e.slice(1)); });
+      validate(n).forEach(function (e) { errs.push({ texto: e, paso: n }); });
     });
     return errs;
   }
@@ -705,8 +897,7 @@
       ctx.drawImage(video, 0, 0, 96, 96);
       var d = ctx.getImageData(0, 0, 96, 96).data, s = 0;
       for (var i = 0; i < d.length; i += 4) s += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      var m = s / (d.length / 4);
-      return m > 0.5 ? m : null; // un cuadro completamente negro suele ser "aún no dibujado"
+      return s / (d.length / 4);
     } catch (e) { return null; }
   }
   function analyzeVideo(blob, known) {
@@ -718,12 +909,30 @@
         v.removeAttribute('src'); try { v.load(); } catch (e) {}
         URL.revokeObjectURL(url); resolve(r);
       }
-      var t = setTimeout(function () { finish({ timeout: true, duration: known || null }); }, 12000);
+      var vistos = [], base = null; // luz en varios momentos del video: uno solo no descubre un tramo en negro
+      var t = setTimeout(function () {
+        if (vistos.length) finish(resultado()); else finish({ timeout: true, duration: known || null });
+      }, 12000);
       v.onerror = function () { finish({ decodeError: true, duration: known || null }); };
+      function resultado() {
+        var claros = vistos.filter(function (m) { return m > 0.5; }), negros = vistos.length - claros.length;
+        return { duration: base.d, w: base.w, h: base.h,
+          mean: claros.length ? claros.reduce(function (s, m) { return s + m; }, 0) / claros.length : null,
+          enNegro: !vistos.length || !negros ? '' : claros.length ? 'parte' : 'todo' };
+      }
       function measure(d) {
-        var w = v.videoWidth, h = v.videoHeight, target = Math.max(0.1, Math.min(d / 2, d - 0.2));
-        v.onseeked = function () { v.onseeked = null; setTimeout(function () { finish({ duration: d, w: w, h: h, mean: frameMean(v) }); }, 60); };
-        try { v.currentTime = target; } catch (e) { finish({ duration: d, w: w, h: h, mean: null }); }
+        base = { d: d, w: v.videoWidth, h: v.videoHeight };
+        var momentos = [0.15, 0.4, 0.65, 0.9], i = 0;
+        function sigue() {
+          if (done) return;
+          if (i >= momentos.length) { finish(resultado()); return; }
+          v.onseeked = function () {
+            v.onseeked = null;
+            setTimeout(function () { var m = frameMean(v); if (m !== null) vistos.push(m); sigue(); }, 60);
+          };
+          try { v.currentTime = Math.max(0.1, Math.min(d * momentos[i++], d - 0.2)); } catch (e) { finish(resultado()); }
+        }
+        sigue();
       }
       v.onloadedmetadata = function () {
         var d = v.duration;
@@ -756,24 +965,33 @@
       return { level: 'ok', msgs: ['Buena luz, nitidez y resolución.'], info: info };
     });
   }
-  function checkVideo(file, rule, known) {
+  // grabado = se grabó con la grabadora de la página: si ni este navegador lo abre, está dañado.
+  function checkVideo(file, rule, known, grabado, clave) {
     if (!/^video\//.test(file.type || '') && !/\.(mp4|mov|webm|m4v|3gp|avi|mkv)$/i.test(file.name || '')) {
-      return Promise.resolve({ level: 'err', msgs: ['Ese archivo no es un video. Elige un video.'] });
+      return Promise.resolve({ level: 'err', msgs: ['Eso no es un video. Grábalo otra vez.'] });
     }
     var sizeMB = file.size / 1048576;
     if (ONLINE && sizeMB > MAX_MB) {
-      return Promise.resolve({ level: 'err', msgs: ['Pesa ' + sizeMB.toFixed(0) + ' MB y el máximo es ' + MAX_MB + ' MB. Grábalo en calidad 1080p (no 4K) o más corto' + (rule.min === 10 ? ', o usa «Grabar con la cámara» aquí en la página.' : '.')] });
+      return Promise.resolve({ level: 'err', msgs: ['Pesa ' + sizeMB.toFixed(0) + ' MB y el máximo es ' + MAX_MB + ' MB. Grábalo en calidad 1080p (no 4K) o más corto.'] });
     }
     return analyzeVideo(file, known).then(function (r) {
       var errs = [], warns = [], d = r.duration;
+      if (!r.decodeError) delete DANADOS[clave];
+      else if (grabado && !DANADOS[clave]) { // a la segunda se acepta con aviso, para no dejar a nadie sin poder pedir
+        DANADOS[clave] = 1;
+        return { level: 'err', msgs: ['El video no se guardó bien. Grábalo otra vez.'] };
+      }
       if (r.decodeError || r.timeout) {
         if (d && d < rule.min) errs.push('Dura ' + Math.round(d) + ' s y necesitamos al menos ' + rule.min + ' s.');
         if (errs.length) return { level: 'err', msgs: errs };
         return { level: 'warn', msgs: ['No pudimos reproducirlo en este navegador para revisarlo (algunos formatos de iPhone pasan esto). Lo recibimos y el ortesista lo revisará.'], info: mb(file.size) };
       }
-      if (d && d < rule.min) errs.push('Dura ' + Math.round(d) + ' s y necesitamos al menos ' + rule.min + ' s' + (rule.min === 10 ? ' para dar la vuelta completa al pie.' : '.'));
+      // Medio segundo de margen: el archivo puede durar unas milésimas menos que el reloj de la grabadora.
+      if (d && d < rule.min - (grabado ? 0.5 : 0)) errs.push('Dura ' + Math.round(d) + ' s y necesitamos al menos ' + rule.min + ' s' + (rule.min === 10 ? ' para dar la vuelta completa al pie.' : '.'));
       if (r.w && r.h && Math.min(r.w, r.h) < 360) errs.push('La resolución es muy baja (' + r.w + '×' + r.h + ').');
       if (d && d > rule.max) warns.push('Es largo (' + Math.round(d) + ' s). Sirve, pero tardará más en enviarse.');
+      if (r.enNegro === 'parte') errs.push('Una parte del video salió en negro. Grábalo otra vez.');
+      if (r.enNegro === 'todo') warns.push('No pudimos ver la imagen. Reprodúcelo: si sale en negro, grábalo otra vez.');
       if (r.mean != null && r.mean < 40) warns.push('Se ve oscuro. Graba con más luz.');
       var info = (d ? Math.round(d) + ' s · ' : '') + (r.w ? r.w + '×' + r.h + ' · ' : '') + mb(file.size);
       if (errs.length) return { level: 'err', msgs: errs.concat(warns), info: info, duracion: d };
@@ -786,30 +1004,49 @@
     opts = opts || {};
     var rule = RULES[key]; if (!rule || !file) return;
     if (esDePrueba(key)) { var op = key === 'sentadilla' ? 'facil' : 'completa'; if (S.prueba !== op) { S.prueba = op; pintarPrueba(); } }
+    if (!PREVIO[key] && accepted(key)) PREVIO[key] = { meta: S.files[key], file: FILES[key] };
+    var turno = TURNO[key] = (TURNO[key] || 0) + 1;
+    delete AVISOS[key];
     S.files[key] = { level: 'busy', name: file.name };
     paintCard(key);
     var check = rule.type === 'image' ? checkImage(file)
       : rule.type === 'measure' ? checkMeasure(file, rule.side)
-      : checkVideo(file, rule, opts.duration).then(function (res) { return rule.pose ? checkPose(key, file, rule, res, opts.duration) : res; });
-    return check.then(function (res) {
-      var meta = { name: file.name || key, type: file.type, size: file.size, level: res.level, msgs: res.msgs, info: res.info || '', recorded: !!opts.recorded };
-      if (res.medida !== undefined) meta.medida = res.medida;
-      if (res.postura !== undefined) meta.postura = res.postura;
-      if (res.revision !== undefined) meta.revision = res.revision;
-      S.files[key] = meta;
-      if (res.level === 'err') {
-        delete FILES[key];
-        idb.del(key).catch(function () {});
+      : checkVideo(file, rule, opts.duration, !!opts.duration, key).then(function (res) { return rule.pose ? checkPose(key, file, rule, res, opts.duration, turno) : res; });
+    // Una captura en revisión detiene el envío, así que la revisión siempre debe terminar: si falla o se
+    // atora, se recibe con aviso. Los videos con análisis de postura llevan su propio límite (checkPose).
+    var tope, sinRevisar = { level: 'warn', msgs: ['No pudimos revisarla en este celular. La recibimos y el ortesista la revisará.'], info: mb(file.size) };
+    var limite = new Promise(function (r) { if (!rule.pose) tope = setTimeout(function () { r(sinRevisar); }, 40000); });
+    return Promise.race([check.catch(function (e) {
+      if (window.console) console.warn('Revisión no disponible:', e && e.message);
+      return sinRevisar;
+    }), limite]).then(function (res) {
+      clearTimeout(tope);
+      if (TURNO[key] !== turno) return; // mientras se revisaba, la repitió o la quitó
+      var previo = PREVIO[key]; delete PREVIO[key];
+      if (res.level === 'err' && previo) {
+        S.files[key] = previo.meta; FILES[key] = previo.file; AVISOS[key] = res.msgs;
       } else {
-        FILES[key] = file;
-        delete S.uploaded[key];
-        idb.put(key, file).catch(function () {
-          meta.notSaved = true; paintCard(key);
-        });
+        // rev hace único el nombre del archivo al enviarlo: una captura repetida nunca se confunde con la anterior.
+        var meta = { name: file.name || key, type: file.type, size: file.size, level: res.level, msgs: res.msgs, info: res.info || '', recorded: !!opts.recorded, rev: Date.now().toString(36) };
+        if (res.medida !== undefined) meta.medida = res.medida;
+        if (res.postura !== undefined) meta.postura = res.postura;
+        if (res.revision !== undefined) meta.revision = res.revision;
+        S.files[key] = meta;
+        if (res.level === 'err') {
+          delete FILES[key];
+          idb.del(key).catch(function () {});
+        } else {
+          FILES[key] = file;
+          delete S.uploaded[key];
+          idb.put(key, file).catch(function () {
+            meta.notSaved = true; paintCard(key);
+          });
+        }
       }
       paintCard(key);
       if (rule.type === 'measure') largoDesdeMedidas();
       hideAlert();
+      if (S.step === 8) buildSummary();
       save();
     });
   }
@@ -836,16 +1073,17 @@
       });
     });
   }
+  function largoMedido() { // en cm, el mayor de los dos pies; '' si ninguna foto se pudo medir
+    var d = medidaDe('derecho'), i = medidaDe('izquierdo'), mx = Math.max(d ? d.largo_mm : 0, i ? i.largo_mm : 0);
+    return mx ? (mx / 10).toFixed(1) : '';
+  }
   function largoDesdeMedidas() {
-    var d = medidaDe('derecho'), i = medidaDe('izquierdo'), inp = $('f-largo');
-    var mx = Math.max(d ? d.largo_mm : 0, i ? i.largo_mm : 0);
-    if (!mx) return;
-    if (!inp.value || inp.dataset.auto === '1') {
-      inp.value = (mx / 10).toFixed(1); inp.dataset.auto = '1';
-      suggestTalla();
-      var box = $('tallaSuggest');
-      if (!val('f-talla') && box.dataset.talla && box.dataset.talla !== 'Otra') $('f-talla').value = box.dataset.talla;
-    }
+    var mx = largoMedido(), inp = $('f-largo'), talla = $('f-talla');
+    if (!mx || (inp.value && inp.dataset.auto !== '1')) return;
+    inp.value = mx; inp.dataset.auto = '1';
+    suggestTalla();
+    var sug = $('tallaSuggest').dataset.talla;
+    if ((!talla.value || talla.dataset.auto === '1') && sug) { talla.value = sug === 'Otra' ? '' : sug; talla.dataset.auto = '1'; }
   }
   function pintarMedida(card, key, meta, blob) {
     var canvas = card.querySelector('.mcanvas'), dl = card.querySelector('.mres');
@@ -879,11 +1117,12 @@
     }
     if (!check(p.altura_media <= 0.92, 'Cabes completo en el cuadro')) {
       errs.push('Sales cortado. Aleja el celular para que quepas completo, con espacio arriba de tu cabeza y abajo de tus pies.');
-    } else if (p.altura_media < 0.3) {
-      warns.push('Te ves muy pequeño en el video. Acércate a unos 3 metros de la cámara.');
+    } else if (p.altura_media < (tipo === 'frente' ? 0.2 : 0.3)) { // de frente empieza lejos: en promedio se ve más pequeño
+      warns.push(tipo === 'frente' ? 'Te ves muy pequeño en el video. Empieza a unos 6 metros y acércate a unos 2 metros del celular antes de dar la vuelta.'
+        : 'Te ves muy pequeño en el video. Acércate a unos 3 metros de la cámara.');
     }
     if (!check(p.pies >= 0.8, 'Se ven tus pies')) {
-      (p.pies < 0.6 ? errs : warns).push('No se ven bien tus pies en ' + pct(1 - p.pies) + ' del video. Pon el celular a la altura de tu cadera, a 3 o 4 metros, y que se vea el piso bajo tus pies. Usa ropa que no tape los tobillos.');
+      (p.pies < 0.6 ? errs : warns).push('No se ven bien tus pies en ' + pct(1 - p.pies) + ' del video. Pon el celular a la altura de tu cadera' + (tipo === 'frente' ? '' : ', a 3 o 4 metros,') + ' y que se vea el piso bajo tus pies. Usa ropa que no tape los tobillos.');
     }
     if (p.cuerpo < 0.6) warns.push('Que se vea todo tu cuerpo, de la cabeza a los pies, durante todo el video.');
     if (!check(p.otra <= 0.2, 'Solo apareces tú')) warns.push('Aparece otra persona en el video. Graba solo a quien hace el ejercicio.');
@@ -972,12 +1211,23 @@
     }
     cont.innerHTML = html; cont.hidden = !html;
   }
-  function checkPose(key, file, rule, res, known) {
+  function checkPose(key, file, rule, res, known, turno) {
     if (res.level === 'err' || !window.OrtostepPostura) return Promise.resolve(res);
     var qs = cardFor(key).querySelector('.qstatus');
     qs.className = 'qstatus show busy'; qs.textContent = 'Analizando tu video para ver si sirve…';
-    function progreso(f) { qs.textContent = 'Analizando tu video para ver si sirve… ' + Math.round(f * 100) + ' %'; }
-    return window.OrtostepPostura.revisar(file, res.duracion || known, rule.pose, progreso).then(function (p) {
+    // Con mala señal el analizador puede no terminar de bajar. Si pasan 45 s sin avanzar, el video se acepta
+    // sin este análisis (lo revisa el ortesista) en vez de dejar a la persona esperando.
+    // Solo cuentan los segundos con la página a la vista: si se va a otra aplicación, el análisis también se detiene.
+    var vencio = false, quieto = 0, avisar;
+    var limite = new Promise(function (_, rej) { avisar = function () { vencio = true; rej(new Error('sin avance en 45 s')); }; });
+    var reloj = setInterval(function () { if (!document.hidden && ++quieto >= 45) { clearInterval(reloj); avisar(); } }, 1000);
+    function progreso(f) {
+      if (vencio) return;
+      quieto = 0;
+      if (TURNO[key] === turno) qs.textContent = 'Analizando tu video para ver si sirve… ' + Math.round(f * 100) + ' %';
+    }
+    return Promise.race([window.OrtostepPostura.revisar(file, res.duracion || known, rule.pose, progreso), limite]).then(function (p) {
+      clearInterval(reloj);
       var ev = evaluarPostura(p, rule.pose, rule.pierna);
       var out = { level: res.level, msgs: (res.msgs || []).slice(), info: res.info, postura: p, revision: ev.lista };
       if (ev.errs.length) { out.level = 'err'; out.msgs = ev.errs.concat(ev.warns); }
@@ -985,6 +1235,7 @@
       if (out.level === 'ok') out.info = (res.info ? res.info + ' · ' : '') + 'el video sirve para el análisis';
       return out;
     }).catch(function (e) {
+      clearInterval(reloj);
       if (window.console) console.warn('Revisión de postura no disponible:', e && e.message);
       return { level: res.level, msgs: res.msgs, info: res.info, postura: null };
     });
@@ -994,17 +1245,19 @@
     var card = cardFor(key); if (!card) return;
     var meta = S.files[key], blob = FILES[key];
     var qs = card.querySelector('.qstatus'), prev = card.querySelector('.uprev'), fn = card.querySelector('.fname');
-    var recBtn = card.querySelector('[data-scan]');
+    var recBtn = card.querySelector('[data-grabar] span'), alt = card.querySelector('.cam-alt');
+    if (alt) alt.remove();
     card.classList.remove('done', 'warn', 'error');
     if (urls[key]) { URL.revokeObjectURL(urls[key]); delete urls[key]; }
     prev.classList.remove('show'); prev.removeAttribute('src');
     if (fn) fn.textContent = '';
-    if (!meta) { qs.className = 'qstatus'; qs.innerHTML = ''; if (recBtn) recBtn.textContent = 'Grabar con la cámara'; return; }
+    if (!meta) { qs.className = 'qstatus'; qs.innerHTML = ''; if (recBtn) recBtn.textContent = 'Grabar video'; return; }
     if (meta.level === 'busy') { qs.className = 'qstatus show busy'; qs.textContent = 'Revisando ' + (RULES[key].type === 'image' ? 'tu foto' : 'tu video') + '…'; return; }
     card.classList.add(meta.level === 'ok' ? 'done' : meta.level === 'warn' ? 'warn' : 'error');
     var head = meta.level === 'ok' ? '✓ Captura válida' : meta.level === 'warn' ? 'Recibida, con observaciones. Te recomendamos repetirla:' : 'No la podemos usar. Repítela:';
     var html = '<span>' + head + (meta.info && meta.level === 'ok' ? ' · ' + esc(meta.info) : '') + '</span>';
     if (meta.level !== 'ok' && meta.msgs && meta.msgs.length) html += '<ul>' + meta.msgs.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join('') + '</ul>';
+    if (AVISOS[key]) html += '<p class="nueva-no">La nueva no se pudo usar y dejamos la anterior:</p><ul>' + AVISOS[key].map(function (m) { return '<li>' + esc(m) + '</li>'; }).join('') + '</ul>';
     if (meta.notSaved) html += '<ul><li>No se pudo guardar en este celular para retomarlo después: termina tu pedido en esta visita.</li></ul>';
     qs.className = 'qstatus show ' + meta.level; qs.innerHTML = html;
     if (blob && meta.level !== 'err') {
@@ -1012,7 +1265,7 @@
       prev.src = urls[key]; prev.classList.add('show');
       if (fn) fn.textContent = (meta.recorded ? 'Grabado aquí' : meta.name) + ' · ' + mb(meta.size);
     }
-    if (recBtn) recBtn.textContent = accepted(key) ? 'Volver a grabar' : 'Grabar con la cámara';
+    if (recBtn) recBtn.textContent = 'Grabar otra vez';
     if (RULES[key].type === 'measure') pintarMedida(card, key, meta, blob);
     if (RULES[key].pose) pintarPostura(card, meta);
   }
@@ -1020,101 +1273,98 @@
   flow.addEventListener('change', function (e) {
     var inp = e.target;
     if (!inp.matches('input[type=file][data-file]')) return;
-    var f = inp.files && inp.files[0];
-    if (f) handleFile(inp.getAttribute('data-file'), f);
+    var f = inp.files && inp.files[0], k = inp.getAttribute('data-file');
+    if (f && RULES[k].type === 'video' && f.lastModified && Date.now() - f.lastModified > 15 * 60000) {
+      showCardMsg(cardFor(k), 'err', 'Ese video es de antes. Necesitamos que lo grabes en este momento.');
+    } else if (f) handleFile(k, f, { recorded: RULES[k].type === 'video' });
     inp.value = '';
   });
 
-  /* ---------- Grabación del escaneo con la cámara ---------- */
-  var REC = null;
-  var REC_MIN = 10, REC_MAX = 40, REC_TARGET = 25;
-  var REC_GUIDE = [
-    [0, 'Empieza de frente a los dedos, con toda la hoja A4 a la vista.'],
+  /* ---------- Grabación de los videos (assets/js/grabadora.js) ----------
+     Los videos no se eligen de la galería: se graban en el momento y se pueden repetir.
+     min y max en segundos; espera = cuenta regresiva; fijo = el celular no se mueve. */
+  var GUIA_ESCANEO = [
+    [0, 'Empieza de frente a los dedos, con toda la hoja a la vista.'],
     [4, 'Avanza despacio hacia el lado interno del pie (el arco).'],
     [9, 'Sigue hasta el talón, por detrás.'],
     [14, 'Continúa por el lado externo del pie.'],
     [19, 'Cierra la vuelta otra vez en los dedos.'],
     [24, '¡Listo! Ya puedes terminar la grabación.']
   ];
-  function pickMime() {
-    if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
-    var list = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
-    for (var i = 0; i < list.length; i++) if (MediaRecorder.isTypeSupported(list[i])) return list[i];
-    return '';
+  function tomaPierna(pierna, levanta) {
+    return {
+      titulo: 'Parado en tu pierna ' + pierna, archivo: 'sentadilla-pierna-' + pierna, min: 6, max: 30, espera: 10, fijo: true, bps: 3500000,
+      antes: 'Deja el celular fijo. Ponte de frente, agarrado de la silla, con todo tu cuerpo a la vista.',
+      guia: [[0, 'Levanta el pie ' + levanta + ' y baja despacio sobre tu pierna ' + pierna + '. 3 veces.'], [18, 'Cuando acabes, quédate quieto: la grabación termina sola.']],
+      revisa: '¿Sales completo y se ve la pierna ' + pierna + ' apoyada? Si no, grábalo otra vez.'
+    };
   }
+  function tomaEscaneo(lado) {
+    return {
+      titulo: 'Vuelta a tu pie ' + lado, archivo: 'escaneo-pie-' + lado, min: 10, max: 40, espera: 3, bps: 2500000,
+      antes: 'Apunta al pie ' + lado + ', con toda la hoja a la vista.', guia: GUIA_ESCANEO,
+      revisa: '¿Se ve todo el pie y la hoja durante la vuelta? Si no, grábalo otra vez.'
+    };
+  }
+  var TOMAS = {
+    'scan-derecho': tomaEscaneo('derecho'),
+    'scan-izquierdo': tomaEscaneo('izquierdo'),
+    marcha: {
+      titulo: 'Caminando de frente', archivo: 'marcha-de-frente', min: 10, max: 30, espera: 10, fijo: true, bps: 3500000,
+      antes: 'Deja el celular fijo, a la altura de tu cadera, y colócate de frente, a unos 6 metros (o lo más lejos que puedas).',
+      guia: [[0, 'Camina hacia el celular a tu paso normal, da la vuelta y regresa.'], [12, 'Sigue de ida y vuelta: la grabación termina sola.']],
+      revisa: '¿Sales completo, de la cabeza a los pies, de ida y de regreso? Si no, grábalo otra vez.'
+    },
+    'marcha-lateral': {
+      titulo: 'Caminando de lado', archivo: 'marcha-de-lado', min: 10, max: 30, espera: 10, fijo: true, horizontal: true, bps: 3500000,
+      antes: 'Deja el celular fijo y acostado, a 3 o 4 metros. Colócate en un extremo, de perfil.',
+      guia: [[0, 'Camina de un lado al otro a tu paso normal, da la vuelta y regresa.'], [12, 'Sigue de ida y vuelta: la grabación termina sola.']],
+      revisa: '¿Sales completo y de perfil al cruzar? Si no, grábalo otra vez.'
+    },
+    sentadilla: {
+      titulo: 'Prueba de movimiento, fácil', archivo: 'sentadilla-facil', min: 6, max: 30, espera: 10, fijo: true, bps: 3500000,
+      antes: 'Deja el celular fijo. Ponte de frente, agarrado de la silla, con todo tu cuerpo a la vista.',
+      guia: [[0, 'Baja la cadera como para sentarte y sube, despacio. 3 veces.'], [18, 'Cuando acabes, quédate quieto: la grabación termina sola.']],
+      revisa: '¿Sales completo, con los dos pies en el piso? Si no, grábalo otra vez.'
+    },
+    'sentadilla-der': tomaPierna('derecha', 'izquierdo'),
+    'sentadilla-izq': tomaPierna('izquierda', 'derecho')
+  };
   function showCardMsg(card, level, text) {
     var qs = card.querySelector('.qstatus');
     qs.className = 'qstatus show ' + level; qs.textContent = text;
   }
-  function stopRecording(cancel) {
-    if (!REC) return;
-    var r = REC; REC = null;
-    clearInterval(r.iv);
-    r.cancel = !!cancel;
-    try { r.mr.state !== 'inactive' ? r.mr.stop() : r.cleanup(); } catch (e) { r.cleanup(); }
+  // La página no pudo grabar (permiso negado, navegador de Instagram o Facebook, cámara ocupada). Se
+  // explica cómo arreglarlo y, en celular, queda la cámara del propio teléfono («capture»: abre la
+  // cámara, no la galería).
+  function sinCamara(key, codigo) {
+    var card = cardFor(key), pc = flow.classList.contains('is-desktop'), dentro = navegadorInterno();
+    var texto = dentro && !pc ? 'La cámara no funciona dentro de ' + dentro + '. Abre ' + siteUrl().replace(/^https?:\/\//, '').replace(/\/$/, '') + ' en ' + navegadorBueno() + '.'
+      : codigo === 'permiso' ? 'No tenemos permiso para usar la cámara. Actívalo en la configuración de tu navegador para esta página y toca otra vez «Grabar».'
+      : codigo === 'navegador' ? 'Este navegador no deja grabar dentro de la página. Abre ' + siteUrl().replace(/^https?:\/\//, '').replace(/\/$/, '') + ' en Safari (iPhone) o en Chrome (Android).'
+      : codigo === 'grabar' && pc ? 'No pudimos grabar el video en esta computadora. Abre la página en tu celular para grabar tus videos.'
+      : codigo === 'grabar' ? 'Tu celular no pudo grabar el video dentro de la página. Grábalo con este botón, que abre la cámara de tu celular.'
+      : pc ? 'No encontramos una cámara en esta computadora. Abre la página en tu celular para grabar tus videos.'
+      : 'No pudimos abrir la cámara. Cierra otras aplicaciones que la estén usando y toca otra vez «Grabar».';
+    showCardMsg(card, 'err', texto);
+    if (pc || card.querySelector('.cam-alt')) return;
+    var alt = document.createElement('label');
+    alt.className = 'upload-btn cam-alt';
+    alt.innerHTML = 'Grabar con la cámara de mi celular<input type="file" accept="video/*" capture="environment" data-file="' + key + '" />';
+    card.appendChild(alt);
   }
-  function startRecording(side) {
-    var card = $('scanCard-' + side), key = 'scan-' + side;
-    if (REC) stopRecording(true);
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-      showCardMsg(card, 'warn', 'Tu navegador no permite grabar aquí. Graba el video con la cámara de tu celular y súbelo con «sube un video que ya grabaste».');
-      return;
-    }
-    var rec = card.querySelector('.rec'), live = card.querySelector('.rec-live'), guide = card.querySelector('.rec-guide'),
-      bar = card.querySelector('.rec-bar i'), time = card.querySelector('.rec-time'), stopBtn = card.querySelector('.rec-stop'),
-      startBtn = card.querySelector('[data-scan]'), alt = card.querySelector('.link-alt');
-    startBtn.disabled = true; startBtn.textContent = 'Abriendo cámara…';
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
-      .then(function (stream) {
-        startBtn.disabled = false; startBtn.hidden = true; alt.hidden = true;
-        card.querySelector('.uprev').classList.remove('show');
-        live.srcObject = stream; live.play().catch(function () {});
-        rec.classList.add('run');
-        var mime = pickMime(), opts = { videoBitsPerSecond: 2500000 };
-        if (mime) opts.mimeType = mime;
-        var mr; try { mr = new MediaRecorder(stream, opts); } catch (e) { mr = new MediaRecorder(stream); }
-        var chunks = [], t0 = Date.now();
-        var r = { mr: mr, iv: null, cancel: false };
-        r.cleanup = function () {
-          stream.getTracks().forEach(function (t) { t.stop(); });
-          live.srcObject = null; rec.classList.remove('run');
-          startBtn.hidden = false; alt.hidden = false;
-          bar.style.width = '0';
-        };
-        mr.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
-        mr.onstop = function () {
-          r.cleanup();
-          if (r.cancel) { paintCard(key); return; }
-          var type = (mr.mimeType || mime || 'video/webm').split(';')[0];
-          var blob = new Blob(chunks, { type: type });
-          var file = new File([blob], 'escaneo-pie-' + side + (type.indexOf('mp4') >= 0 ? '.mp4' : '.webm'), { type: type });
-          handleFile(key, file, { duration: (Date.now() - t0) / 1000, recorded: true });
-        };
-        mr.start(500);
-        REC = r;
-        stopBtn.onclick = function () { stopRecording(false); };
-        r.iv = setInterval(function () {
-          var s = (Date.now() - t0) / 1000;
-          bar.style.width = Math.min(100, s / REC_TARGET * 100) + '%';
-          time.innerHTML = '<span class="rec-dot"></span>Grabando · ' + Math.floor(s) + ' s';
-          var g = REC_GUIDE[0][1];
-          REC_GUIDE.forEach(function (x) { if (s >= x[0]) g = x[1]; });
-          if (guide.textContent !== g) guide.textContent = g;
-          stopBtn.disabled = s < REC_MIN;
-          stopBtn.textContent = s < REC_MIN ? 'Terminar (mínimo ' + REC_MIN + ' s)' : 'Terminar grabación';
-          if (s >= REC_MAX) stopRecording(false);
-        }, 250);
-      })
-      .catch(function (err) {
-        startBtn.disabled = false; startBtn.textContent = 'Grabar con la cámara';
-        var denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
-        showCardMsg(card, 'err', denied
-          ? 'No tenemos permiso para usar la cámara. Actívalo en la configuración del navegador, o graba con la cámara de tu celular y súbelo con «sube un video que ya grabaste».'
-          : 'No pudimos abrir la cámara. Graba con la cámara de tu celular y súbelo con «sube un video que ya grabaste».');
-      });
+  function grabar(key) {
+    var G = window.OrtostepGrabadora;
+    if (!G || !G.disponible()) { sinCamara(key, 'navegador'); return; }
+    histPoner(true, { camara: 1 });
+    function cerrada() { var s = histEstado(); if (!saliendo && s && s.camara) window.history.back(); }
+    G.abrir(TOMAS[key]).then(function (r) {
+      cerrada();
+      if (r) handleFile(key, r.archivo, { duration: r.duracion, recorded: true });
+    }, function (e) { cerrada(); sinCamara(key, e.codigo); });
   }
-  qsa('[data-scan]', flow).forEach(function (b) {
-    b.addEventListener('click', function () { startRecording(b.getAttribute('data-scan')); });
+  qsa('[data-grabar]', flow).forEach(function (b) {
+    b.addEventListener('click', function () { grabar(b.getAttribute('data-grabar')); });
   });
 
   /* ---------- Talla sugerida ---------- */
@@ -1132,7 +1382,8 @@
     btn.hidden = false; box.dataset.talla = best;
   }
   $('f-largo').addEventListener('input', function () { this.dataset.auto = '0'; suggestTalla(); });
-  $('useSuggest').addEventListener('click', function () { $('f-talla').value = $('tallaSuggest').dataset.talla; save(); });
+  $('f-talla').addEventListener('change', function () { this.dataset.auto = '0'; });
+  $('useSuggest').addEventListener('click', function () { $('f-talla').value = $('tallaSuggest').dataset.talla; $('f-talla').dataset.auto = '0'; save(); });
 
   /* ---------- Mapa de dolor ---------- */
   function syncZoneUI(key) {
@@ -1145,7 +1396,6 @@
   function toggleZone(key) {
     if (S.pain[key]) delete S.pain[key];
     else {
-      S.sinDolor = false; $('painNone').setAttribute('aria-pressed', 'false');
       S.pain[key] = { desde: 'Menos de 1 mes', nivel: 5, cuando: [] };
     }
     syncZoneUI(key); renderPainDetails(); hideAlert(); save();
@@ -1171,17 +1421,9 @@
     qsa('.upload-card[data-prueba]', flow).forEach(function (c) { c.hidden = c.getAttribute('data-prueba') !== S.prueba; });
     var ej = flow.querySelector('#pruebaMov .ejemplo'); if (ej) ej.hidden = S.prueba === 'no';
   }
+  // Los videos de la otra versión se conservan (por si cambia de opinión), pero no se envían: ver seUsa.
   function elegirPrueba(op) {
     S.prueba = op;
-    if (op === 'no') PRUEBA_KEYS.facil.concat(PRUEBA_KEYS.completa).forEach(function (k) {
-      if (!S.files[k]) return;
-      delete S.files[k]; delete FILES[k]; delete S.uploaded[k];
-      idb.del(k).catch(function () {});
-      var card = cardFor(k), caja = card && card.querySelector('.pose-box'), inp = card && card.querySelector('input[type=file]');
-      if (caja) caja.hidden = true;
-      if (inp) inp.value = '';
-      paintCard(k);
-    });
     pintarPrueba();
     hideAlert(); save();
     var primera = op && op !== 'no' && flow.querySelector('.upload-card[data-prueba="' + op + '"]');
@@ -1191,12 +1433,17 @@
   qsa('.opcion-prueba', flow).forEach(function (o) {
     o.addEventListener('click', function () { elegirPrueba(o.getAttribute('data-prueba')); });
   });
-  $('painNone').addEventListener('click', function () {
-    S.sinDolor = !S.sinDolor;
-    this.setAttribute('aria-pressed', S.sinDolor ? 'true' : 'false');
-    if (S.sinDolor) { Object.keys(S.pain).forEach(function (k) { delete S.pain[k]; syncZoneUI(k); }); renderPainDetails(); }
-    hideAlert(); save();
-  });
+  // Primero se pregunta si duele algo. Con «No me duele nada» el dibujo se esconde; si ya había zonas
+  // marcadas no se borran (por si se equivocó de botón), pero no se envían.
+  function pintarDolor() {
+    $('painYes').setAttribute('aria-pressed', S.dolor === 'si' ? 'true' : 'false');
+    $('painNone').setAttribute('aria-pressed', S.dolor === 'no' ? 'true' : 'false');
+    $('dolorMapa').hidden = S.dolor !== 'si';
+    $('dolorNota').hidden = S.dolor !== 'no';
+  }
+  function elegirDolor(v) { S.dolor = v; pintarDolor(); hideAlert(); save(); }
+  $('painYes').addEventListener('click', function () { elegirDolor('si'); });
+  $('painNone').addEventListener('click', function () { elegirDolor('no'); });
   function renderPainDetails() {
     var box = $('painDetails'), keys = Object.keys(S.pain);
     if (!keys.length) { box.innerHTML = ''; return; }
@@ -1265,7 +1512,8 @@
     return h;
   }
   function rpc(fn, body) {
-    return fetch(SB_URL + '/rest/v1/rpc/' + fn, {
+    var tope, limite = new Promise(function (_, rej) { tope = setTimeout(function () { rej(new Error('El servidor no respondió')); }, 60000); });
+    var pedido = fetch(SB_URL + '/rest/v1/rpc/' + fn, {
       method: 'POST', headers: sbHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body)
     }).then(function (r) {
       return r.text().then(function (t) {
@@ -1273,6 +1521,9 @@
         return t ? JSON.parse(t) : null;
       });
     });
+    function listo() { clearTimeout(tope); }
+    pedido.then(listo, listo);
+    return Promise.race([pedido, limite]);
   }
   function paintCupon() {
     var msg = $('cuponMsg'), c = S.cupon;
@@ -1345,7 +1596,7 @@
     it.push(li(validate(3).length === 0, 'Fotos: ' + countAccepted(PHOTOS.map(function (x) { return x.key; })) + ' de 7', 3));
     it.push(li(validate(4).length === 0, 'Videos caminando: ' + countAccepted(['marcha', 'marcha-lateral']) + ' de 2 · Prueba de movimiento: ' + textoPrueba(), 4));
     var pz = Object.keys(S.pain).map(function (k) { return ZONES[k] + ' (' + S.pain[k].nivel + '/10)'; }).join(', ');
-    it.push(li(validate(5).length === 0, 'Mapa de dolor: ' + esc(S.sinDolor ? 'sin dolor' : (pz || 'sin zonas marcadas')), 5));
+    it.push(li(validate(5).length === 0, 'Mapa de dolor: ' + esc(S.dolor === 'no' ? 'sin dolor' : (pz || 'sin zonas marcadas')), 5));
     var salud = gatherHealth();
     it.push(li(validate(6).length === 0, 'Salud: ' + esc(salud.length ? salud.join(', ') : 'sin responder'), 6));
     var uso = checkedVal('uso');
@@ -1379,7 +1630,7 @@
         c.comprobaciones = m.revision || [];
         o[k] = c; return o;
       }, {}),
-      dolor: S.sinDolor ? 'sin dolor' : Object.keys(S.pain).map(function (k) {
+      dolor: S.dolor !== 'si' ? 'sin dolor' : Object.keys(S.pain).map(function (k) {
         var d = S.pain[k]; return { zona: ZONES[k], desde: d.desde, intensidad: d.nivel, cuando: d.cuando };
       }),
       salud: gatherHealth(), salud_nota: val('f-salud-otro'),
@@ -1459,18 +1710,25 @@
   }
   function uploadOnce(path, file, onProgress, ctype) {
     return new Promise(function (res, rej) {
-      var xhr = new XMLHttpRequest();
+      // Sin señal, algunos celulares no marcan error y la subida se queda esperando. Se corta por falta de
+      // avance, no por tiempo total, para no cortar una subida lenta que sí avanza.
+      var xhr = new XMLHttpRequest(), vigila;
+      function avanza() {
+        clearTimeout(vigila);
+        vigila = setTimeout(function () { xhr.abort(); rej(new Error('La subida dejó de avanzar')); }, 45000);
+      }
       xhr.open('POST', SB_URL + '/storage/v1/object/' + BUCKET + '/' + path);
       var h = sbHeaders({ 'x-upsert': 'false', 'Content-Type': ctype, 'cache-control': '3600' });
       Object.keys(h).forEach(function (k) { xhr.setRequestHeader(k, h[k]); });
-      xhr.upload.onprogress = function (e) { if (e.lengthComputable) onProgress(e.loaded); };
+      xhr.upload.onprogress = function (e) { avanza(); if (e.lengthComputable) onProgress(e.loaded); };
+      xhr.onloadend = function () { clearTimeout(vigila); };
       xhr.onload = function () {
         if (xhr.status >= 200 && xhr.status < 300) return res();
         if (/Duplicate|already exists/i.test(xhr.responseText)) return res(); // ya se había subido
         rej(new Error('Error ' + xhr.status + ' al subir'));
       };
       xhr.onerror = function () { rej(new Error('Sin conexión')); };
-      xhr.ontimeout = function () { rej(new Error('Tiempo de espera agotado')); };
+      avanza();
       xhr.send(file);
     });
   }
@@ -1488,10 +1746,15 @@
     if (h) setTimeout(function () { h.focus({ preventScroll: true }); }, 30);
   }
 
+  // Mientras se envía, el navegador pregunta antes de salir.
+  function avisarSalida(e) { e.preventDefault(); e.returnValue = ''; }
   function submitOnline() {
+    if (S.sending) return;
     if (!S.orderId) S.orderId = uuid();
     save();
     S.sending = true;
+    $('flowClose').style.visibility = 'hidden'; // a medio envío no se sale
+    window.addEventListener('beforeunload', avisarSalida);
     showPanel('flowSend');
     $('sendRetry').hidden = true;
     $('sendTitle').textContent = 'Enviando tu expediente…';
@@ -1502,12 +1765,13 @@
       $('sendBar').style.width = pct + '%';
       $('sendStatus').textContent = label + ' · ' + pct + '%';
     }
+    var huella = '', registrando = false;
     var chain = Promise.resolve();
     keys.forEach(function (k, i) {
       chain = chain.then(function () {
         var file = FILES[k];
         if (S.uploaded[k]) { doneBytes += file.size; return; }
-        var path = S.orderId + '/' + k + '.' + extFor(file, k);
+        var path = S.orderId + '/' + k + (S.files[k].rev ? '-' + S.files[k].rev : '') + '.' + extFor(file, k);
         var label = 'Subiendo ' + (i + 1) + ' de ' + keys.length + ': ' + RULES[k].label.toLowerCase();
         paint(0, label);
         var ctype = file.type || (RULES[k].type === 'image' ? 'image/jpeg' : 'video/mp4');
@@ -1518,36 +1782,51 @@
     });
     chain.then(function () {
       $('sendStatus').textContent = 'Registrando tu pedido…';
+      var subidos = {}, datos = buildDatos();
+      keys.forEach(function (k) {
+        if (!S.uploaded[k]) throw new Error('Falta subir: ' + RULES[k].label.toLowerCase());
+        subidos[k] = S.uploaded[k];
+      });
+      // Si un intento anterior sí llegó pero se perdió la respuesta, el servidor conserva aquel: se avisa si algo cambió.
+      huella = JSON.stringify([S.product, subidos, datos], function (k, v) { return k === 'fecha' ? undefined : v; });
+      registrando = true;
       return rpc('crear_pedido', {
-        p_id: S.orderId, p_producto: S.product, p_datos: buildDatos(),
-        p_archivos: keys.reduce(function (o, k) { if (S.uploaded[k]) o[k] = S.uploaded[k]; return o; }, {}), p_cupon: S.cupon && S.cupon.valid ? S.cupon.code : null
+        p_id: S.orderId, p_producto: S.product, p_datos: datos,
+        p_archivos: subidos, p_cupon: S.cupon && S.cupon.valid ? S.cupon.code : null
       });
     }).then(function (r) {
       S.sending = false;
+      $('flowClose').style.visibility = '';
+      window.removeEventListener('beforeunload', avisarSalida);
       $('sendBar').style.width = '100%';
       var gratis = r && r.gratis;
       $('doneFolio').textContent = (r && r.folio) || S.orderId.slice(0, 8).toUpperCase();
       $('doneProducto').textContent = PRODUCTS[S.product].name + (esCalzado(S.product) ? ' · ' + checkedVal('upper-color') : '');
-      $('doneTotal').textContent = gratis ? '$0 MXN (código ' + S.cupon.code + ')' : money(r && r.total != null ? r.total : PRODUCTS[S.product].price) + ' MXN';
+      $('doneTotal').textContent = gratis ? '$0 MXN' + (S.cupon ? ' (código ' + S.cupon.code + ')' : '') : money(r && r.total != null ? r.total : PRODUCTS[S.product].price) + ' MXN';
       $('doneLead').textContent = gratis
         ? 'Tu pedido quedó registrado y tu código cubre el total, así que tu plantilla ya pasa a diseño. Te escribiremos por WhatsApp en cada etapa.'
         : 'Tu pedido quedó registrado. Toca el botón para avisarnos por WhatsApp y te mandamos las opciones de pago: tu plantilla se diseña en cuanto confirmemos tu pago.';
       if (S.cupon && S.cupon.valid && !gratis) $('doneLead').textContent += ' Tu código ya no estaba disponible, así que se registró con el precio normal; si crees que es un error, escríbenos.';
+      if (S.dudoso && S.dudoso !== huella) $('doneLead').textContent += ' Como el primer intento de envío falló y después cambiaste algo, confírmanos tus cambios por WhatsApp.';
       var wa = $('doneWa');
       if (WA) wa.href = waLink('Hola, acabo de enviar mi expediente ORTOSTEP. Folio ' + $('doneFolio').textContent + ', a nombre de ' + val('f-nombre') + '.');
       else wa.style.display = 'none';
       showPanel('flowDone');
-      clearSaved();
       S.done = true;
+      clearSaved();
+      histPoner(false, { fin: 1 }); // si recarga, ya no se abre el flujo vacío
     }).catch(function (err) {
       S.sending = false;
+      $('flowClose').style.visibility = '';
+      window.removeEventListener('beforeunload', avisarSalida);
+      if (registrando && !S.dudoso) { S.dudoso = huella; save(); }
       $('sendTitle').textContent = 'No se pudo completar el envío';
       $('sendStatus').textContent = 'Lo que ya se subió queda guardado; al reintentar seguimos desde ahí. (' + err.message + ')';
       $('sendRetry').hidden = false;
     });
   }
   $('btnRetry').addEventListener('click', submitOnline);
-  $('btnSendBack').addEventListener('click', function () { showPanel(null); goTo(8); });
+  $('btnSendBack').addEventListener('click', function () { if (S.sending) return; showPanel(null); goTo(8); });
 
   function submitManual() {
     var text = buildText();
@@ -1555,18 +1834,17 @@
     if (WA) wa.href = waLink(text); else wa.style.display = 'none';
     var subject = 'Expediente ORTOSTEP — ' + val('f-nombre') + ' — ' + PRODUCTS[S.product].name;
     var body = text.length > 6000 ? text.slice(0, 6000) + '\n…' : text;
-    $('manualMail').href = 'mailto:' + EMAIL + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body + '\n\n(Adjunto mis 5 videos y 9 fotos.)');
+    $('manualMail').href = 'mailto:' + EMAIL + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body + '\n\n(Adjunto mis videos y mis 9 fotos.)');
     var share = $('scanShare'); share.innerHTML = '';
-    ['derecho', 'izquierdo'].forEach(function (side) {
-      var k = 'scan-' + side, m = S.files[k];
-      if (!accepted(k) || !m.recorded) return;
+    // Los videos se grabaron aquí, no están en la galería: cada uno con su botón para guardarlo o compartirlo.
+    enviables().filter(function (k) { return RULES[k].type === 'video'; }).forEach(function (k) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'btn btn-outline';
-      b.textContent = 'Guardar el video de mi pie ' + side;
+      b.textContent = 'Guardar: ' + RULES[k].label;
       b.addEventListener('click', function () {
-        var f = FILES[k] instanceof File ? FILES[k] : new File([FILES[k]], 'escaneo-pie-' + side + '.' + extFor(FILES[k], k), { type: FILES[k].type });
+        var f = FILES[k] instanceof File ? FILES[k] : new File([FILES[k]], k + '.' + extFor(FILES[k], k), { type: FILES[k].type });
         if (navigator.canShare && navigator.canShare({ files: [f] })) {
-          navigator.share({ files: [f], title: 'Escaneo ORTOSTEP', text: 'Video de mi pie ' + side }).catch(function () {});
+          navigator.share({ files: [f], title: 'Expediente ORTOSTEP', text: RULES[k].label }).catch(function () {});
         } else {
           var a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name;
           document.body.appendChild(a); a.click(); a.remove();
@@ -1592,10 +1870,10 @@
     hideAlert();
     if (ONLINE) submitOnline(); else submitManual();
   });
+  // Pedido enviado: se cierra y se reinicia la página para un expediente nuevo.
+  function terminarPedido() { closeFlow(function () { sinAncla(); location.reload(); }); }
   $('btnDoneClose').addEventListener('click', function () {
-    closeFlow();
-    // Pedido enviado: se reinicia la página para un expediente nuevo.
-    setTimeout(function () { location.reload(); }, 50);
+    terminarPedido();
   });
   $('btnManualClose').addEventListener('click', function () { showPanel(null); closeFlow(); });
 
@@ -1604,6 +1882,10 @@
   restore().then(function (had) {
     setProduct(S.product);
     if (had) paintTotals();
-    if (/^#(empezar-escaneo|pedido)$/.test(location.hash)) openFlow(S.product);
+    // Si la página se recargó a medio expediente (el celular la descarga al cambiar de app), se vuelve a abrir.
+    var s = histEstado();
+    if (s && s.fin) histSalir(sinAncla); // recargó en la pantalla de «¡Listo!»: el pedido ya se envió
+    else if (s) { if (isDesktop()) flow.classList.add('is-desktop'); openFlow(S.product, true); }
+    else if (/^#(empezar-escaneo|pedido)$/.test(location.hash)) openFlow(S.product);
   });
 })();

@@ -13,6 +13,7 @@ assets/css/styles.css   Estilos (modo claro y oscuro)
 assets/js/config.js     ← lo único que tienes que editar para conectar la página
 assets/js/ajustes.js    Pone en la página los precios y tiempos que se editan en el panel
 assets/js/app.js        Lógica: revisión de capturas, guardado, envío
+assets/js/grabadora.js  Graba los videos dentro de la página (cuenta regresiva, fin automático, repetir)
 assets/js/medicion.js   Mide el pie en la foto sobre la hoja (carta o A4, en el navegador)
 assets/js/postura.js    Revisa con MediaPipe que en los videos se vean el cuerpo y los pies
 assets/img/             Imágenes
@@ -48,7 +49,7 @@ En ningún modo los códigos aparecen en el código de la página.
 5. Para ver pedidos: **Table Editor → pedidos**. Los videos y fotos están en **Storage → expedientes → (id del pedido)**.
 6. Para crear códigos: **Table Editor → cupones → Insert row** (o el SQL que viene al final de `schema.sql`).
 
-> **Límite de tamaño:** en el plan gratis cada archivo puede pesar hasta 50 MB. La grabación que hace la página pesa unos 10 MB, pero un video de 1 minuto grabado en 4K con la cámara del celular puede pasarse. La página avisa al cliente y le pide uno más ligero. Si necesitas más, sube de plan y cambia `maxUploadMB` en `config.js` y `file_size_limit` en Storage.
+> **Límite de tamaño:** en el plan gratis cada archivo puede pesar hasta 50 MB. Los videos se graban dentro de la página y pesan unos 10 a 15 MB. Solo si el navegador no deja grabar ahí se usa la cámara del celular, y un video en 4K puede pasarse: la página avisa y pide repetirlo. Si necesitas más, sube de plan y cambia `maxUploadMB` en `config.js` y `file_size_limit` en Storage.
 
 > **Aviso de pedidos nuevos (opcional):** en Supabase → Database → Webhooks puedes mandar un aviso a tu correo, Slack, etc. cada vez que entra un registro en `pedidos`.
 
@@ -75,6 +76,7 @@ En ningún modo los códigos aparecen en el código de la página.
 
 En el celular del cliente, sin enviar nada:
 
+- **Los videos no se eligen de la galería:** se graban en el momento, se ven antes de aceptarlos y se pueden repetir. Si la nueva toma no sirve, se conserva la anterior. Un video cortado (llamada, otra app, celular girado) se descarta con aviso.
 - **Videos:** duración mínima (10 s para el escaneo, 6 s para marcha y sentadilla), resolución, luz y tamaño máximo. En los videos de movimiento, MediaPipe Pose revisa que se vea a la persona, sus pies y su cuerpo completo, que no haya otra persona y, en el lateral, que cruce el cuadro. La prueba de movimiento es opcional y el cliente elige: la versión fácil (media sentadilla con las dos piernas, agarrado de una silla, 1 video), la completa (sentadilla en una pierna, 1 video por pierna) o «No puedo hacer esta prueba».
 - **Fotos:** resolución mínima, luz (ni muy oscura ni quemada) y nitidez (detecta fotos movidas o borrosas).
 - **Fotos de medida:** detecta la hoja, distingue carta de A4 aunque la foto esté inclinada, corrige la perspectiva y mide en mm el largo (desde la pared), el ancho del antepié, la posición de la 1.ª y la 5.ª cabeza metatarsal y el contorno del pie. Con eso llena el largo y sugiere la talla.

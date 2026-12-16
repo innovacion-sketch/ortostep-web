@@ -236,5 +236,290 @@ await ok('el servidor puede editar datos y respuestas, agregar una y borrar un c
   esperar((await q(`select count(*)::int n from wa_mensajes where telefono = $1`, [TEL]))[0].n === 0, 'quedaron mensajes');
 });
 
+// ==========================================================
+// v5: diseño automático (interruptor)
+// ==========================================================
+const V5 = fs.readFileSync(RAIZ + 'schema_v5_diseno_automatico.sql', 'utf8');
+const SIN_TALLA = [{ codigo: 'sin_talla', bloquea: true }], VIDEO = [{ codigo: 'video_marcha', bloquea: true }];
+let n5 = 0;
+const pedido5 = async (nombre, estado, banderas = []) => {
+  const id = `55555555-0000-0000-0000-0000000000${String(++n5).padStart(2, '0')}`;
+  await q(`select crear_pedido($1, 'clasica', $2::jsonb, '{}'::jsonb, null)`, [id, datos(nombre)]);
+  await q(`insert into disenos (pedido, version, estado, requiere_revision, banderas, ficha, archivos) values ($1, 1, $2, $3, $4::jsonb, '{}', $5::jsonb)`,
+    [id, estado, estado === 'requiere_revision', JSON.stringify(banderas), JSON.stringify({ para_diseno: id + '/v1/para_diseno.json' })]);
+  await q(`update pedidos set estado = $2 where id = $1`, [id, estado]);
+  return id;
+};
+const toma5 = async () => (await como('service_role', () => q(`select * from tomar_para_diseno(50)`))).map((t) => t.pedido);
+const situacion = async (nombre) => (await como('service_role', () => q(`select situacion from panel_pedidos where nombre = $1`, [nombre])))[0].situacion;
+await toma5();   // deja la cola vacía: lo que ya estaba listo
+const vieja = await pedido5('VICKY VIEJA', 'requiere_revision', VIDEO);          // se detuvo antes de encender el interruptor
+await q(`update disenos set creado = now() - interval '2 days' where pedido = $1`, [vieja]);
+const espera = await pedido5('WENDY ESPERA', 'ficha_lista');                     // ya estaba lista, esperando pago
+await ok('antes de la v5, sin pago no se diseña', async () => { esperar(!(await toma5()).includes(espera), 'la entregó'); });
+await ok('schema_v5_diseno_automatico.sql se ejecuta dos veces', async () => { await db.exec(V5); await db.exec(V5); });
+const sinPago = await pedido5('XIMENA SIN PAGO', 'ficha_lista'), conVideo = await pedido5('YAGO VIDEO MALO', 'requiere_revision', VIDEO);
+const sinTalla = await pedido5('ZOE SIN TALLA', 'requiere_revision', [...VIDEO, ...SIN_TALLA]), cancelado = await pedido5('CANCELADA', 'ficha_lista');
+await q(`update pedidos set estado = 'cancelado' where id = $1`, [cancelado]);
+const rechazada = await pedido5('RECHAZADA', 'rechazado');
+await ok('el panel dice qué sigue con cada uno', async () => {
+  const v = []; for (const x of ['WENDY ESPERA', 'XIMENA SIN PAGO', 'YAGO VIDEO MALO', 'ZOE SIN TALLA', 'VICKY VIEJA']) v.push(await situacion(x));
+  esperar(v[0].startsWith('listo') && v[0].endsWith('SIN PAGAR') && v[1] === v[0] && v[2] === v[0] && v[3] === 'detenido: falta la talla' && v[4] === 'detenido: revisar banderas', JSON.stringify(v));
+});
+await ok('encendido: pasan el que esperaba pago, el nuevo sin pagar y el del video malo; nadie más', async () => {
+  const t = (await toma5()).filter((x) => x.startsWith('5555'));   // (también pasa uno sin pagar de las pruebas de arriba)
+  esperar(t.sort().join() === [espera, sinPago, conVideo].sort().join(), JSON.stringify(t));
+  const d = (await q(`select d.estado, d.aprobado_por, d.banderas, p.estado pe, p.pagado from disenos d join pedidos p on p.id = d.pedido where p.id = $1`, [conVideo]))[0];
+  esperar(d.estado === 'en_cola_diseno' && /Autom/.test(d.aprobado_por) && d.banderas.length === 1 && d.pe === 'ficha_lista' && !d.pagado, JSON.stringify(d));
+  esperar((await q(`select aprobado_por a from disenos where pedido = $1`, [sinPago]))[0].a === null, 'marcó como aprobado uno que no tenía banderas');
+  for (const [id, e] of [[sinTalla, 'requiere_revision'], [vieja, 'requiere_revision'], [cancelado, 'ficha_lista'], [rechazada, 'rechazado']])
+    esperar((await q(`select estado e from disenos where pedido = $1`, [id]))[0].e === e, id + ' cambió');
+});
+await ok('no los vuelve a entregar, y el panel avisa que van sin pagar', async () => {
+  esperar((await toma5()).length === 0, 'los repitió');
+  esperar((await situacion('XIMENA SIN PAGO')) === 'en diseño (cola de las diseñadoras) · SIN PAGAR', await situacion('XIMENA SIN PAGO'));
+  await como('service_role', () => q(`select confirmar_caso_diseno($1, 1, 'S1')`, [sinPago]));
+  await como('service_role', () => q(`select registrar_stl($1, 1, '{"L":"a_L.stl","R":"a_R.stl"}'::jsonb)`, [sinPago]));
+  esperar((await situacion('XIMENA SIN PAGO')) === 'STL listos · SIN PAGAR', await situacion('XIMENA SIN PAGO'));
+  await q(`update pedidos set pagado = true where id = $1`, [sinPago]);
+  esperar((await situacion('XIMENA SIN PAGO')) === 'STL listos', await situacion('XIMENA SIN PAGO'));
+});
+await ok('v5: con caso confirmado no se reentrega; sin confirmar, a los 15 minutos sí', async () => {
+  await como('service_role', () => q(`select confirmar_caso_diseno($1, 1, 'S2')`, [espera]));
+  await q(`update disenos set tomado_en = now() - interval '20 minutes' where pedido in ($1, $2)`, [espera, conVideo]);
+  esperar((await toma5()).join() === conVideo, 'reentrega');
+});
+await ok('encenderlo dos veces no detiene a los que esperan; cancelado y ficha fallida se ven en el panel', async () => {
+  const desde = async () => +(await q('select diseno_automatico_desde() d'))[0].d, antes = await desde();
+  const pon = async (v) => { await new Promise((r) => setTimeout(r, 20)); await q(`update ajustes set valor = $1 where clave = 'diseno_automatico'`, [v]); };
+  await pon('si'); esperar(await desde() === antes, 'cambió la fecha');
+  await q(`update pedidos set estado = 'cancelado' where id = $1`, [conVideo]);
+  esperar((await situacion('YAGO VIDEO MALO')) === 'cancelado', await situacion('YAGO VIDEO MALO'));
+  const f = '55555555-0000-0000-0000-0000000000f1'; await q(`select crear_pedido($1, 'clasica', $2::jsonb, '{}'::jsonb, null)`, [f, datos('FALLIDA')]);
+  esperar((await situacion('FALLIDA')) === 'esperando ficha', 'nuevo');
+  await q(`update pedidos set estado = 'error_ficha' where id = $1`, [f]); esperar(/^FALLÓ la ficha/.test(await situacion('FALLIDA')), await situacion('FALLIDA'));
+});
+await ok('apagado: vuelve a pedir el pago y a detener las banderas', async () => {
+  await q(`update ajustes set valor = 'no' where clave = 'diseno_automatico'`);
+  const a = await pedido5('ALAN APAGADO', 'ficha_lista'), b = await pedido5('BRUNO APAGADO', 'requiere_revision', VIDEO);
+  esperar((await toma5()).length === 0, 'entregó algo');
+  esperar((await situacion('ALAN APAGADO')) === 'esperando pago' && (await situacion('BRUNO APAGADO')) === 'detenido: revisar banderas', 'panel');
+  await q(`update pedidos set pagado = true where id = $1`, [a]);
+  esperar((await toma5()).join() === a, 'el pagado no pasó');
+  await db.exec(V5);
+  esperar((await q(`select valor v from ajustes where clave = 'diseno_automatico'`))[0].v === 'no', 'volver a ejecutar el archivo lo encendió');
+});
+await falla('el interruptor solo admite si o no', () => q(`update ajustes set valor = 'quizá' where clave = 'diseno_automatico'`), 'diseno_automatico_valido');
+await falla('la página (anon) no puede tomar pedidos para diseño', () => como('anon', () => q('select * from tomar_para_diseno(1)')), 'permission denied');
+await falla('la página (anon) no puede ver el interruptor', () => como('anon', () => q('select diseno_automatico_desde()')), 'permission denied');
+await ok('el interruptor no sale en los datos públicos', async () => {
+  esperar(!('diseno_automatico' in (await como('anon', () => q(`select ajustes_publicos() as a`)))[0].a), 'salió');
+});
+
+// --- v6: pagos en línea ---
+const V6 = fs.readFileSync(RAIZ + 'schema_v6_pagos.sql', 'utf8');
+await ok('schema_v6_pagos.sql se ejecuta dos veces', async () => { await db.exec(V6); await db.exec(V6); });
+await q(`update ajustes set valor = '1798' where clave = 'precio_clasica'`);   // otra prueba lo cambió
+let n6 = 0;
+const pedido6 = async (nombre) => {
+  const id = `66666666-0000-0000-0000-0000000000${String(++n6).padStart(2, '0')}`;
+  return { id, folio: (await q(`select crear_pedido($1, 'clasica', $2::jsonb, '{}'::jsonb, null) r`, [id, datos(nombre)]))[0].r.folio };
+};
+const srv = async (sql, p) => (await como('service_role', () => q(sql, p)))[0].r;
+const ver = (id, prueba = false) => srv('select pago_ver($1, $2) r', [id, prueba]);
+const abrir = (id, prov = 'mercadopago', prueba = false) => srv('select pago_abrir($1, $2, $3) r', [id, prov, prueba]);
+const liga = (intento, orden, vence = '3 days') => srv(`select pago_guardar_liga($1, $2, 'https://www.mercadopago.com.mx/x', now() + $3::interval) r`, [intento, orden, vence]);
+const aplicar = (orden, estado, folio, total = 1798, pagado = 1798, moneda = 'MXN') =>
+  srv('select pago_aplicar($1, $2, $3, $4, $5, $6, $7) r', [orden, estado, folio, moneda, total, pagado, 'visa']);
+const pago6 = async (orden) => (await q('select * from pagos where orden = $1', [orden]))[0];
+const ped6 = async (id) => (await q('select * from pedidos where id = $1', [id]))[0];
+const panel6 = async (folio) => (await como('service_role', () => q('select * from panel_pagos where folio = $1', [folio])))[0];
+const cobrado = async (nombre, orden, prov) => { const p = await pedido6(nombre), a = await abrir(p.id, prov); await liga(a.intento, orden); return { ...p, ...a, orden }; };
+
+await ok('abrir un cobro usa el total del pedido y reutiliza la misma liga', async () => {
+  const p = await pedido6('AIDA'), a = await abrir(p.id);
+  esperar(a.situacion === 'abierto' && a.total === 1798 && a.folio === p.folio && !a.liga, JSON.stringify(a));
+  esperar((await abrir(p.id)).intento === a.intento, 'un segundo clic antes de guardar abrió otro');
+  esperar(await liga(a.intento, 'ORD-A1') === true, 'no guardó');
+  const b = await abrir(p.id); esperar(b.liga && b.orden === 'ORD-A1' && b.intento === a.intento, JSON.stringify(b));
+  esperar((await abrir(p.id, 'paypal')).intento !== a.intento, 'PayPal compartió el intento');
+  await q(`update pagos set vence = now() - interval '1 minute' where orden = 'ORD-A1'`);
+  esperar((await abrir(p.id)).intento !== a.intento && (await pago6('ORD-A1')).estado === 'vencido', 'reutilizó una liga vencida');
+});
+await ok('si cambia el precio del pedido, la liga vieja ya no se usa', async () => {
+  const c = await cobrado('BRISA', 'ORD-B1'); await q('update pedidos set total_mxn = 1500 where id = $1', [c.id]);
+  const n = await abrir(c.id); esperar(n.total === 1500 && n.intento !== c.intento, JSON.stringify(n));
+});
+await ok('pago completo: marca el pedido, y el aviso repetido no hace nada', async () => {
+  const c = await cobrado('CIRO', 'ORD-C1');
+  esperar((await aplicar('ORD-C1', 'pagado', c.folio)).resultado === 'pagado', 'no aplicó');
+  const p = await ped6(c.id); esperar(p.pagado && p.pago_referencia === 'ORD-C1' && p.pago_metodo === 'mercadopago · visa', JSON.stringify(p));
+  esperar((await aplicar('ORD-C1', 'pagado', c.folio)).resultado === 'ya_aplicado', 'lo aplicó dos veces');
+  for (const e of ['pendiente', 'vencido', 'cancelado', 'fallido', 'creado']) esperar((await aplicar('ORD-C1', e, c.folio)).resultado === 'ignorado', 'retrocedió con ' + e);
+  esperar((await ped6(c.id)).pagado && (await ver(c.id)).situacion === 'pagado' && (await abrir(c.id)).situacion === 'pagado', 'se puede volver a cobrar');
+});
+await ok('monto, moneda o folio que no cuadran: a revisar, sin marcar pagado', async () => {
+  const casos = [['ORD-D1', (f) => [f, 1798, 1]], ['ORD-D2', (f) => [f, 1, 1]], ['ORD-D3', (f) => [f, 1798, 1798, 'USD']], ['ORD-D4', () => ['OS-OTRO', 1798, 1798]], ['ORD-D5', (f) => [f, null, null, null]]];
+  for (const [o, args] of casos) {
+    const c = await cobrado('DORA', o), r = await aplicar(o, 'pagado', ...args(c.folio));
+    esperar(r.resultado === 'revisar' && r.aviso && !(await ped6(c.id)).pagado, o + JSON.stringify(r));
+    esperar(/^REVISAR: .*no coincide/.test((await panel6(c.folio)).pago), 'panel');
+    esperar((await ver(c.id)).situacion === 'en_revision' && (await abrir(c.id, 'paypal')).situacion === 'en_revision', 'le pide pagar otra vez');
+  }
+});
+await ok('pagó dos veces (Mercado Pago y PayPal): el segundo queda como duplicado y se avisa', async () => {
+  const c = await cobrado('ELSA', 'ORD-E1'), b = await abrir(c.id, 'paypal'); await liga(b.intento, 'PP-E1');
+  await aplicar('ORD-E1', 'pagado', c.folio);
+  esperar((await aplicar('PP-E1', 'pagado', c.folio)).resultado === 'duplicado', 'no lo detectó');
+  esperar((await panel6(c.folio)).pago === 'REVISAR: paypal PP-E1: pagó dos veces. Devuelve este cobro, no el otro', (await panel6(c.folio)).pago);
+  esperar((await aplicar('PP-E1', 'pagado', c.folio)).resultado === 'ya_aplicado', 'repetido');
+  await aplicar('PP-E1', 'devuelto', c.folio);
+  esperar((await ped6(c.id)).pagado && (await panel6(c.folio)).pago === 'pagado (mercadopago · visa)', 'devolver el duplicado quitó el pago bueno');
+});
+await ok('devolución completa y disputa: el pedido queda sin pagar; la parcial no', async () => {
+  for (const [o, e] of [['ORD-F1', 'devuelto'], ['ORD-F2', 'contracargo']]) {
+    const c = await cobrado('FITO', o); await aplicar(o, 'pagado', c.folio);
+    esperar((await aplicar(o, e, c.folio)).resultado === e && !(await ped6(c.id)).pagado, e);
+    esperar((await panel6(c.folio)).pago.startsWith('REVISAR'), 'panel ' + e);
+    esperar((await aplicar(o, 'pagado', c.folio)).resultado === 'ignorado' && !(await ped6(c.id)).pagado, 'un aviso viejo lo revivió');
+  }
+  const c = await cobrado('FLOR', 'ORD-F3'); await aplicar('ORD-F3', 'pagado', c.folio); await aplicar('ORD-F3', 'devuelto_parcial', c.folio);
+  esperar((await ped6(c.id)).pagado, 'la parcial quitó el pago');
+});
+await ok('OXXO: queda en proceso, deja pagar de otra forma, y al acreditarse se marca', async () => {
+  const c = await cobrado('GILDA', 'ORD-G1'); await aplicar('ORD-G1', 'pendiente', c.folio);
+  const v = await ver(c.id); esperar(v.situacion === 'pendiente' && v.pendiente.liga, JSON.stringify(v));
+  esperar((await panel6(c.folio)).pago.startsWith('en proceso'), 'panel');
+  const otro = await abrir(c.id); esperar(otro.situacion === 'abierto' && otro.intento !== c.intento, JSON.stringify(otro));
+  esperar((await aplicar('ORD-G1', 'pagado', c.folio)).resultado === 'pagado', 'no se marcó');
+});
+await ok('un intento que falló puede terminar en pago; uno cancelado se cobra solo a revisión', async () => {
+  const c = await cobrado('HUGO', 'ORD-H1'); await aplicar('ORD-H1', 'fallido', c.folio);
+  esperar((await ver(c.id)).ultimos.mercadopago === 'fallido' && (await aplicar('ORD-H1', 'pagado', c.folio)).resultado === 'pagado', 'fallido → pagado');
+  const x = await cobrado('IRMA', 'ORD-I1'); await q(`update pedidos set estado = 'cancelado' where id = $1`, [x.id]);
+  esperar((await abrir(x.id)).situacion === 'cancelado' && (await aplicar('ORD-I1', 'pagado', x.folio)).resultado === 'revisar', 'cobró un cancelado');
+});
+await ok('modo de prueba: solo pedidos que el dueño marcó, no los que dicen «prueba» en el nombre', async () => {
+  const c = await pedido6('Mariana Prueba López'), t = await pedido6('JUAN');
+  await q('update pedidos set de_prueba = true where id = $1', [t.id]);
+  esperar((await abrir(c.id, 'mercadopago', true)).situacion === 'solo_pruebas' && (await ver(c.id, true)).situacion === 'solo_pruebas', 'aceptó a un cliente');
+  const a = await abrir(t.id, 'mercadopago', true); esperar(a.situacion === 'abierto', JSON.stringify(a));
+  await liga(a.intento, 'ORDTST-J1'); await aplicar('ORDTST-J1', 'pagado', t.folio);
+  esperar((await ped6(t.id)).pago_metodo === 'PRUEBA mercadopago · visa', 'no dice que es prueba');
+  const r = await pedido6('RITA'); await q('update pedidos set de_prueba = true where id = $1', [r.id]);
+  await liga((await abrir(r.id, 'mercadopago', true)).intento, 'ORDTST-J2'); await aplicar('ORDTST-J2', 'pendiente', r.folio);
+  esperar((await ver(r.id, true)).situacion === 'pendiente' && (await ver(r.id)).situacion === 'por_pagar', 'en modo real cuenta la ficha de prueba');
+});
+await ok('cambió el precio y pagó la liga anterior: a revisión; al corregir el total, se acepta', async () => {
+  const c = await cobrado('NORA', 'ORD-N1'); await q('update pedidos set total_mxn = 2858 where id = $1', [c.id]);
+  const n = await abrir(c.id); esperar(n.reemplazadas.length === 1 && n.reemplazadas[0].orden === 'ORD-N1', JSON.stringify(n));
+  const r = await aplicar('ORD-N1', 'pagado', c.folio);
+  esperar(r.resultado === 'revisar' && /pagó \$1798 y el pedido ahora cuesta \$2858/.test(r.aviso) && !(await ped6(c.id)).pagado, JSON.stringify(r));
+  await q('update pedidos set total_mxn = 1798 where id = $1', [c.id]);
+  esperar((await aplicar('ORD-N1', 'pagado', c.folio)).resultado === 'pagado' && (await panel6(c.folio)).pago.startsWith('pagado'), 'no se corrigió');
+});
+await ok('marcado a mano: no aconseja devolver el único pago, y se cierra al confirmarlo', async () => {
+  const c = await cobrado('OLGA', 'ORD-O1'); await q(`select marcar_pagado($1, 'mercadopago')`, [c.folio]);
+  const r = await aplicar('ORD-O1', 'pagado', c.folio);
+  esperar(r.resultado === 'revisar' && /a mano/.test(r.aviso) && (await ver(c.id)).situacion === 'pagado', JSON.stringify(r));
+  esperar(/^REVISAR: .*a mano/.test((await panel6(c.folio)).pago), 'sin referencia, el panel no avisa: ' + (await panel6(c.folio)).pago);
+  await q(`select marcar_pagado($1, 'mercadopago', 'ORD-O1')`, [c.folio]);
+  esperar((await panel6(c.folio)).pago.startsWith('pagado') && (await aplicar('ORD-O1', 'pagado', c.folio)).estado === 'pagado', 'no se cerró');
+  await aplicar('ORD-O1', 'devuelto', c.folio); esperar(!(await ped6(c.id)).pagado, 'lo devolvió y sigue pagado');
+  const x = await cobrado('PEPE', 'ORD-P1'); await q(`update pedidos set estado = 'cancelado' where id = $1`, [x.id]); await aplicar('ORD-P1', 'pagado', x.folio);
+  await q(`update pedidos set estado = 'ficha_lista' where id = $1`, [x.id]); esperar((await ver(x.id)).situacion === 'en_revision', 'reactivado: le pide pagar');
+  esperar((await aplicar('ORD-P1', 'pagado', x.folio)).resultado === 'pagado', 'reactivado: no se aceptó');
+});
+await ok('pagó en línea y además marcaron su transferencia: avisa, y devolver la tarjeta no borra la transferencia', async () => {
+  const c = await cobrado('WALTER', 'ORD-W1'); await aplicar('ORD-W1', 'pagado', c.folio);
+  await q(`select marcar_pagado($1, 'mercadopago')`, [c.folio]); esperar((await panel6(c.folio)).pago === 'pagado (mercadopago)' && (await ped6(c.id)).pago_referencia === 'ORD-W1', 'misma forma de pago: falsa alarma');
+  for (const ref of [null, 'SPEI-1']) {
+    await q(`select marcar_pagado($1, 'transferencia', $2)`, [c.folio, ref]);
+    esperar(/^REVISAR: mercadopago ORD-W1: se cobró en línea y además/.test((await panel6(c.folio)).pago), (await panel6(c.folio)).pago);
+  }
+  await q(`select marcar_pagado($1, 'Transferencia')`, [c.folio]); esperar((await ped6(c.id)).pago_referencia === 'SPEI-1', 'perdió la referencia');
+  await aplicar('ORD-W1', 'devuelto', c.folio);
+  esperar((await ped6(c.id)).pagado && (await ver(c.id)).situacion === 'pagado' && (await panel6(c.folio)).pago === 'pagado (Transferencia)', (await panel6(c.folio)).pago);
+});
+await ok('cancelado: el panel recuerda el dinero sin devolver y la disputa abierta; el cliente no lee solo «cancelado»', async () => {
+  const cancela = (id) => q(`update pedidos set estado = 'cancelado' where id = $1`, [id]), dice = async (f) => (await panel6(f)).pago;
+  const a = await cobrado('XENIA', 'ORD-X1'); await aplicar('ORD-X1', 'pagado', a.folio); await cancela(a.id);
+  esperar(/^REVISAR: mercadopago ORD-X1: el pedido está cancelado y este cobro no se ha devuelto/.test(await dice(a.folio)), await dice(a.folio));
+  await aplicar('ORD-X1', 'contracargo', a.folio); esperar(/disputó/.test(await dice(a.folio)), await dice(a.folio));
+  await srv('select pago_aplicar($1, $2, p_detalle := $3) r', ['ORD-X1', 'contracargo', 'settled']); esperar((await dice(a.folio)) === 'cancelado', await dice(a.folio));
+  const b = await cobrado('YURI', 'ORD-Y1'); await cancela(b.id); esperar((await ver(b.id)).situacion === 'cancelado', 'sin pagar');
+  await aplicar('ORD-Y1', 'pagado', b.folio); esperar((await ver(b.id)).situacion === 'en_revision', 'no le dice que recibimos su dinero');
+  await aplicar('ORD-Y1', 'devuelto', b.folio); esperar((await ver(b.id)).situacion === 'cancelado' && (await dice(b.folio)) === 'cancelado', await dice(b.folio));
+  const p = await cobrado('ZULMA', 'PP-Z1', 'paypal'); await aplicar('PP-Z1', 'pagado', p.folio); await aplicar('PP-Z1', 'contracargo', p.folio);
+  esperar(/^REVISAR/.test(await dice(p.folio)), 'disputa de PayPal'); await cancela(p.id); esperar((await dice(p.folio)) === 'cancelado', 'se quedó atorado');
+});
+await ok('disputa perdida de un pedido ya entregado: no se queda en REVISAR', async () => {
+  const c = await cobrado('ABEL', 'ORD-AB'); await aplicar('ORD-AB', 'pagado', c.folio); await q(`update pedidos set estado = 'entregado' where id = $1`, [c.id]);
+  await aplicar('ORD-AB', 'contracargo', c.folio); esperar(/disputó/.test((await panel6(c.folio)).pago), 'no avisó');
+  await srv('select pago_aplicar($1, $2, p_detalle := $3) r', ['ORD-AB', 'contracargo', 'settled']); esperar((await panel6(c.folio)).pago === 'sin pagar', (await panel6(c.folio)).pago);
+});
+await ok('cobro doble con el precio cambiado: no le pide pagar otra vez; una ficha viva se ve aunque abra PayPal', async () => {
+  const c = await cobrado('BETO', 'ORD-BE'), b = await abrir(c.id, 'paypal'); await liga(b.intento, 'PP-BE');
+  await aplicar('ORD-BE', 'pagado', c.folio); await aplicar('PP-BE', 'pagado', c.folio); await q('update pedidos set total_mxn = 1998 where id = $1', [c.id]);
+  await aplicar('ORD-BE', 'devuelto', c.folio); esperar((await ver(c.id)).situacion === 'en_revision', (await ver(c.id)).situacion);
+  const o = await cobrado('CIRA', 'ORD-CI'); await aplicar('ORD-CI', 'pendiente', o.folio); await liga((await abrir(o.id, 'paypal')).intento, 'PP-CI');
+  esperar(/^en proceso/.test((await panel6(o.folio)).pago), (await panel6(o.folio)).pago);
+});
+await ok('pagó dos veces y se devolvió el primero: el segundo pasa a ser el bueno', async () => {
+  const c = await cobrado('QUICO', 'ORD-Q1'), b = await abrir(c.id, 'paypal'); await liga(b.intento, 'PP-Q1');
+  await aplicar('ORD-Q1', 'pagado', c.folio); await aplicar('PP-Q1', 'pagado', c.folio); await aplicar('ORD-Q1', 'devuelto', c.folio);
+  const p = await ped6(c.id); esperar(p.pagado && p.pago_referencia === 'PP-Q1' && (await panel6(c.folio)).pago === 'pagado (paypal · visa)', JSON.stringify(await panel6(c.folio)));
+  esperar((await aplicar('ORD-Q1', 'pagado', c.folio)).resultado === 'ignorado' && (await aplicar('PP-Q1', 'pagado', c.folio)).resultado === 'ya_aplicado', 'repetidos');
+});
+await ok('la primera noticia ya trae una devolución parcial: cuenta como pagado', async () => {
+  const c = await cobrado('RAUL', 'ORD-R1');
+  esperar((await aplicar('ORD-R1', 'devuelto_parcial', c.folio)).resultado === 'devuelto_parcial' && (await ped6(c.id)).pagado, 'quedó sin pagar');
+  esperar((await abrir(c.id)).situacion === 'pagado', 'se puede pagar otra vez');
+  const b = await cobrado('SARA', 'ORD-S1'); await q('update pedidos set total_mxn = 1500 where id = $1', [b.id]); await aplicar('ORD-S1', 'pagado', b.folio);
+  esperar((await aplicar('ORD-S1', 'devuelto_parcial', b.folio)).estado === 'revisar', 'borró la alerta');
+});
+await ok('le regalaron el pedido y pagó de todos modos: el panel avisa', async () => {
+  const c = await cobrado('TITO', 'ORD-T1'); await q('update pedidos set gratis = true, total_mxn = 0 where id = $1', [c.id]);
+  await aplicar('ORD-T1', 'pagado', c.folio); esperar(/^REVISAR: .*gratis. Devuelve/.test((await panel6(c.folio)).pago), (await panel6(c.folio)).pago);
+  await aplicar('ORD-T1', 'devuelto', c.folio); esperar((await panel6(c.folio)).pago === 'gratis', 'no se quitó');
+});
+await ok('la disputa dice cómo terminó y se cierra al marcar el pedido pagado', async () => {
+  const c = await cobrado('UMA', 'ORD-U1'); await aplicar('ORD-U1', 'pagado', c.folio); await aplicar('ORD-U1', 'contracargo', c.folio);
+  await srv('select pago_aplicar($1, $2, p_detalle := $3) r', ['ORD-U1', 'contracargo', 'reimbursed']);
+  esperar(/la disputa terminó \(reimbursed\)/.test((await panel6(c.folio)).pago), (await panel6(c.folio)).pago);
+  await q('select marcar_pagado($1)', [c.folio]); esperar((await panel6(c.folio)).pago.startsWith('pagado'), 'no se cerró');
+});
+await ok('una avalancha de ligas sin usar no atrasa el repaso de un cliente', async () => {
+  const c = await cobrado('VERO', 'ORD-V1'); await q(`update pagos set creado = now() - interval '6 minutes' where orden = 'ORD-V1'`);
+  const basura = await pedido6('BASURA');
+  await q(`insert into pagos (pedido, proveedor, prueba, monto_mxn, orden, estado, creado) select $1, 'paypal', false, 1, 'BASURA-' || g, 'vencido', now() - interval '9 hours' from generate_series(1, 600) g`, [basura.id]);
+  await q(`update pagos set estado = 'pendiente' where orden like 'BASURA-5%'`);
+  esperar((await como('service_role', () => q('select orden from pagos_por_revisar(false, 20)'))).length === 20, 'no llenó');
+  for (let i = 0; i < 8; i++) if ((await como('service_role', () => q('select orden from pagos_por_revisar(false, 20)'))).some((x) => x.orden === 'ORD-V1')) return;
+  throw new Error('no salió en 9 vueltas');
+});
+await ok('gratis, inexistente y demasiados intentos', async () => {
+  esperar((await ver(ids.b)).situacion === 'gratis' && (await abrir(ids.b)).situacion === 'gratis', 'gratis');
+  esperar((await ver('99999999-0000-0000-0000-000000000000')).situacion === 'no_existe', 'inexistente');
+  const p = await pedido6('KIKO');
+  for (let i = 0; i < 20; i++) await srv('select pago_descartar($1, $2) r', [(await abrir(p.id)).intento, 'prueba']);
+  esperar((await abrir(p.id)).situacion === 'demasiados', 'sin tope');
+});
+await ok('el repaso toma los abiertos viejos una sola vez', async () => {
+  const c = await cobrado('LUIS', 'ORD-L1'); await q(`update pagos set creado = now() - interval '10 minutes' where orden = 'ORD-L1'`);
+  const toma = async () => (await como('service_role', () => q('select orden from pagos_por_revisar(false, 50)'))).map((x) => x.orden);
+  esperar((await toma()).includes('ORD-L1'), 'no lo tomó'); esperar(!(await toma()).includes('ORD-L1'), 'lo repitió');
+});
+await ok('el panel arma la liga cuando hay dirección, y no la muestra si ya pagó', async () => {
+  const p = await pedido6('MIMI'); esperar((await panel6(p.folio)).liga_de_pago === null, 'sin dirección');
+  await q(`update ajustes set valor = 'https://pagos.ejemplo.mx/' where clave = 'pagos_url'`);
+  esperar((await panel6(p.folio)).liga_de_pago === 'https://pagos.ejemplo.mx/pagar/' + p.id, JSON.stringify(await panel6(p.folio)));
+  await q('update pedidos set pagado = true where id = $1', [p.id]); esperar((await panel6(p.folio)).liga_de_pago === null, 'pagado');
+  await db.exec(V6); esperar((await q(`select valor v from ajustes where clave = 'pagos_url'`))[0].v, 'volver a ejecutar borró la dirección');
+});
+for (const [que, sql] of [['ver pagos', 'select * from pagos'], ['ver el panel de pagos', 'select * from panel_pagos'],
+  ['marcar un pago', `select pago_aplicar('ORD-A1', 'pagado')`], ['abrir un cobro', `select pago_abrir('${ids.a}', 'paypal', true)`], ['ver un pedido', `select pago_ver('${ids.a}', true)`]])
+  await falla(`la página (anon) no puede ${que}`, () => como('anon', () => q(sql)), 'permission denied');
+
 console.log(`\n${pasos} correctas, ${fallos} con fallo`);
 process.exit(fallos ? 1 : 0);

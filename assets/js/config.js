@@ -19,5 +19,9 @@ window.ORTOSTEP_CONFIG = {
   /* WhatsApp del negocio: 52 + 10 dígitos, sin espacios ni signos. */
   whatsapp: '525568182010',
 
+  /* Pagos en línea: dirección del servicio de la carpeta /pagos, sin diagonal al final
+     (por ejemplo 'https://pagos.ortostep.com.mx'). Vacío: no aparece el botón de pagar. */
+  pagosUrl: '',
+
   email: 'hola@ortostep.com.mx'
 };

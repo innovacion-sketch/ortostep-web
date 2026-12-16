@@ -641,7 +641,7 @@ body.flow-open{overflow:hidden}
 .done-card dt{color:var(--ink-soft);font-weight:600}
 .done-card dd{margin:0;font-weight:800}
 .done-actions{display:grid;gap:10px;max-width:440px;margin:0 auto}
-.done-actions[hidden]{display:none}
+.done-actions[hidden],.done-actions [hidden]{display:none}
 .done-steps{max-width:460px;margin:0 auto 20px;text-align:left;padding-left:22px;color:var(--ink-soft)}
 .done-steps li{margin-bottom:8px}
 .done-steps strong{color:var(--ink)}

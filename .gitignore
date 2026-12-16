@@ -13,3 +13,5 @@ whatsapp/.venv/
 whatsapp/.env
 supabase/pruebas/node_modules/
 supabase/pruebas/package-lock.json
+pagos/.venv/
+pagos/.env

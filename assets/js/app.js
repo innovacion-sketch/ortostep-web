@@ -12,6 +12,7 @@
   var ONLINE = !!(C.supabaseUrl && C.supabaseAnonKey);
   var SB_URL = (C.supabaseUrl || '').replace(/\/+$/, '');
   var WA = String(C.whatsapp || '').replace(/\D/g, '');
+  var PAGOS = /^https?:\/\//.test(C.pagosUrl || '') ? C.pagosUrl.replace(/\/+$/, '') : ''; // vacío: sin pago en línea
   var EMAIL = C.email || 'hola@ortostep.com.mx';
   var MAX_MB = C.maxUploadMB || 50;
   var BUCKET = C.bucket || 'expedientes';
@@ -320,7 +321,7 @@
   $('photoGrid').innerHTML = PHOTOS.map(function (p) {
     return '<div class="upload-card" data-key="' + p.key + '">' +
       '<h3>' + p.title + ' <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>' +
-      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261217" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
+      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261218" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
       '<p>' + p.text + '</p>' +
       '<img class="uprev" alt="Vista previa: ' + p.label + '" />' +
       '<div class="foto-botones" data-foto="' + p.key + '"></div>' +
@@ -583,7 +584,7 @@
   var ICO_PAUSA = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>';
   var ICO_SEGUIR = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>';
   var svgGuias = {};
-  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261217'; }
+  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261218'; }
   // Da el dibujo ya leído, o null si no se pudo bajar (y lo vuelve a intentar la próxima vez).
   function svgGuia(n) {
     if (!svgGuias[n]) {
@@ -1513,7 +1514,7 @@
       var z = Z[v.id] || { alto: 460, zonas: {} };
       return '<div class="dolor-vista" role="tabpanel" id="dv-' + v.id + '" aria-labelledby="dt-' + v.id + '"><div class="dolor-pies">' + v.pies.map(function (p) {
         return '<figure class="dolor-pie' + (p === 'izq' ? ' espejo' : '') + '"><figcaption>Pie ' + PIES[p] + '</figcaption><div class="dolor-lienzo">' +
-          '<img src="assets/img/pies/' + v.id + '.svg?v=20261217" width="200" height="' + z.alto + '" alt="" aria-hidden="true" draggable="false" />' +
+          '<img src="assets/img/pies/' + v.id + '.svg?v=20261218" width="200" height="' + z.alto + '" alt="" aria-hidden="true" draggable="false" />' +
           '<svg viewBox="0 0 200 ' + z.alto + '" role="group" aria-label="Zonas del pie ' + PIES[p] + '">' + Object.keys(z.zonas).map(function (k) {
             return '<path class="zona" data-zone="' + k + '" data-pie="' + p + '" tabindex="0" role="button" aria-pressed="false" aria-label="' + esc(ZONES[k].nombre) + ', pie ' + PIES[p] + '" d="' + z.zonas[k] + '"/>';
           }).join('') + '</svg></div></figure>';
@@ -1732,7 +1733,9 @@
     $('totTotal').textContent = free ? '$0 MXN' : money(p.price) + ' MXN';
     $('pagoHint').textContent = free
       ? 'Tu código cubre todo el pedido: no tienes que pagar nada.'
-      : (S.cupon && S.cupon.valid == null ? 'Si tu código es válido, tu pedido sale gratis. ' : '') + 'Al enviar tu pedido, avísanos por WhatsApp con tu folio y te mandamos las opciones de pago.';
+      : (S.cupon && S.cupon.valid == null ? 'Si tu código es válido, tu pedido sale gratis. ' : '') + (PAGOS
+          ? 'Al enviar tu pedido puedes pagar en línea o por transferencia.'
+          : 'Al enviar tu pedido, avísanos por WhatsApp con tu folio y te mandamos las opciones de pago.');
   }
   $('btnCupon').addEventListener('click', function () {
     var code = val('f-cupon').toUpperCase().replace(/\s+/g, '');
@@ -1988,17 +1991,21 @@
       $('flowClose').style.visibility = '';
       window.removeEventListener('beforeunload', avisarSalida);
       $('sendBar').style.width = '100%';
-      var gratis = r && r.gratis;
+      var gratis = r && r.gratis, liga = PAGOS && !gratis ? PAGOS + '/pagar/' + S.orderId : '';
+      $('donePagar').hidden = !liga;
+      if (liga) $('donePagar').href = liga;
       $('doneFolio').textContent = (r && r.folio) || S.orderId.slice(0, 8).toUpperCase();
       $('doneProducto').textContent = PRODUCTS[S.product].name + (esCalzado(S.product) ? ' · ' + checkedVal('upper-color') : '');
       $('doneTotal').textContent = gratis ? '$0 MXN' + (S.cupon ? ' (código ' + S.cupon.code + ')' : '') : money(r && r.total != null ? r.total : PRODUCTS[S.product].price) + ' MXN';
       $('doneLead').textContent = gratis
         ? 'Tu pedido quedó registrado y tu código cubre el total, así que tu plantilla ya pasa a diseño. Te escribiremos por WhatsApp en cada etapa.'
-        : 'Tu pedido quedó registrado. Toca el botón para avisarnos por WhatsApp y te mandamos las opciones de pago: tu plantilla se diseña en cuanto confirmemos tu pago.';
+        : 'Tu pedido quedó registrado. ' + (liga
+          ? 'Puedes pagarlo ahora o después: tu plantilla entra a producción en cuanto confirmemos tu pago. Si nos avisas por WhatsApp, tu liga de pago queda guardada en el chat.'
+          : 'Toca el botón para avisarnos por WhatsApp y te mandamos las opciones de pago: tu plantilla entra a producción en cuanto confirmemos tu pago.');
       if (S.cupon && S.cupon.valid && !gratis) $('doneLead').textContent += ' Tu código ya no estaba disponible, así que se registró con el precio normal; si crees que es un error, escríbenos.';
       if (S.dudoso && S.dudoso !== huella) $('doneLead').textContent += ' Como el primer intento de envío falló y después cambiaste algo, confírmanos tus cambios por WhatsApp.';
       var wa = $('doneWa');
-      if (WA) wa.href = waLink('Hola, acabo de enviar mi expediente ORTOSTEP. Folio ' + $('doneFolio').textContent + ', a nombre de ' + val('f-nombre') + '.');
+      if (WA) wa.href = waLink('Hola, acabo de enviar mi expediente ORTOSTEP. Folio ' + $('doneFolio').textContent + ', a nombre de ' + val('f-nombre') + '.' + (liga ? ' Mi liga de pago: ' + liga : ''));
       else wa.style.display = 'none';
       showPanel('flowDone');
       S.done = true;

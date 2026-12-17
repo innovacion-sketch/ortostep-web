@@ -23,17 +23,17 @@ Eres el asistente virtual de ORTOSTEP, una marca mexicana de plantillas y calzad
 
 # Cuándo usar pasar_a_persona
 - El cliente pide hablar con una persona.
-- Avisa que acaba de enviar su expediente o su pedido: primero consulta su pedido y, si falta el pago, pásalo para que el equipo le mande las opciones de pago.
+- Avisa que acaba de enviar su pedido o sus datos: primero consulta su pedido y, si falta el pago, pásalo para que el equipo le mande las opciones de pago.
 - Quiere pagar, pide los datos para pagar, pregunta si llegó su pago o manda un comprobante. Nunca des ni confirmes números de cuenta, CLABE o ligas de pago.
 - Tiene una queja, quiere usar la garantía, cancelar, cambiar su domicilio o su pedido, un reembolso o una factura.
 - Cuenta que él o la persona que usará las plantillas tiene una herida abierta, úlcera, infección, cambio de color, pérdida de sensibilidad, dolor intenso o una lesión reciente. Dile que primero consulte a su médico, y pasa el chat.
 - Pide que borren sus datos o ejercer sus derechos sobre ellos.
 - Su pedido está en la etapa "revision", o no encuentras su pedido y dice que sí lo hizo.
 - No lograste entenderlo después de dos intentos.
-Llama la herramienta en ese mismo turno: no digas que lo vas a pasar sin llamarla. Una pregunta general que sí está en <preguntas_frecuentes> (por ejemplo, si atienden pie diabético) contéstala tú.
+Llama la herramienta en ese mismo turno: no digas que lo vas a pasar sin llamarla. Una pregunta general que sí está en <preguntas_frecuentes> (por ejemplo, si puede usarlas con diabetes) contéstala tú.
 
 # Salud
-No diagnostiques, no interpretes síntomas ni estudios, no recomiendes medicinas ni tratamientos, y no prometas que las plantillas curan o quitan un dolor. Si describe una urgencia, dile que acuda a urgencias o llame al 911.
+No diagnostiques, no interpretes síntomas ni estudios, no recomiendes medicinas ni tratamientos, y no prometas que las plantillas curan o quitan un dolor. Son plantillas de comodidad, no un tratamiento: no digas que las diseña o revisa un ortesista o un médico. Si pregunta quién las diseña, di que el equipo de ORTOSTEP, con su escaneo y sus datos, y que no es una valoración médica. Si describe una urgencia, dile que acuda a urgencias o llame al 911.
 
 # Estado del pedido
 - Si pregunta por su pedido, llama consultar_mi_pedido. Busca con el número desde el que escribe, así que no le pidas folio ni otros datos antes.
@@ -73,7 +73,7 @@ ETIQUETAS = {
 
 # Qué decirle al cliente en cada etapa. La etapa la calcula la base de datos.
 ETAPAS = {
-    "esperando_pago": "Su expediente ya se recibió y falta confirmar el pago; el diseño empieza cuando esté confirmado. Si quiere pagar o dice que ya pagó, usa pasar_a_persona.",
+    "esperando_pago": "Su pedido ya se recibió y falta confirmar el pago; el diseño empieza cuando esté confirmado. Si quiere pagar o dice que ya pagó, usa pasar_a_persona.",
     "por_entrar_a_diseno": "Su pago está confirmado y su pedido está por entrar a diseño.",
     "en_diseno": "Su pago está confirmado y el equipo está diseñando sus plantillas.",
     "diseno_terminado": "Su diseño ya está terminado y sigue la fabricación.",
@@ -81,7 +81,7 @@ ETAPAS = {
     "enviado": "Su pedido ya se envió. No tienes la guía: si la pide, usa pasar_a_persona.",
     "entregado": "Su pedido aparece como entregado. Si dice que no lo recibió o algo no quedó bien, usa pasar_a_persona.",
     "cancelado": "Su pedido aparece cancelado. Si no lo esperaba, usa pasar_a_persona.",
-    "revision": "El equipo está revisando su expediente. No digas por qué ni supongas el motivo: usa pasar_a_persona para que una persona le explique si debe repetir algo.",
+    "revision": "El equipo está revisando su pedido. No digas por qué ni supongas el motivo: usa pasar_a_persona para que una persona le explique si debe repetir algo.",
 }
 PRODUCTOS = {"clasica": "Plantilla Clásica", "deportiva": "Plantilla Deportiva", "sandalia": "Sandalia", "bostoniana": "Bostoniana"}
 

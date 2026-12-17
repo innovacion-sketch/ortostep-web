@@ -116,6 +116,38 @@ def test_ficha_y_reporte():
     assert f2["diseno_sugerido"]["por_pie"]["derecho"]["poste_medial_retropie_grados"] == 0
 
 
+
+def test_respuestas_de_comodidad():
+    """La página ya no ofrece diagnósticos: las respuestas nuevas dan el mismo diseño que las de antes."""
+    import copy
+    base = pedido_ejemplo(); base["datos"].update(dolor="sin dolor", salud=[], producto="clasica"); base["datos"]["medidas"]["arco"] = "Medio"
+
+    def con(*salud, dolor="sin dolor"):
+        p = copy.deepcopy(base); p["datos"].update(salud=list(salud), dolor=dolor)
+        f = ficha.construir_ficha(p)
+        return f["diseno_sugerido"], [b["codigo"] for b in f["banderas"]]
+
+    for antes, ahora in (("Fascitis plantar", "Molestia en la planta del pie"), ("Espolón calcáneo", "Molestia en el talón"), ("Pie plano", "Arco muy bajo"),
+                         ("Pie cavo", "Arco muy alto"), ("Dolor en la parte delantera del pie", "Incomodidad en la parte delantera del pie")):
+        assert con(antes) == con(ahora) and con(ahora)[0] != con()[0], ahora
+    zona = lambda z: [{"zona": z, "detalle": z, "pie": "ambos", "desde": "Menos de 1 mes", "intensidad": 4, "cuando": []}]
+    talon = lambda d: d["por_pie"]["derecho"]["talon_suave"]
+    planta = "Molestia en la planta del pie"
+    assert talon(con(planta)[0]) and talon(con(planta, dolor=zona("Talón"))[0]) and talon(con(planta, dolor=zona("Empeine"))[0])
+    for z in ("Parte delantera de la planta", "Arco", "Dedos (planta)", "Borde externo"):   # el dibujo dice en qué parte: manda el dibujo
+        assert not talon(con(planta, dolor=zona(z))[0]), z
+        assert talon(con("Molestia en el talón", dolor=zona(z))[0]), z
+    # La parte delantera también puede venir de la misma lista. Con «Molestia en el talón» el talón siempre cuenta: en eso (y en
+    # «planta») convierte la página un «Fascitis plantar» que se quedó a medias, para que dé lo mismo con cualquier dibujo.
+    delante = "Incomodidad en la parte delantera del pie"
+    for z in ("sin dolor", zona("Empeine")):
+        assert con(planta, delante, dolor=z)[0] == con(delante, dolor=z)[0] and not talon(con(planta, delante, dolor=z)[0])
+    for z in ("sin dolor", zona("Arco"), zona("Parte delantera de la planta"), zona("Talón")):
+        assert con("Fascitis plantar", dolor=z) == con(planta, "Molestia en el talón", dolor=z)
+        assert con("Fascitis plantar", "Dolor en la parte delantera del pie", dolor=z) == con(planta, "Molestia en el talón", delante, dolor=z)
+    assert "tobillo_pierna" in con("Molestia en el tobillo o en la pierna")[1] and con("Ninguna de las anteriores") == con()
+
+
 class SupabaseFalso:
     """Simula Supabase para probar el flujo de procesar_pedido sin red."""
     def __init__(self, ultimo=None, automatico=False, falla=None):

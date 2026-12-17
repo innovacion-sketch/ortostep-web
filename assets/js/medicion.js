@@ -373,7 +373,7 @@
     var ancho = bola.v;
     if (!(ancho > 50)) return fallo('No pudimos medir el ancho de tu pie. Repite la foto con todo el pie dentro de la hoja.');
     var rel = ancho / largo;
-    if (rel < 0.31 || rel > 0.47) { avisos.push('La proporción entre largo y ancho se ve poco común; el ortesista la revisará.'); confianza--; }
+    if (rel < 0.31 || rel > 0.47) { avisos.push('La proporción entre largo y ancho se ve poco común; nuestro equipo la revisará.'); confianza--; }
 
     // Contorno en mm (lateral de talón a punta, luego medial de punta a talón), cada 2 mm.
     var lateralPts = [], medialPts = [];

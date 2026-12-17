@@ -38,11 +38,13 @@ Son tres apps en el mismo proyecto de Easypanel, todas desde este repositorio de
 
 ## 3. El WhatsApp
 
-Ver los pasos en [whatsapp/README.md](whatsapp/README.md). Antes, ejecuta `supabase/schema_v4_whatsapp.sql` en Supabase. Usa **una sola réplica**.
+Ver los pasos en [whatsapp/README.md](whatsapp/README.md). Antes, ejecuta en Supabase `supabase/schema_v4_whatsapp.sql`, la v7 y `supabase/schema_v8_textos.sql`, en ese orden. Usa **una sola réplica**.
 
 ## 4. Actualizaciones
 
 Cada cambio que se sube a `main` se publica con **Deploy** en cada app. Para que sea automático, activa **Auto Deploy** en la pestaña Source de cada app.
+
+Si cambian las preguntas del pedido, publica **primero el programa de extracción** y después la página: el programa entiende las respuestas de antes y las nuevas, pero uno viejo no entiende las nuevas y la ficha sale incompleta, sin avisar.
 
 ## No hacer
 

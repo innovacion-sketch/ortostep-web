@@ -590,6 +590,8 @@ body.flow-open{overflow:hidden}
 .check-card:has(input:checked){border-color:var(--teal);background:var(--teal-pale)}
 .check-card small{display:block;color:var(--ink-soft);font-weight:600;margin-top:3px}
 .check-card.alert-card{border-color:var(--warn-line);background:var(--warn-bg)}
+.aviso-medico{margin-top:14px;padding:14px 16px;border:1px solid var(--warn-line);border-radius:14px;background:var(--warn-bg);color:var(--ink);font-size:.94rem;line-height:1.5}
+.aviso-medico p{margin:6px 0 0}
 .opt-cards{display:grid;gap:12px;grid-template-columns:1fr;margin-bottom:20px}
 @media(min-width:700px){ .opt-cards{grid-template-columns:repeat(3,1fr)} }
 .opt-card{display:flex;flex-direction:column;gap:5px;background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:18px;cursor:pointer}

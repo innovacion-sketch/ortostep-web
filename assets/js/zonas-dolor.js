@@ -1,5 +1,5 @@
 /* ==========================================================
-   ORTOSTEP — forma de cada zona del mapa de dolor (pie derecho; la página refleja el izquierdo).
+   ORTOSTEP — forma de cada zona de presión o incomodidad (pie derecho; la página refleja el izquierdo).
    Van sobre los dibujos de assets/img/pies, con las mismas coordenadas (200 de ancho).
    ========================================================== */
 window.ORTOSTEP_ZONAS = {

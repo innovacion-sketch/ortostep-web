@@ -577,5 +577,18 @@ await falla('v7: apagar uno que no existe avisa', () => q(`select apagar_cortesi
 for (const [que, sql] of [['ver los códigos', 'select * from cupones'], ['crear códigos', `select crear_cortesia('HACKEADO123', 100)`], ['gastar códigos', `select usar_cupon('PASOFIRME815', null)`], ['apagar códigos', `select apagar_cortesia('PASOFIRME815')`]])
   await falla(`v7: la página (anon) no puede ${que}`, () => como('anon', () => q(sql)), 'permission denied');
 
+// --- v8: respuestas de WhatsApp que hablan de comodidad ---
+const V8 = fs.readFileSync(RAIZ + 'schema_v8_textos.sql', 'utf8');
+await ok('schema_v8_textos.sql cambia las respuestas originales, dos veces sin daño, y respeta lo editado', async () => {
+  const antes = (await q('select count(*)::int n from bot_respuestas'))[0].n;
+  await q(`update bot_respuestas set respuesta = 'Mi texto: lo ve un ortesista.' where clave = 'garantia'`); await q(`update bot_respuestas set respuesta = 'Marcas dónde te duele.' where clave = 'que_capturas'`);
+  const r1 = (await db.exec(V8)).at(-1).rows[0], r2 = (await db.exec(V8)).at(-1).rows[0];
+  for (const r of [r1, r2]) esperar(Number(r.respuestas) === antes && Number(r.por_revisar) === 2 && r.cuales.split(', ').sort().join() === 'garantia,que_capturas', JSON.stringify(r));
+  const t = Object.fromEntries((await q('select clave, pregunta, respuesta from bot_respuestas')).map((x) => [x.clave, x.pregunta + ' ' + x.respuesta]));
+  esperar(t.garantia.endsWith('Mi texto: lo ve un ortesista.'), 'pisó lo editado'); esperar(/Consulta antes a tu médico/.test(t.diabetes) && !/pie diab/i.test(t.diabetes) && /No las uses si tienes heridas/.test(t.diabetes) && /No las uses si tienes heridas/.test(t.no_medico), 'diabetes');
+  esperar(/datos\? Tus fotos, tus videos y lo que nos cuentas de tus pies solo los usamos para diseñar,/.test(t.privacidad), t.privacidad);
+  esperar(/a tu medida, para tu comodidad/.test(t.que_es) && /envío|enviamos gratis/.test(t.que_es) && /límite|número limitado de usos/.test(t.codigo_promocion) && /enviar tu pedido/.test(t.codigo_promocion), t.que_es + t.codigo_promocion);
+});
+
 console.log(`\n${pasos} correctas, ${fallos} con fallo`);
 process.exit(fallos ? 1 : 0);

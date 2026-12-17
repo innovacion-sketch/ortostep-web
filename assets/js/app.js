@@ -233,8 +233,8 @@
   });
   function priceText(p) { return money(PRODUCTS[p].price) + ' MXN · el par'; }
   function esCalzado(p) { return p === 'sandalia' || p === 'bostoniana'; }
-  var STEP_NAMES = ['Tus datos', 'Tu escaneo', 'Tus fotos', 'Tu marcha en video', 'Mapa de dolor', 'Cuestionario de salud', 'Tu actividad y tu calzado', 'Tu objetivo y envío'];
-  /* Mapa de dolor. zona = nombre general con el que trabaja el programa de extracción (worker/…/ficha.py);
+  var STEP_NAMES = ['Tus datos', 'Tu escaneo', 'Tus fotos', 'Tu marcha en video', 'Zonas de presión', 'Datos para tu comodidad', 'Tu actividad y tu calzado', 'Tu objetivo y envío'];
+  /* Zonas de presión o incomodidad (en los datos se llaman «dolor»). zona = nombre general con el que trabaja el programa de extracción (worker/…/ficha.py);
      nombre = la parte exacta, la que ven el cliente y la diseñadora. El dibujo y la forma de cada zona
      están en assets/img/pies y assets/js/zonas-dolor.js. */
   var VISTAS = [
@@ -290,7 +290,7 @@
     product: 'clasica', step: 1, maxStep: 1, files: {}, pain: {}, dolor: '', prueba: '',
     cupon: null, orderId: null, uploaded: {}, dudoso: '', sending: false, restored: false
   };
-  // S.dolor = 'si' (marca zonas), 'no' (no le duele nada) o '' (sin contestar).
+  // S.dolor = 'si' (marca zonas), 'no' (no siente ninguna) o '' (sin contestar).
   // S.maxStep = la sección más lejana a la que ha llegado: a todas esas puede regresar.
   var FILES = {};      // key -> File/Blob aceptado
   var PREVIO = {};     // key -> captura anterior, mientras se revisa la nueva
@@ -321,7 +321,7 @@
   $('photoGrid').innerHTML = PHOTOS.map(function (p) {
     return '<div class="upload-card" data-key="' + p.key + '">' +
       '<h3>' + p.title + ' <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>' +
-      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261219" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
+      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261220" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
       '<p>' + p.text + '</p>' +
       '<img class="uprev" alt="Vista previa: ' + p.label + '" />' +
       '<div class="foto-botones" data-foto="' + p.key + '"></div>' +
@@ -342,6 +342,13 @@
 
   /* ---------- Guardado del avance ---------- */
   var LS_KEY = 'ortostep-expediente-v1';
+  // Respuestas del paso 6 hasta el 17 de diciembre de 2026 → las de ahora, para quien dejó un pedido a medias.
+  var SALUD_ANTES = { 'Fascitis plantar': ['Molestia en la planta del pie', 'Molestia en el talón'], 'Espolón calcáneo': 'Molestia en el talón', 'Tendinitis': 'Molestia en el tobillo o en la pierna',
+    'Pie plano': 'Arco muy bajo', 'Pie cavo': 'Arco muy alto', 'Dolor en la parte delantera del pie': 'Incomodidad en la parte delantera del pie' };
+  function saludDeAhora(lista) {
+    var v = [].concat.apply([], lista.map(function (x) { return SALUD_ANTES[x] || x; }));
+    return qsa('input[name="salud"]', flow).map(function (el) { return el.value; }).filter(function (x) { return v.indexOf(x) > -1; });
+  }
   var idb = (function () {
     var dbp = null;
     function open() {
@@ -423,7 +430,8 @@
 
   function restore() {
     var saved = null;
-    try { saved = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch (e) {}
+    // Los avisos de cada captura se guardan ya escritos; los de antes decían «el ortesista».
+    try { saved = JSON.parse((localStorage.getItem(LS_KEY) || 'null').replace(/el ortesista l([ao]) revisará/g, 'nuestro equipo l$1 revisará')); } catch (e) {}
     if (!saved || saved.v !== 1) return Promise.resolve(false);
     miGuardado = saved.updated || 0;
     Object.keys(saved.fields || {}).forEach(function (id) { var el = $(id); if (el) el.value = saved.fields[id]; });
@@ -431,9 +439,8 @@
       var el = flow.querySelector('input[name="' + name + '"][value="' + String(saved.radios[name]).replace(/"/g, '\\"') + '"]');
       if (el) el.checked = true;
     });
-    (saved.salud || []).forEach(function (v) {
-      qsa('input[name="salud"]', flow).forEach(function (el) { if (el.value === v) el.checked = true; });
-    });
+    var salud = saludDeAhora(saved.salud || []);
+    qsa('input[name="salud"]', flow).forEach(function (el) { if (salud.indexOf(el.value) > -1) el.checked = true; });
     $('f-consent').checked = !!saved.consent;
     S.pain = {};
     Object.keys(saved.pain || {}).forEach(function (k) {
@@ -445,6 +452,8 @@
     S.dolor = saved.dolor || (saved.sinDolor ? 'no' : Object.keys(S.pain).length ? 'si' : '');
     S.prueba = PRUEBA_KEYS[saved.prueba] ? saved.prueba : saved.sinSentadilla ? 'no' : (saved.files && saved.files.sentadilla ? 'facil' : '');
     S.cupon = saved.cupon || null; S.orderId = saved.orderId || null; S.uploaded = saved.uploaded || {}; S.dudoso = saved.dudoso || '';
+    // Si no, el cambio de nombres parecería un cambio que hizo la persona.
+    if (S.dudoso) try { var h = JSON.parse(S.dudoso); h[2].salud = saludDeAhora(h[2].salud); S.dudoso = JSON.stringify(h); } catch (e) {}
     S.step = Math.min(8, Math.max(1, saved.step || 1));
     S.maxStep = Math.min(8, Math.max(S.step, saved.maxStep || 1));
     if (PRODUCTS[saved.product]) S.product = saved.product;
@@ -509,7 +518,7 @@
     precargarEjemplos();
     if (product && PRODUCTS[product]) setProduct(product);
     if (S.restored && hasProgress()) {
-      $('resumeText').textContent = 'Retomamos tu expediente donde lo dejaste (paso ' + S.step + ' de 8).';
+      $('resumeText').textContent = 'Retomamos tu pedido donde lo dejaste (paso ' + S.step + ' de 8).';
       $('resumeBanner').hidden = false;
     }
     if (S.sending) { openDialog(flow, $('sendTitle')); return; }
@@ -584,7 +593,7 @@
   var ICO_PAUSA = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>';
   var ICO_SEGUIR = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>';
   var svgGuias = {};
-  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261219'; }
+  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261220'; }
   // Da el dibujo ya leído, o null si no se pudo bajar (y lo vuelve a intentar la próxima vez).
   function svgGuia(n) {
     if (!svgGuias[n]) {
@@ -742,7 +751,7 @@
   });
 
   /* ---------- Navegación ---------- */
-  var CORTOS = ['Datos', 'Escaneo', 'Fotos', 'Marcha', 'Dolor', 'Salud', 'Actividad', 'Envío'];
+  var CORTOS = ['Datos', 'Escaneo', 'Fotos', 'Marcha', 'Presión', 'Comodidad', 'Actividad', 'Envío'];
   $('pasosLista').innerHTML = STEP_NAMES.map(function (_, i) {
     return '<li><button type="button" data-paso="' + (i + 1) + '"><span>' + (i + 1) + '</span><small aria-hidden="true">' + CORTOS[i] + '</small></button></li>';
   }).join('');
@@ -878,12 +887,12 @@
       }
     }
     if (step === 5) {
-      if (!S.dolor) errs.push('Dinos si te duele algo en los pies: «Sí, me duele» o «No me duele nada»');
-      else if (S.dolor === 'si' && !Object.keys(S.pain).length) errs.push('Marca al menos una zona de dolor, o elige «No me duele nada»');
-      else if (S.dolor === 'si') Object.keys(S.pain).forEach(function (k) { if (!piesDe(k)) errs.push('Dinos en qué pie te duele: ' + nombreDe(k)); });
+      if (!S.dolor) errs.push('Dinos si sientes presión o incomodidad en los pies: «Sí, en alguna zona» o «No, ninguna»');
+      else if (S.dolor === 'si' && !Object.keys(S.pain).length) errs.push('Marca al menos una zona del dibujo, o elige «No, ninguna»');
+      else if (S.dolor === 'si') Object.keys(S.pain).forEach(function (k) { if (!piesDe(k)) errs.push('Dinos en qué pie lo sientes: ' + nombreDe(k)); });
     }
     if (step === 6) {
-      if (!qsa('input[name="salud"]:checked', flow).length) errs.push('Marca tus condiciones de salud, o elige «Ninguna de las anteriores»');
+      if (!qsa('input[name="salud"]:checked', flow).length) errs.push('Marca cómo se sienten tus pies, o elige «Ninguna de las anteriores»');
     }
     if (step === 7) {
       var uso = checkedVal('uso');
@@ -1011,7 +1020,7 @@
       return Promise.resolve({ level: 'err', msgs: ['Ese archivo no es una foto. Elige una imagen.'] });
     }
     return analyzeImage(file).then(function (r) {
-      if (r.decodeError) return { level: 'warn', msgs: ['No pudimos revisarla en este navegador (formato HEIC o similar). La recibimos y el ortesista la revisará.'] };
+      if (r.decodeError) return { level: 'warn', msgs: ['No pudimos revisarla en este navegador (formato HEIC o similar). La recibimos y nuestro equipo la revisará.'] };
       var errs = [], warns = [];
       if (Math.min(r.w, r.h) < 600) errs.push('La resolución es muy baja (' + r.w + '×' + r.h + '). Tómala con la cámara de tu celular, no uses capturas de pantalla.');
       if (r.mean < 45) warns.push('Se ve oscura. Busca más luz, de preferencia natural.');
@@ -1042,7 +1051,7 @@
       if (r.decodeError || r.timeout) {
         if (d && d < rule.min) errs.push('Dura ' + Math.round(d) + ' s y necesitamos al menos ' + rule.min + ' s.');
         if (errs.length) return { level: 'err', msgs: errs };
-        return { level: 'warn', msgs: ['No pudimos reproducirlo en este navegador para revisarlo (algunos formatos de iPhone pasan esto). Lo recibimos y el ortesista lo revisará.'], info: mb(file.size) };
+        return { level: 'warn', msgs: ['No pudimos reproducirlo en este navegador para revisarlo (algunos formatos de iPhone pasan esto). Lo recibimos y nuestro equipo lo revisará.'], info: mb(file.size) };
       }
       // Medio segundo de margen: el archivo puede durar unas milésimas menos que el reloj de la grabadora.
       if (d && d < rule.min - (grabado ? 0.5 : 0)) errs.push('Dura ' + Math.round(d) + ' s y necesitamos al menos ' + rule.min + ' s' + (rule.min === 10 ? ' para dar la vuelta completa al pie.' : '.'));
@@ -1072,7 +1081,7 @@
       : checkVideo(file, rule, opts.duration, !!opts.duration, key).then(function (res) { return rule.pose ? checkPose(key, file, rule, res, opts.duration, turno) : res; });
     // Una captura en revisión detiene el envío, así que la revisión siempre debe terminar: si falla o se
     // atora, se recibe con aviso. Los videos con análisis de postura llevan su propio límite (checkPose).
-    var tope, sinRevisar = { level: 'warn', msgs: ['No pudimos revisarla en este celular. La recibimos y el ortesista la revisará.'], info: mb(file.size) };
+    var tope, sinRevisar = { level: 'warn', msgs: ['No pudimos revisarla en este celular. La recibimos y nuestro equipo la revisará.'], info: mb(file.size) };
     var limite = new Promise(function (r) { if (!rule.pose) tope = setTimeout(function () { r(sinRevisar); }, 40000); });
     return Promise.race([check.catch(function (e) {
       if (window.console) console.warn('Revisión no disponible:', e && e.message);
@@ -1275,7 +1284,7 @@
     var qs = cardFor(key).querySelector('.qstatus');
     qs.className = 'qstatus show busy'; qs.textContent = 'Analizando tu video para ver si sirve…';
     // Con mala señal el analizador puede no terminar de bajar. Si pasan 45 s sin avanzar, el video se acepta
-    // sin este análisis (lo revisa el ortesista) en vez de dejar a la persona esperando.
+    // sin este análisis (lo revisa el equipo) en vez de dejar a la persona esperando.
     // Solo cuentan los segundos con la página a la vista: si se va a otra aplicación, el análisis también se detiene.
     var vencio = false, quieto = 0, avisar;
     var limite = new Promise(function (_, rej) { avisar = function () { vencio = true; rej(new Error('sin avance en 45 s')); }; });
@@ -1499,13 +1508,13 @@
   $('f-talla').addEventListener('change', function () { this.dataset.auto = '0'; });
   $('useSuggest').addEventListener('click', function () { $('f-talla').value = $('tallaSuggest').dataset.talla; $('f-talla').dataset.auto = '0'; save(); });
 
-  /* ---------- Mapa de dolor ---------- */
+  /* ---------- Zonas de presión ---------- */
   var vistaDolor = 'planta', QUITADAS = {}; // QUITADAS: respuestas de una zona desmarcada, por si se toca otra vez
   function nombreDe(key) { return (S.pain[key] && S.pain[key].nombre) || ZONES[key].nombre; }
   function enPie(key, pie) { return !!(S.pain[key] && S.pain[key].pies && S.pain[key].pies[pie]); }
   function piesDe(key) { var d = enPie(key, 'der'), i = enPie(key, 'izq'); return d && i ? 'ambos' : d ? 'derecho' : i ? 'izquierdo' : ''; }
   function piesTexto(key) { var p = piesDe(key); return p === 'ambos' ? 'los dos pies' : p ? 'pie ' + p : 'falta decir en qué pie'; }
-  // Del amarillo (leve) al rojo oscuro (fuerte), como en un mapa de dolor clínico.
+  // Del amarillo (leve) al rojo oscuro (fuerte), como en un mapa de calor.
   function colorDolor(n) {
     var a = n <= 5 ? [242, 169, 59] : [226, 74, 42], b = n <= 5 ? [226, 74, 42] : [158, 14, 30], t = n <= 5 ? (n - 1) / 4 : (n - 5) / 5;
     return 'rgb(' + a.map(function (x, i) { return Math.round(x + (b[i] - x) * t); }).join(',') + ')';
@@ -1518,7 +1527,7 @@
       var z = Z[v.id] || { alto: 460, zonas: {} };
       return '<div class="dolor-vista" role="tabpanel" id="dv-' + v.id + '" aria-labelledby="dt-' + v.id + '"><div class="dolor-pies">' + v.pies.map(function (p) {
         return '<figure class="dolor-pie' + (p === 'izq' ? ' espejo' : '') + '"><figcaption>Pie ' + PIES[p] + '</figcaption><div class="dolor-lienzo">' +
-          '<img src="assets/img/pies/' + v.id + '.svg?v=20261219" width="200" height="' + z.alto + '" alt="" aria-hidden="true" draggable="false" />' +
+          '<img src="assets/img/pies/' + v.id + '.svg?v=20261220" width="200" height="' + z.alto + '" alt="" aria-hidden="true" draggable="false" />' +
           '<svg viewBox="0 0 200 ' + z.alto + '" role="group" aria-label="Zonas del pie ' + PIES[p] + '">' + Object.keys(z.zonas).map(function (k) {
             return '<path class="zona" data-zone="' + k + '" data-pie="' + p + '" tabindex="0" role="button" aria-pressed="false" aria-label="' + esc(ZONES[k].nombre) + ', pie ' + PIES[p] + '" d="' + z.zonas[k] + '"/>';
           }).join('') + '</svg></div></figure>';
@@ -1594,7 +1603,7 @@
   $('dolorLista').addEventListener('click', tocarZona);
   verVista('planta');
   // Prueba de movimiento opcional: versión fácil (1 video), completa (1 video por pierna) o
-  // «No puedo hacer esta prueba» (por edad, dolor o equilibrio). Las tarjetas de subida solo se
+  // «No puedo hacer esta prueba» (por edad, molestias o equilibrio). Las tarjetas de subida solo se
   // muestran para la versión elegida. (Con la página anterior en caché, los botones no existen y
   // nada se rompe: al subir el video queda elegida su versión.)
   function pintarPrueba() {
@@ -1617,7 +1626,7 @@
   qsa('.opcion-prueba', flow).forEach(function (o) {
     o.addEventListener('click', function () { elegirPrueba(o.getAttribute('data-prueba')); });
   });
-  // Primero se pregunta si duele algo. Con «No me duele nada» el dibujo se esconde; si ya había zonas
+  // Primero se pregunta si siente algo. Con «No, ninguna» el dibujo se esconde; si ya había zonas
   // marcadas no se borran (por si se equivocó de botón), pero no se envían.
   function pintarDolor() {
     $('painYes').setAttribute('aria-pressed', S.dolor === 'si' ? 'true' : 'false');
@@ -1642,17 +1651,17 @@
         '<h4>' + esc(nombreDe(k)) + '</h4>' +
         '<div class="field"><span class="label">¿En qué pie?</span>' + botonesPie(k) + '</div>' +
         '<div class="fgrid two" style="margin-top:12px">' +
-          '<div class="field"><label for="pd-desde-' + k + '">¿Desde cuándo te duele?</label>' +
+          '<div class="field"><label for="pd-desde-' + k + '">¿Desde cuándo lo sientes?</label>' +
             '<select id="pd-desde-' + k + '" data-pfield="desde" data-zkey="' + k + '">' +
               ['Menos de 1 mes', 'De 1 a 6 meses', 'De 6 meses a 1 año', 'Más de 1 año'].map(function (o) {
                 return '<option' + (d.desde === o ? ' selected' : '') + '>' + o + '</option>';
               }).join('') +
             '</select></div>' +
-          '<div class="field"><label for="pd-nivel-' + k + '">¿Cuánto duele? <span class="range-val" data-rval="' + k + '">' + d.nivel + '</span> / 10</label>' +
+          '<div class="field"><label for="pd-nivel-' + k + '">¿Qué tan fuerte es? <span class="range-val" data-rval="' + k + '">' + d.nivel + '</span> / 10</label>' +
             '<input id="pd-nivel-' + k + '" type="range" min="1" max="10" step="1" value="' + d.nivel + '" data-pfield="nivel" data-zkey="' + k + '" />' +
             '<div class="dolor-escala" aria-hidden="true"><span>Leve</span><span>Muy fuerte</span></div></div>' +
         '</div>' +
-        '<div class="field" style="margin-top:12px"><span class="label">¿Cuándo duele más?</span><div class="mini-chips">' + chips + '</div></div>' +
+        '<div class="field" style="margin-top:12px"><span class="label">¿Cuándo lo sientes más?</span><div class="mini-chips">' + chips + '</div></div>' +
       '</div>';
     }).join('');
     if (volver) { var el = box.querySelector(volver); if (el) el.focus({ preventScroll: true }); }
@@ -1773,6 +1782,7 @@
       (step ? '<button type="button" class="edit" data-goto="' + step + '">Editar</button>' : '') + '</li>';
   }
   function gatherHealth() { return qsa('input[name="salud"]:checked', flow).map(function (c) { return c.value; }); }
+  function saludTexto(l) { return l[0] === $('saludNinguna').value ? 'nada que señalar' : l.join(', '); }
   function countAccepted(keys) { return keys.filter(accepted).length; }
   function textoMedidas() {
     var d = medidaDe('derecho'), i = medidaDe('izquierdo');
@@ -1801,16 +1811,16 @@
     it.push(li(validate(3).length === 0, 'Fotos: ' + countAccepted(PHOTOS.map(function (x) { return x.key; })) + ' de 7', 3));
     it.push(li(validate(4).length === 0, 'Videos caminando: ' + countAccepted(['marcha', 'marcha-lateral']) + ' de 2 · Prueba de movimiento: ' + textoPrueba(), 4));
     var pz = Object.keys(S.pain).map(function (k) { return nombreDe(k) + ', ' + piesTexto(k) + ' (' + S.pain[k].nivel + '/10)'; }).join('; ');
-    it.push(li(validate(5).length === 0, 'Mapa de dolor: ' + esc(S.dolor === 'no' ? 'sin dolor' : (pz || 'sin zonas marcadas')), 5));
+    it.push(li(validate(5).length === 0, 'Zonas de presión: ' + esc(S.dolor === 'no' ? 'sin incomodidad' : (pz || 'sin zonas marcadas')), 5));
     var salud = gatherHealth();
-    it.push(li(validate(6).length === 0, 'Salud: ' + esc(salud.length ? salud.join(', ') : 'sin responder'), 6));
+    it.push(li(validate(6).length === 0, 'Datos para tu comodidad: ' + esc(salud.length ? saludTexto(salud) : 'sin responder'), 6));
     var uso = checkedVal('uso');
     it.push(li(validate(7).length === 0, 'Uso: ' + esc(uso || '—') + (!esCalzado(S.product) && val('f-calzado-tipo') ? ' · Calzado ' + esc(val('f-calzado-tipo').toLowerCase()) : '') + (checkedVal('ancho') ? ' · Ancho ' + esc(checkedVal('ancho').toLowerCase()) : ''), 7));
     $('resumenExpediente').innerHTML = it.join('');
     paintTotals();
-    $('btnEnviarText').textContent = ONLINE ? 'Enviar mi expediente y confirmar pedido' : 'Continuar para enviar por WhatsApp';
+    $('btnEnviarText').textContent = ONLINE ? 'Enviar mis datos y confirmar pedido' : 'Continuar para enviar por WhatsApp';
     $('submitNote').textContent = ONLINE
-      ? 'Subimos tu expediente completo (videos, fotos y respuestas) a nuestro sistema privado. No cierres esta página mientras se envía.'
+      ? 'Subimos todos tus datos (videos, fotos y respuestas) a nuestro sistema privado. No cierres esta página mientras se envía.'
       : 'En el siguiente paso abrimos WhatsApp con tu resumen ya escrito; ahí nos adjuntas tus videos y fotos.';
   }
   $('resumenExpediente').addEventListener('click', function (e) {
@@ -1856,7 +1866,7 @@
   }
   function buildText() {
     var d = buildDatos(), L = [];
-    L.push('EXPEDIENTE ORTOSTEP');
+    L.push('PEDIDO ORTOSTEP');
     L.push('Producto: ' + d.producto_nombre + ' (' + money(d.precio_lista) + ' MXN)' + (d.color ? ' · Color: ' + d.color : ''));
     if (d.cupon) L.push('Código de promoción: ' + d.cupon);
     L.push('');
@@ -1873,12 +1883,12 @@
       else L.push('Pie ' + lado + ': sin medición automática');
     });
     L.push('');
-    L.push('MAPA DE DOLOR');
-    if (d.dolor === 'sin dolor') L.push('Sin dolor.');
-    else d.dolor.forEach(function (z) { L.push('- ' + z.detalle + ' (' + (z.pie === 'ambos' ? 'los dos pies' : 'pie ' + z.pie) + '): ' + z.intensidad + '/10, ' + z.desde.toLowerCase() + (z.cuando.length ? ', peor ' + z.cuando.join(', ').toLowerCase() : '')); });
+    L.push('ZONAS DE PRESIÓN O INCOMODIDAD');
+    if (d.dolor === 'sin dolor') L.push('Sin incomodidad.');
+    else d.dolor.forEach(function (z) { L.push('- ' + z.detalle + ' (' + (z.pie === 'ambos' ? 'los dos pies' : 'pie ' + z.pie) + '): ' + z.intensidad + '/10, ' + z.desde.toLowerCase() + (z.cuando.length ? ', más ' + z.cuando.join(', ').toLowerCase() : '')); });
     L.push('');
-    L.push('SALUD');
-    L.push(d.salud.join(', '));
+    L.push('DATOS PARA MI COMODIDAD');
+    L.push(saludTexto(d.salud));
     if (d.salud_nota) L.push('Nota: ' + d.salud_nota);
     L.push('');
     L.push('ACTIVIDAD Y CALZADO');
@@ -1962,7 +1972,7 @@
     window.addEventListener('beforeunload', avisarSalida);
     showPanel('flowSend');
     $('sendRetry').hidden = true;
-    $('sendTitle').textContent = 'Enviando tu expediente…';
+    $('sendTitle').textContent = 'Enviando tu pedido…';
     var keys = enviables();
     var total = keys.reduce(function (s, k) { return s + FILES[k].size; }, 0) || 1, doneBytes = 0;
     function paint(extra, label) {
@@ -2011,14 +2021,14 @@
       $('doneProducto').textContent = PRODUCTS[S.product].name + (esCalzado(S.product) ? ' · ' + checkedVal('upper-color') : '');
       $('doneTotal').textContent = gratis ? '$0 MXN' + (S.cupon ? ' (código ' + S.cupon.code + ')' : '') : money(r && r.total != null ? r.total : PRODUCTS[S.product].price) + ' MXN';
       $('doneLead').textContent = gratis
-        ? 'Tu pedido quedó registrado y tu código cubre el total, así que tu plantilla ya pasa a diseño. Te escribiremos por WhatsApp en cada etapa.'
-        : 'Tu pedido quedó registrado. ' + (liga
+        ? 'Ya quedó registrado y tu código cubre el total, así que tu plantilla ya pasa a diseño. Te escribiremos por WhatsApp en cada etapa.'
+        : 'Ya quedó registrado. ' + (liga
           ? 'Puedes pagarlo ahora o después: tu plantilla entra a producción en cuanto confirmemos tu pago. Si nos avisas por WhatsApp, tu liga de pago queda guardada en el chat.'
           : 'Toca el botón para avisarnos por WhatsApp y te mandamos las opciones de pago: tu plantilla entra a producción en cuanto confirmemos tu pago.');
       if (S.cupon && S.cupon.valid && !gratis) $('doneLead').textContent += ' No pudimos aplicar tu código, así que se registró con el precio normal; si crees que es un error, escríbenos antes de pagar.';
       if (S.dudoso && S.dudoso !== huella) $('doneLead').textContent += ' Como el primer intento de envío falló y después cambiaste algo, confírmanos tus cambios por WhatsApp.';
       var wa = $('doneWa');
-      if (WA) wa.href = waLink('Hola, acabo de enviar mi expediente ORTOSTEP. Folio ' + $('doneFolio').textContent + ', a nombre de ' + val('f-nombre') + '.' + (liga ? ' Mi liga de pago: ' + liga : ''));
+      if (WA) wa.href = waLink('Hola, acabo de enviar mi pedido ORTOSTEP. Folio ' + $('doneFolio').textContent + ', a nombre de ' + val('f-nombre') + '.' + (liga ? ' Mi liga de pago: ' + liga : ''));
       else wa.style.display = 'none';
       showPanel('flowDone');
       S.done = true;
@@ -2041,7 +2051,7 @@
     var text = buildText();
     var wa = $('manualWa');
     if (WA) wa.href = waLink(text); else wa.style.display = 'none';
-    var subject = 'Expediente ORTOSTEP — ' + val('f-nombre') + ' — ' + PRODUCTS[S.product].name;
+    var subject = 'Pedido ORTOSTEP — ' + val('f-nombre') + ' — ' + PRODUCTS[S.product].name;
     var body = text.length > 6000 ? text.slice(0, 6000) + '\n…' : text;
     $('manualMail').href = 'mailto:' + EMAIL + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body + '\n\n(Adjunto mis videos y mis 9 fotos.)');
     var share = $('scanShare'); share.innerHTML = '';
@@ -2053,7 +2063,7 @@
       b.addEventListener('click', function () {
         var f = FILES[k] instanceof File ? FILES[k] : new File([FILES[k]], k + '.' + extFor(FILES[k], k), { type: FILES[k].type });
         if (navigator.canShare && navigator.canShare({ files: [f] })) {
-          navigator.share({ files: [f], title: 'Expediente ORTOSTEP', text: RULES[k].label }).catch(function () {});
+          navigator.share({ files: [f], title: 'Pedido ORTOSTEP', text: RULES[k].label }).catch(function () {});
         } else {
           var a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name;
           document.body.appendChild(a); a.click(); a.remove();
@@ -2091,7 +2101,7 @@
       showAlert(['Revisar tu código: ya se usó o venció. Escribe otro, o toca enviar de nuevo para seguir con el precio normal (' + money(PRODUCTS[S.product].price) + ' MXN)']);
     });
   });
-  // Pedido enviado: se cierra y se reinicia la página para un expediente nuevo.
+  // Pedido enviado: se cierra y se reinicia la página para un pedido nuevo.
   function terminarPedido() { closeFlow(function () { sinAncla(); location.reload(); }); }
   $('btnDoneClose').addEventListener('click', function () {
     terminarPedido();
@@ -2147,7 +2157,7 @@
   restore().then(function (had) {
     setProduct(S.product);
     if (had) paintTotals();
-    // Si la página se recargó a medio expediente (el celular la descarga al cambiar de app), se vuelve a abrir.
+    // Si la página se recargó a medio pedido (el celular la descarga al cambiar de app), se vuelve a abrir.
     var s = histEstado();
     if (s && s.fin) histSalir(sinAncla); // recargó en la pantalla de «¡Listo!»: el pedido ya se envió
     else if (s) { if (isDesktop()) flow.classList.add('is-desktop'); openFlow(S.product, true); }

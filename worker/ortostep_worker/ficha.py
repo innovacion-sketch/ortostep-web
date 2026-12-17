@@ -18,6 +18,14 @@ ZONA_TALON = "Talón"
 ZONA_ANTEPIE = "Parte delantera de la planta"
 ZONA_ARCO = "Arco"
 ZONAS_DORSALES = {"Dedos (dorso)", "Empeine", "Tobillo"}
+OTRAS_ZONAS_PLANTA = {"Dedos (planta)", ZONA_ANTEPIE, ZONA_ARCO, "Borde externo"}
+# Respuestas del paso 6 de la página: primero las de ahora (hablan de comodidad) y luego los
+# diagnósticos que se ofrecían hasta el 17 de diciembre de 2026, que siguen en los pedidos de antes.
+PLANTA = "Molestia en la planta del pie"
+TALON = {"Molestia en el talón", "Fascitis plantar", "Espolón calcáneo"}
+ANTEPIE = {"Incomodidad en la parte delantera del pie", "Dolor en la parte delantera del pie"}
+ARCO_BAJO = {"Arco muy bajo", "Pie plano"}
+ARCO_ALTO = {"Arco muy alto", "Pie cavo"}
 # La agrega __main__ cuando el pedido entra a diseño sin pago (supabase/schema_v5_diseno_automatico.sql).
 BANDERA_SIN_PAGO = {"codigo": "sin_pago", "bloquea": False,
                     "mensaje": "Este pedido entró a diseño sin estar pagado: confirma el pago antes de imprimirlo."}
@@ -131,13 +139,13 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
         bandera("diabetes", "Diabetes: revisión obligatoria (IWGDF). Confirmar sensibilidad, circulación, úlceras previas y deformidades; diseño de contacto total con capa superior suave.", True)
     max_dolor = max([int(d.get("intensidad") or 0) for d in dolor] or [0])
     if max_dolor >= b.get("dolor_maximo_igual_o_mayor", 99):
-        bandera("dolor_intenso", f"Dolor de {max_dolor}/10: valorar si requiere atención médica antes de la plantilla.", True)
+        bandera("dolor_intenso", f"Dolor o incomodidad de {max_dolor}/10: valorar si requiere atención médica antes de la plantilla.", True)
     if edad and edad < b.get("edad_menor_a", 0):
         bandera("menor", f"Paciente de {int(edad)} años: diseño pediátrico a criterio del ortesista.", True)
     if b.get("cirugia_previa") and any(c.startswith("Cirugías") for c in salud):
         bandera("cirugia", "Cirugías o lesiones previas: revisar la nota del cliente.", True)
     if b.get("dolor_dorsal_o_tobillo") and ZONAS_DORSALES & set(zonas):
-        bandera("dolor_dorsal", "Dolor en dorso, empeine o tobillo: una plantilla puede no resolverlo; revisar.", True)
+        bandera("dolor_dorsal", "Dolor o incomodidad en dorso, empeine o tobillo: una plantilla puede no resolverlo; revisar.", True)
     if b.get("medicion_faltante_o_baja_confianza"):
         for lado, p in pies.items():
             if p["fuente"] != "foto_sobre_hoja" or p.get("confianza") == "baja":
@@ -158,6 +166,8 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
                 bandera(f"talla_larga_{lado}", f"Talla {talla_cm:g} contra pie {lado} de {p['largo_mm']} mm (diferencia {dif:.0f} mm): la talla parece grande para el pie. Confirmar talla o medición.", True)
     if "Juanetes" in salud:
         bandera("juanetes", "Juanetes: considerar alivio bajo la 1.ª cabeza metatarsal y calzado con espacio; las revisiones favorecen separadores de dedos.", False)
+    if "Molestia en el tobillo o en la pierna" in salud:
+        bandera("tobillo_pierna", "Molestia en el tobillo o en la pierna: preguntar en qué parte y desde cuándo (Aquiles, tibial posterior, peroneos) para decidir talonera o soporte.", False)
     if "Tendinitis" in salud:
         bandera("tendinitis", "Tendinitis: confirmar cuál tendón (Aquiles, tibial posterior, peroneos) para decidir talonera o soporte.", False)
 
@@ -205,10 +215,14 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
         bandera("asimetria_marcha", f"Asimetría de tiempo de paso de {lat['asimetria_tiempo_paso_pct']} % (vista lateral): revisar video.", False)
 
     # ---------- diseño sugerido por pie ----------
-    dolor_talon = ZONA_TALON in zonas or "Fascitis plantar" in salud or "Espolón calcáneo" in salud
-    dolor_antepie = ZONA_ANTEPIE in zonas or "Dolor en la parte delantera del pie" in salud
-    plano = "Pie plano" in salud or arco == "Bajo o plano"
-    cavo = "Pie cavo" in salud or arco == "Alto"
+    marco = set(salud)
+    # «Molestia en la planta» no dice en qué parte. Si el dibujo señala otra zona de la planta, o marcó
+    # también la parte delantera, eso manda; si no, se trata como talón, igual que «Fascitis plantar».
+    planta_talon = PLANTA in marco and not OTRAS_ZONAS_PLANTA & set(zonas) and not ANTEPIE & marco
+    dolor_talon = ZONA_TALON in zonas or bool(TALON & marco) or planta_talon
+    dolor_antepie = ZONA_ANTEPIE in zonas or bool(ANTEPIE & marco)
+    plano = bool(ARCO_BAJO & marco) or arco == "Bajo o plano"
+    cavo = bool(ARCO_ALTO & marco) or arco == "Alto"
     diabetes = "Diabetes" in salud
 
     por_pie = {}
@@ -270,9 +284,9 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
     if cavo:
         justif.append("Arco alto o pie cavo: arco relleno y soporte lateral; más amortiguación.")
     if dolor_talon:
-        justif.append("Dolor de talón, fascitis o espolón: copa de talón más profunda y zona de talón más suave. Nota: la guía JOSPT 2023 no recomienda la plantilla como tratamiento aislado de la fascitis.")
+        justif.append("Molestia en el talón o en la planta: copa de talón más profunda y zona de talón más suave. Nota: si ya le diagnosticaron fascitis, la guía JOSPT 2023 no recomienda la plantilla como tratamiento aislado.")
     if dolor_antepie and not diabetes:
-        justif.append("Dolor en antepié: almohadilla metatarsal unos 8 mm antes de la línea de cabezas metatarsales.")
+        justif.append("Incomodidad en el antepié: almohadilla metatarsal unos 8 mm antes de la línea de cabezas metatarsales.")
     if any(v is not None and v > reglas["umbral_fppa_valgo_grados"] for v in fppa.values()):
         justif.append(f"FPPA de rodilla mayor a {reglas['umbral_fppa_valgo_grados']}° en la sentadilla: poste medial leve (tamizaje 2D).")
     if diabetes:

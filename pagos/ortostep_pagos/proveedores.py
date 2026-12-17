@@ -188,7 +188,11 @@ class MercadoPago:
         nombre = str(metodo.get("id") or "")
         if int(metodo.get("installments") or 1) > 1:
             nombre += f" a {metodo['installments']} meses"
-        ficha = html.unescape(str(metodo.get("ticket_url") or ""))
+        ficha = re.sub(r"^http://", "https://", html.unescape(str(metodo.get("ticket_url") or "")))
+        if nuevo == "pendiente" and not liga_valida(ficha, cls.SITIOS):
+            # Solo nombres de campos y el sitio: sirve para saber por qué el cliente no puede volver a ver su ficha.
+            log.info("mercadopago: %s en espera sin liga de ficha (campos: %s; sitio: %s)", str(d.get("id"))[:40],
+                     ", ".join(sorted(str(k) for k, x in metodo.items() if x))[:200] or "ninguno", "/".join(ficha.split("/")[:3])[:80] or "ninguno")
         return Estado(nuevo, folio=d.get("external_reference"), moneda=moneda, total=_dinero(d.get("total_amount")),
                       pagado=pagado, metodo=nombre or None, detalle=detalle or None, ficha=ficha if liga_valida(ficha, cls.SITIOS) else None)
 

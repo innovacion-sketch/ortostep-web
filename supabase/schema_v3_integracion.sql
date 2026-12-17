@@ -2,7 +2,7 @@
 -- ORTOSTEP — v3: integración con el sistema de diseño de plantillas
 -- Ejecuta este archivo en Supabase → SQL Editor → New query → Run
 -- (después de schema.sql). Incluye todo lo de schema_v2_disenos.sql.
--- Es seguro ejecutarlo más de una vez: cada ejecución deja la versión vigente.
+-- Es seguro ejecutarlo más de una vez, pero después ejecuta otra vez la v5, la v6 y la v7: esta repone funciones viejas.
 --
 -- Flujo (decisiones del usuario, 2026-11-24):
 --   1. El programa de extracción deja la ficha:      disenos.estado = 'ficha_lista'

@@ -1,7 +1,7 @@
 -- ==========================================================
 -- ORTOSTEP — base de datos en Supabase
 -- Ejecuta este archivo completo en: Supabase → SQL Editor → New query → Run
--- Es seguro ejecutarlo más de una vez.
+-- Es seguro ejecutarlo más de una vez. Si ya tienes la v7 (códigos de cortesía), ejecútala otra vez después.
 -- ==========================================================
 
 -- 1) Pedidos ------------------------------------------------

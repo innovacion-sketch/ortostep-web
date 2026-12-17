@@ -521,5 +521,61 @@ for (const [que, sql] of [['ver pagos', 'select * from pagos'], ['ver el panel d
   ['marcar un pago', `select pago_aplicar('ORD-A1', 'pagado')`], ['abrir un cobro', `select pago_abrir('${ids.a}', 'paypal', true)`], ['ver un pedido', `select pago_ver('${ids.a}', true)`]])
   await falla(`la página (anon) no puede ${que}`, () => como('anon', () => q(sql)), 'permission denied');
 
+// --- v7: códigos de cortesía ---
+const V7 = fs.readFileSync(RAIZ + 'schema_v7_cortesia.sql', 'utf8');
+const sirve = async (c) => (await como('anon', () => q('select validar_cupon($1) v', [c])))[0].v;
+const cortesia = async (palabra = null, usos = 1, dias = null) => (await q(`select crear_cortesia($1, $2, $3, 'prueba') r`, [palabra, usos, dias]))[0].r;
+const con = async (codigo, id = crypto.randomUUID()) => (await como('anon', () => q(`select crear_pedido($1, 'bostoniana', $2::jsonb, '{}'::jsonb, $3) r`, [id, datos('CORTESIA'), codigo])))[0].r;
+const cupon = async (c) => (await q('select * from cupones where codigo = $1', [c]))[0];
+await q(`insert into cupones (codigo, nota) values ('VIEJO-SIN-USAR', 'x'), ('Corazón-22', 'x')`);
+await ok('schema_v7_cortesia.sql se ejecuta dos veces y respeta los códigos que ya había', async () => {
+  await db.exec(V7); await db.exec(V7);
+  esperar(!(await sirve('ORTO-PRUEBA')), 'revivió uno usado'); esperar(await sirve('VIEJO-SIN-USAR') && await sirve('corazón-22') && await sirve('CORAZON-22'), 'perdió uno sin usar');
+  esperar((await con('viejo-sin-usar')).gratis && !(await sirve('VIEJO-SIN-USAR')), 'ya no es de un solo uso');
+  esperar(!/un solo uso/.test((await q(`select respuesta r from bot_respuestas where clave = 'codigo_promocion'`))[0].r), 'el WhatsApp dice otra cosa');
+});
+await ok('v7: un código sirve justo las veces que se pidió, y el pedido queda en $0', async () => {
+  esperar((await cortesia('Pie Contentó 472', 2)) === 'PIECONTENTO472: sirve para 2 pedidos, sin fecha de vencimiento', 'texto');
+  const a = await con(' pie contento 472. '), p = (await q('select gratis, total_mxn, cupon from pedidos where folio = $1', [a.folio]))[0];
+  esperar(a.gratis && a.total === 0 && p.gratis && p.total_mxn === 0 && p.cupon === 'PIECONTENTO472', JSON.stringify([a, p]));
+  esperar(await sirve('*piecontento472*'), 'se gastó antes'); esperar((await con('PIE\u200bCONTENTÓ472')).gratis, 'segundo uso');
+  const c = await con('PIECONTENTO472'); esperar(!c.gratis && c.total === 2858 && !(await sirve('PIECONTENTO472')), 'tercer uso: ' + JSON.stringify(c));
+});
+await ok('v7: reintentar no gasta otro uso; el código agregado al reintentar sí se aplica, salvo que haya un cobro en camino', async () => {
+  await cortesia('PASOFIRME815', 3); const id = crypto.randomUUID(); await con('PASOFIRME815', id); esperar((await con('PASOFIRME815', id)).gratis, 'reintento');
+  esperar((await cupon('PASOFIRME815')).usos === 1, 'gastó dos');
+  const sin = crypto.randomUUID(), f = (await con(null, sin)).folio, r = await con('PASOFIRME815', sin); esperar(r.gratis && r.total === 0 && r.folio === f && (await cupon('PASOFIRME815')).usos === 2, JSON.stringify(r));
+  const c = await cobrado('CORTE', 'ORD-CORTE'); esperar(!(await con('PASOFIRME815', c.id)).gratis && (await cupon('PASOFIRME815')).usos === 2, 'con una liga abierta');
+  const k = crypto.randomUUID(); await con(null, k); await q(`update pedidos set pagado = true where id = $1`, [k]); esperar(!(await con('PASOFIRME815', k)).gratis, 'ya pagado');
+});
+await ok('v7: vence al terminar el día en México; apagado no sirve; inventar uno sí', async () => {
+  esperar(/^LUNAAZUL907: sirve para 5 pedidos, hasta el \d\d\/\d\d\/\d{4}$/.test(await cortesia('LUNAAZUL907', 5, 3)), 'texto');
+  esperar((await q(`select to_char(vence at time zone 'America/Mexico_City', 'HH24:MI') h, (vence at time zone 'America/Mexico_City')::date - (now() at time zone 'America/Mexico_City')::date d from cupones where codigo = 'LUNAAZUL907'`))
+    .every((x) => x.h === '00:00' && x.d === 4), 'hora'); esperar(await sirve('LUNAAZUL907'), 'vigente');
+  await q(`update cupones set vence = now() - interval '1 minute' where codigo = 'LUNAAZUL907'`); esperar(!(await sirve('LUNAAZUL907')) && !(await con('LUNAAZUL907')).gratis, 'vencido');
+  await cortesia('SOLVERDE604', 5); esperar((await q(`select apagar_cortesia('Sol Verde 604') r`))[0].r === 'SOLVERDE604: apagado' && !(await sirve('SOLVERDE604')) && !(await con('SOLVERDE604')).gratis, 'apagado');
+  const r = await cortesia(); esperar(/^ORTO[0-9A-F]{8}: sirve para 1 pedido, sin/.test(r) && await sirve(r.split(':')[0]), r);
+  for (const x of [null, '', '  ', '...', 'NOEXISTE']) esperar(!(await sirve(x)) && !(await con(x)).gratis, 'aceptó ' + x);
+});
+await ok('v7: una sola palabra, sin números, la redimen muchas personas', async () => {
+  esperar((await cortesia('Unicornio', 100)) === 'UNICORNIO: sirve para 100 pedidos, sin fecha de vencimiento', 'texto');
+  for (const x of ['unicornio', 'Unicornio ', 'UNICORNIO', 'uni cornio', 'Únicornio.']) { const r = await con(x); esperar(r.gratis && r.total === 0, x); }
+  esperar((await cupon('UNICORNIO')).usos === 5 && await sirve('unicornio'), 'usos');
+});
+await ok('v7: editar la tabla a mano da lo que se espera, y sobrevive a ejecutar otra vez la v4', async () => {
+  await q(`insert into cupones (codigo) values ('a mano 22')`); esperar(await sirve('A MANO 22') && (await con('amano22')).gratis && !(await sirve('AMANO22')), 'agregado a mano');
+  await q(`update cupones set usos_max = 3 where codigo = 'AMANO22'`); esperar(await sirve('AMANO22') && (await cupon('AMANO22')).usos === 1, 'más usos');
+  await q(`update cupones set usado = true where codigo = 'AMANO22'`); esperar(!(await sirve('AMANO22')), 'marcado como agotado');
+  await q(`update cupones set usado = false where codigo = 'AMANO22'`); esperar(await sirve('AMANO22') && (await cupon('AMANO22')).usos === 0, 'reactivado');
+  await db.exec(fs.readFileSync(RAIZ + 'schema_v4_whatsapp.sql', 'utf8')); esperar((await con('AMANO22')).gratis && (await con('AMANO22')).gratis, 'con la v4 encima');
+  await db.exec(V7); const c = await cupon('AMANO22'); esperar(c.usos === 2 && !c.usado && (await con('AMANO22')).gratis && !(await sirve('AMANO22')), JSON.stringify(c));
+});
+for (const [x, por] of [['PIE', '4 a 40'], ['123456789', '4 a 40'], ['cortesía 2026', 'adivinar'], ['ortostep-gratis', 'adivinar'], ['2026CORTESIAS', 'adivinar'], ['TUPALABRA', 'adivinar'], ['PASOFIRME815', 'ya existe']])
+  await falla(`v7: no deja crear «${x}»`, () => cortesia(x), por);
+await falla('v7: no deja cero usos', () => cortesia('OTRAPALABRA', 0), '1 a 1000'); await falla('v7: no deja cero días', () => cortesia('OTRAPALABRA', 1, 0), '1 a 3650');
+await falla('v7: apagar uno que no existe avisa', () => q(`select apagar_cortesia('NOEXISTE')`), 'No existe el código');
+for (const [que, sql] of [['ver los códigos', 'select * from cupones'], ['crear códigos', `select crear_cortesia('HACKEADO123', 100)`], ['gastar códigos', `select usar_cupon('PASOFIRME815', null)`], ['apagar códigos', `select apagar_cortesia('PASOFIRME815')`]])
+  await falla(`v7: la página (anon) no puede ${que}`, () => como('anon', () => q(sql)), 'permission denied');
+
 console.log(`\n${pasos} correctas, ${fallos} con fallo`);
 process.exit(fallos ? 1 : 0);

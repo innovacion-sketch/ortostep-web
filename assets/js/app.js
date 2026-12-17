@@ -321,7 +321,7 @@
   $('photoGrid').innerHTML = PHOTOS.map(function (p) {
     return '<div class="upload-card" data-key="' + p.key + '">' +
       '<h3>' + p.title + ' <span class="ucheck" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span></h3>' +
-      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261218" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
+      '<img class="guia-img' + (p.espejo ? ' espejo' : '') + '" src="assets/img/guias/' + p.guia + '.svg?v=20261219" width="240" height="150" loading="lazy" alt="" aria-hidden="true" />' +
       '<p>' + p.text + '</p>' +
       '<img class="uprev" alt="Vista previa: ' + p.label + '" />' +
       '<div class="foto-botones" data-foto="' + p.key + '"></div>' +
@@ -584,7 +584,7 @@
   var ICO_PAUSA = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>';
   var ICO_SEGUIR = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>';
   var svgGuias = {};
-  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261218'; }
+  function guiaUrl(n) { return 'assets/img/guias/' + n + '.svg?v=20261219'; }
   // Da el dibujo ya leído, o null si no se pudo bajar (y lo vuelve a intentar la próxima vez).
   function svgGuia(n) {
     if (!svgGuias[n]) {
@@ -895,6 +895,7 @@
     }
     return errs;
   }
+  var avisoCodigo = false;
   function validateFinal() {
     var errs = [];
     if (esCalzado(S.product) && !checkedVal('upper-color')) errs.push('El color de tu ' + PRODUCTS[S.product].name.toLowerCase() + ' (arriba, junto al producto)');
@@ -904,6 +905,9 @@
     if (!/^\d{5}$/.test(val('f-dir-cp'))) errs.push('Tu código postal (5 dígitos)');
     if (!val('f-dir-ciudad')) errs.push('Tu ciudad o municipio');
     if (!val('f-dir-estado')) errs.push('Tu estado');
+    // Un código escrito sin aplicar no cuenta: se enviaría con el precio normal sin que la persona lo note.
+    avisoCodigo = $('btnCupon').disabled || codigoEscrito() !== (S.cupon ? S.cupon.code : '');
+    if (avisoCodigo) errs.push($('btnCupon').disabled ? 'Esperar un momento: estamos revisando tu código' : 'Tocar «Aplicar» junto a tu código, o borrarlo si no lo vas a usar');
     if (!$('f-consent').checked) errs.push('Aceptar el aviso de privacidad y los términos');
     [1, 2, 3, 4, 5, 6, 7].forEach(function (n) {
       validate(n).forEach(function (e) { errs.push({ texto: e, paso: n }); });
@@ -1514,7 +1518,7 @@
       var z = Z[v.id] || { alto: 460, zonas: {} };
       return '<div class="dolor-vista" role="tabpanel" id="dv-' + v.id + '" aria-labelledby="dt-' + v.id + '"><div class="dolor-pies">' + v.pies.map(function (p) {
         return '<figure class="dolor-pie' + (p === 'izq' ? ' espejo' : '') + '"><figcaption>Pie ' + PIES[p] + '</figcaption><div class="dolor-lienzo">' +
-          '<img src="assets/img/pies/' + v.id + '.svg?v=20261218" width="200" height="' + z.alto + '" alt="" aria-hidden="true" draggable="false" />' +
+          '<img src="assets/img/pies/' + v.id + '.svg?v=20261219" width="200" height="' + z.alto + '" alt="" aria-hidden="true" draggable="false" />' +
           '<svg viewBox="0 0 200 ' + z.alto + '" role="group" aria-label="Zonas del pie ' + PIES[p] + '">' + Object.keys(z.zonas).map(function (k) {
             return '<path class="zona" data-zone="' + k + '" data-pie="' + p + '" tabindex="0" role="button" aria-pressed="false" aria-label="' + esc(ZONES[k].nombre) + ', pie ' + PIES[p] + '" d="' + z.zonas[k] + '"/>';
           }).join('') + '</svg></div></figure>';
@@ -1719,8 +1723,8 @@
     var msg = $('cuponMsg'), c = S.cupon;
     msg.className = 'cupon-msg';
     if (!c) { msg.textContent = ''; }
-    else if (c.valid === true) { msg.classList.add('ok'); msg.textContent = 'Código válido: tu pedido sale gratis. Se aplica al confirmar.'; }
-    else if (c.valid === false) { msg.classList.add('err'); msg.textContent = 'Ese código no es válido o ya se usó. Revísalo e inténtalo de nuevo.'; }
+    else if (c.valid === true) { msg.classList.add('ok'); msg.textContent = 'Código válido: tu pedido es de cortesía y no tienes que pagar nada. Se aplica al enviarlo.'; }
+    else if (c.valid === false) { msg.classList.add('err'); msg.textContent = 'Ese código no es válido, ya se usó o venció. Revísalo e inténtalo de nuevo.'; }
     else { msg.classList.add('ok'); msg.textContent = 'Anotamos tu código ' + c.code + '. Lo validamos al confirmar tu pedido por WhatsApp.'; }
     paintTotals();
   }
@@ -1737,16 +1741,25 @@
           ? 'Al enviar tu pedido puedes pagar en línea o por transferencia.'
           : 'Al enviar tu pedido, avísanos por WhatsApp con tu folio y te mandamos las opciones de pago.');
   }
+  // Igual que codigo_limpio() en la base: no importan espacios, acentos, el punto que pone el teclado ni los asteriscos de WhatsApp.
+  function codigoEscrito() { return val('f-cupon').toUpperCase().normalize('NFD').replace(/N\u0303/g, 'Ñ').replace(/[^A-Z0-9Ñ-]/g, ''); }
+  $('f-cupon').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('btnCupon').click(); } });
+  // Si lo cambia o lo borra después de aplicarlo, el total vuelve al precio normal hasta que aplique el nuevo.
+  $('f-cupon').addEventListener('input', function () { if (S.cupon && codigoEscrito() !== S.cupon.code) { S.cupon = null; paintCupon(); save(); } });
   $('btnCupon').addEventListener('click', function () {
-    var code = val('f-cupon').toUpperCase().replace(/\s+/g, '');
+    var code = codigoEscrito();
     var btn = this;
     if (!code) { S.cupon = null; paintCupon(); return; }
     if (!ONLINE) { S.cupon = { code: code, valid: null }; paintCupon(); save(); return; }
     btn.disabled = true; btn.textContent = 'Revisando…';
     rpc('validar_cupon', { p_codigo: code }).then(function (ok) {
+      if (codigoEscrito() !== code) return; // lo cambió mientras se revisaba
       S.cupon = { code: code, valid: ok === true };
       paintCupon(); save();
+      if (avisoCodigo) { avisoCodigo = false; hideAlert(); }
     }).catch(function () {
+      if (codigoEscrito() !== code) return;
+      if (S.cupon) { paintCupon(); return; } // ya lo habíamos revisado; al enviar se revisa otra vez
       var msg = $('cuponMsg'); msg.className = 'cupon-msg err';
       msg.textContent = 'No pudimos revisar el código en este momento. Revisa tu conexión e inténtalo de nuevo.';
     }).then(function () { btn.disabled = false; btn.textContent = 'Aplicar'; });
@@ -2002,7 +2015,7 @@
         : 'Tu pedido quedó registrado. ' + (liga
           ? 'Puedes pagarlo ahora o después: tu plantilla entra a producción en cuanto confirmemos tu pago. Si nos avisas por WhatsApp, tu liga de pago queda guardada en el chat.'
           : 'Toca el botón para avisarnos por WhatsApp y te mandamos las opciones de pago: tu plantilla entra a producción en cuanto confirmemos tu pago.');
-      if (S.cupon && S.cupon.valid && !gratis) $('doneLead').textContent += ' Tu código ya no estaba disponible, así que se registró con el precio normal; si crees que es un error, escríbenos.';
+      if (S.cupon && S.cupon.valid && !gratis) $('doneLead').textContent += ' No pudimos aplicar tu código, así que se registró con el precio normal; si crees que es un error, escríbenos antes de pagar.';
       if (S.dudoso && S.dudoso !== huella) $('doneLead').textContent += ' Como el primer intento de envío falló y después cambiaste algo, confírmanos tus cambios por WhatsApp.';
       var wa = $('doneWa');
       if (WA) wa.href = waLink('Hola, acabo de enviar mi expediente ORTOSTEP. Folio ' + $('doneFolio').textContent + ', a nombre de ' + val('f-nombre') + '.' + (liga ? ' Mi liga de pago: ' + liga : ''));
@@ -2064,7 +2077,19 @@
     var errs = validateFinal();
     if (errs.length) { showAlert(errs); return; }
     hideAlert();
-    if (ONLINE) submitOnline(); else submitManual();
+    if (!ONLINE) { submitManual(); return; }
+    // El código pudo vencer o agotarse desde que lo aplicó: se revisa otra vez, para no registrar a precio normal un pedido que
+    // aceptó en $0. Si un envío anterior quedó en duda no se pregunta, porque ese envío pudo gastarlo ya.
+    if (!(S.cupon && S.cupon.valid) || S.dudoso) { submitOnline(); return; }
+    var btn = this, rotulo = $('btnEnviarText').textContent, code = S.cupon.code;
+    btn.disabled = true; $('btnEnviarText').textContent = 'Revisando tu código…';
+    rpc('validar_cupon', { p_codigo: code }).then(function (ok) { return ok === true; }, function () { return true; }).then(function (sirve) {
+      btn.disabled = false; $('btnEnviarText').textContent = rotulo;
+      if (flow.hidden || S.step !== 8 || codigoEscrito() !== code) return; // se movió mientras se revisaba
+      if (sirve) { submitOnline(); return; }
+      S.cupon = { code: code, valid: false }; paintCupon(); save();
+      showAlert(['Revisar tu código: ya se usó o venció. Escribe otro, o toca enviar de nuevo para seguir con el precio normal (' + money(PRODUCTS[S.product].price) + ' MXN)']);
+    });
   });
   // Pedido enviado: se cierra y se reinicia la página para un expediente nuevo.
   function terminarPedido() { closeFlow(function () { sinAncla(); location.reload(); }); }

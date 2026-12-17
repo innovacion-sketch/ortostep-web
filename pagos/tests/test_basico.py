@@ -99,6 +99,11 @@ def test_estados_mercadopago():
     assert MercadoPago.leer(z).ficha == "https://www.mercadopago.com.mx/payments/1/ticket?caller_id=01&hash=f0"
     z["transactions"]["payments"][0]["payment_method"]["ticket_url"] = "https://malo.mx/x"
     assert MercadoPago.leer(z).ficha is None
+    z["transactions"]["payments"][0]["payment_method"]["ticket_url"] = "http://www.mercadopago.com.mx/payments/1/ticket"
+    assert MercadoPago.leer(z).ficha == "https://www.mercadopago.com.mx/payments/1/ticket"
+    z["transactions"]["payments"][0]["payment_method"] = {"id": "oxxo"}        # en la prueba del 17-dic-2026 no llegó la liga
+    x = MercadoPago.leer(z)
+    assert (x.estado, x.metodo, x.ficha) == ("pendiente", "oxxo", None)
     assert MercadoPago.leer(orden_mp("processed", "accredited", currency=None)).moneda is None
     try:
         MercadoPago.leer({"status": "marciano"})
@@ -218,6 +223,10 @@ def test_pagina():
             "pendiente": {"proveedor": "mercadopago", "liga": 'https://www.mercadopago.com.mx/?a=1&b="'}}
     assert "Ver mi ficha" in g.pedido(UUID, pend) and "&amp;b=&quot;" in g.pedido(UUID, pend)
     assert "Quiero pagar de otra forma" in g.pedido(UUID, pend)
+    # La liga con la que se abrió el cobro ya no abre después de sacar la ficha: no se le ofrece.
+    sin = g.pedido(UUID, {**pend, "pendiente": {"proveedor": "mercadopago", "liga": "https://www.mercadopago.com.mx/checkout/v1/redirect?order_id=1"}})
+    assert "Ver mi ficha" not in sin and "/checkout/" not in sin and "al correo que escribiste" in sin
+    assert "Sacar otra ficha" in sin and sin.count("<form") == 2
     pp = g.pedido(UUID, {**pend, "pendiente": {"proveedor": "paypal", "liga": None}})
     assert "PayPal está revisando" in pp and "<button" not in pp and "otra forma" not in pp                  # ese pago ya se hizo
     de_mp = g.pedido(UUID, {**v, "ultimos": {"mercadopago": "fallido"}}, 1, "mercadopago")

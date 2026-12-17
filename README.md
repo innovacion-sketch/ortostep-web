@@ -34,7 +34,7 @@ La página tiene dos modos, según `assets/js/config.js`:
 |---|---|---|
 | Respuestas del cliente | Se guardan en la tabla `pedidos` | Se abren en WhatsApp ya escritas |
 | Videos y fotos | Se suben a un almacenamiento privado | El cliente los adjunta en el chat |
-| Códigos de promoción | Se validan en el servidor, son de un solo uso | Se anotan y los validas tú a mano |
+| Códigos de cortesía | Se validan en el servidor, con límite de usos y vencimiento | Se anotan y los validas tú a mano |
 | Folio | Automático (`OS-AAMMDD-XXXXX`) | Lo das tú por WhatsApp |
 
 En ningún modo los códigos aparecen en el código de la página.
@@ -48,7 +48,7 @@ En ningún modo los códigos aparecen en el código de la página.
    - La clave **anon public** (o **publishable**) → `supabaseAnonKey`
 4. Pégalas en `assets/js/config.js`. Esa clave es pública por diseño; lo que protege tus datos es `schema.sql`, que impide leer, listar o borrar desde la página.
 5. Para ver pedidos: **Table Editor → pedidos**. Los videos y fotos están en **Storage → expedientes → (id del pedido)**.
-6. Para crear códigos: **Table Editor → cupones → Insert row** (o el SQL que viene al final de `schema.sql`).
+6. Para crear códigos de cortesía (el pedido queda en $0 y no pide pago), ejecuta `supabase/schema_v7_cortesia.sql` una vez y luego, en el SQL Editor: `select crear_cortesia('TUPALABRA', 100, null, 'general');` (la misma palabra para todos, hasta 100 pedidos, sin vencimiento). Para apagarla: `select apagar_cortesia('TUPALABRA');`. Si vuelves a ejecutar `schema.sql`, la v3 o la v4, ejecuta otra vez la v7.
 
 > **Límite de tamaño:** en el plan gratis cada archivo puede pesar hasta 50 MB. Los videos se graban dentro de la página y pesan unos 10 a 15 MB. Solo si el navegador no deja grabar ahí se usa la cámara del celular, y un video en 4K puede pasarse: la página avisa y pide repetirlo. Si necesitas más, sube de plan y cambia `maxUploadMB` en `config.js` y `file_size_limit` en Storage.
 

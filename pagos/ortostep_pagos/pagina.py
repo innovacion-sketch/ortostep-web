@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from html import escape
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .config import Config
 from .proveedores import NOMBRES
@@ -128,9 +128,19 @@ class Pagina:
             texto = ("Si elegiste pagar en efectivo, ve a la tienda con tu ficha antes de que venza. "
                      "Cuando se acredite, aquí lo verás como pagado." if ficha else
                      "PayPal está revisando tu pago. Cuando lo apruebe, aquí lo verás como pagado.")
-            ver = (f'<a class="btn sec" href="{escape(p["liga"])}" rel="noopener noreferrer">Ver mi ficha o mi pago</a>' if ficha and p.get("liga") else "")
+            # Sin la dirección de la ficha, la base da la liga con la que se abrió el cobro. Esa ya no sirve: al terminar, Mercado Pago
+            # contesta «No se puede continuar con este pago».
+            directa = bool(p.get("liga")) and not urlsplit(p["liga"]).path.startswith("/checkout/")
+            if ficha and directa:
+                ver = f'<a class="btn sec" href="{escape(p["liga"])}" rel="noopener noreferrer">Ver mi ficha o mi pago</a>'
+            elif ficha:
+                ver = ("<p>¿Perdiste tu ficha? Mercado Pago también la manda al correo que escribiste al pagar. "
+                       "Si no te llegó, saca otra aquí abajo y tira la anterior.</p>")
+            else:
+                ver = ""
             # Una ficha de OXXO se puede abandonar; un pago que PayPal está revisando ya se hizo.
-            otra = ('<details><summary>Quiero pagar de otra forma</summary><p>Hazlo solo si no vas a terminar el pago anterior, '
+            otra = (f'<details><summary>{"Quiero pagar de otra forma" if directa else "Sacar otra ficha o pagar de otra forma"}</summary>'
+                    '<p>Hazlo solo si no vas a terminar el pago anterior, '
                     f'para que no pagues dos veces.</p>{self._botones(pedido, folio)}</details>' if ficha else "")
             return self._hoja("Tu pago está en proceso", f'<h1>Tu pago está en proceso</h1>{mensaje}<p>{texto}</p>{self._datos(v)}{ver}{otra}', refrescar)
         sitios = " o de ".join({"mercadopago": "Mercado Pago", "paypal": "PayPal"}[p] for p in self.proveedores)

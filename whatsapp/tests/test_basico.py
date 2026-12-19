@@ -9,7 +9,7 @@ from twilio.request_validator import RequestValidator  # noqa: E402
 
 from ortostep_whatsapp.agente import armar_mensajes, limpiar_para_whatsapp, partir  # noqa: E402
 from ortostep_whatsapp.config import Config, normalizar_telefono  # noqa: E402
-from ortostep_whatsapp.conocimiento import ETAPAS, armar_sistema, claves_desconocidas, rellenar  # noqa: E402
+from ortostep_whatsapp.conocimiento import ETAPAS, armar_sistema, claves_desconocidas, normalizar_atajo, rellenar  # noqa: E402
 from ortostep_whatsapp.servicio import Turnos  # noqa: E402
 from ortostep_whatsapp.twilio_canal import firma_valida, leer_entrante  # noqa: E402
 
@@ -68,6 +68,15 @@ def test_datos():
     s = armar_sistema(a, [{"tema": "Entrega", "pregunta": "¿Cuánto tarda?", "respuesta": "{tiempo_envio}"}])
     assert "Plantilla Clásica, el par: $1,798 MXN" in s and "R: 2 a 5 días hábiles" in s and "Formas de pago: (sin definir)" in s
     assert set(ETAPAS) == {"esperando_pago", "por_entrar_a_diseno", "en_diseno", "diseno_terminado", "en_fabricacion", "enviado", "entregado", "cancelado", "revision"}
+
+
+def test_atajo():
+    assert normalizar_atajo("saludo") == "saludo" and normalizar_atajo("  /Saludo ") == "saludo"
+    assert normalizar_atajo("/ Pago  rapido") == "pago-rapido" and normalizar_atajo("envio_gratis-2") == "envio_gratis-2"
+    assert normalizar_atajo("PRECIOS\t2026") == "precios-2026" and normalizar_atajo("7dias") == "7dias"
+    assert normalizar_atajo("a" * 30) == "a" * 30
+    for malo in ("", "   ", "/", "//saludo", "envío", "Ñandú", "-saludo", "_x", "hola!", "a" * 31, "{precio}", "saludo\n/otro"):
+        assert normalizar_atajo(malo) is None, malo
 
 
 def test_turnos():

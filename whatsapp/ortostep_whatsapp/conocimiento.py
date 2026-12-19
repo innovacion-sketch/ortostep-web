@@ -102,6 +102,17 @@ def claves_desconocidas(texto: str, ajustes: dict[str, str]) -> list[str]:
     return sorted({c for c in re.findall(r"\{([a-z_]+)\}", texto) if c not in ajustes})
 
 
+ATAJO = re.compile(r"[a-z0-9][a-z0-9_-]{0,29}")
+
+
+def normalizar_atajo(atajo: str) -> str | None:
+    """« /Envío gratis» no sirve (lleva acento); « /Pago rapido » → "pago-rapido". None si no sirve como atajo."""
+    a = (atajo or "").strip()
+    a = a[1:].strip() if a.startswith("/") else a
+    a = re.sub(r"\s+", "-", a.lower())
+    return a if ATAJO.fullmatch(a) else None
+
+
 def armar_sistema(ajustes: dict[str, str], respuestas: list[dict]) -> str:
     datos = []
     for clave, etiqueta in ETIQUETAS.items():

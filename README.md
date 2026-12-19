@@ -24,6 +24,7 @@ worker/                 Programa de extracción (computadora del taller): métri
                         ficha de diseño y exportación al sistema de plantillas. Ver worker/README.md
 supabase/schema_v4_whatsapp.sql   Precios, tiempos y respuestas editables, y chats de WhatsApp
 supabase/schema_v8_textos.sql     Respuestas de WhatsApp que hablan de comodidad (después de la v4 y la v7)
+supabase/schema_v9_tablero.sql    Resumen (estadísticas) y respuestas rápidas del panel de WhatsApp (después de la v8)
 whatsapp/               WhatsApp con asistente y panel del equipo. Ver whatsapp/README.md
 ```
 
@@ -64,7 +65,7 @@ En ningún modo los códigos aparecen en el código de la página.
 ## Antes de publicar: pendientes
 
 - [ ] Completa lo marcado en amarillo en `aviso-privacidad.html` y `terminos.html` (razón social, domicilio, RFC, plazos) y pide a un abogado que los revise.
-- [ ] Ejecuta `supabase/schema_v4_whatsapp.sql`, la v7 y `supabase/schema_v8_textos.sql`, en ese orden. Desde ahí, los precios y tiempos se cambian en el panel de WhatsApp (pestaña Datos), no en el código.
+- [ ] Ejecuta `supabase/schema_v4_whatsapp.sql`, la v7, `supabase/schema_v8_textos.sql` y `supabase/schema_v9_tablero.sql`, en ese orden. Desde ahí, los precios y tiempos se cambian en el panel de WhatsApp (pestaña Datos), no en el código.
 - [ ] Despliega el WhatsApp y conecta el número en Twilio (ver whatsapp/README.md).
 - [ ] Si la página anterior estuvo publicada, sus códigos gratis quedaron expuestos: desactívalos en la tabla `cupones` (`activo = false`) y crea nuevos.
 - [x] Conecta Supabase.

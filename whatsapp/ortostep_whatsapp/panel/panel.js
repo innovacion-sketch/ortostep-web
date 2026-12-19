@@ -39,11 +39,38 @@
     try { return await tarea(); } catch (e) { falla(e); } finally { boton.disabled = false; }
   }
 
+  /* ---------- Números y fechas ---------- */
+  const cifra = (n) => Number(n || 0).toLocaleString('es-MX');
+  const pesos = (n) => n == null ? '—' : '$' + Math.round(n).toLocaleString('es-MX');
+  const plural = (n, uno, varios) => cifra(n) + ' ' + (n === 1 ? uno : varios);
+  const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  function aFecha(iso) {   // 'AAAA-MM-DD' → mediodía de ese día, para que la zona horaria no lo mueva
+    const [a, m, d] = String(iso).split('-').map(Number);
+    return new Date(a, m - 1, d, 12);
+  }
+  const fechaCorta = (iso) => aFecha(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }).replace('.', '');
+  const fechaLarga = (iso, extra) => aFecha(iso).toLocaleDateString('es-MX', Object.assign({ day: 'numeric', month: 'long' }, extra));
+  const horaCorta = (d) => d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  function duracion(min) {
+    if (min == null) return '—';
+    if (min < 1) return 'menos de 1 min';
+    const total = Math.round(min);   // se redondea antes de elegir la unidad: 59.6 min es «1 h», no «60 min»
+    if (total < 60) return total + ' min';
+    if (total < 1440) {
+      const h = Math.floor(total / 60), m = total % 60;
+      return m ? `${h} h ${m} min` : `${h} h`;
+    }
+    const d = Math.round(total / 144) / 10;
+    return (d === 1 ? '1 día' : d.toLocaleString('es-MX') + ' días');
+  }
+
   /* ---------- Entrar y salir ---------- */
   function mostrarEntrada() { clearInterval(reloj); reloj = null; $('app').hidden = true; $('entrada').hidden = false; $('clave').focus(); }
   function mostrarApp() {
     $('entrada').hidden = true; $('app').hidden = false;
     if (!reloj) reloj = setInterval(refrescar, 10000);
+    abrirSeccion(seccionGuardada());
+    cargarRapidas().catch(() => {});   // si falla, la lista de ⚡ dice por qué
   }
   $('formEntrar').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -58,16 +85,28 @@
   $('salir').addEventListener('click', async () => { await api('salir', 'POST').catch(() => {}); mostrarEntrada(); });
 
   /* ---------- Secciones ---------- */
+  const SECCIONES = ['resumen', 'chats', 'rapidas', 'respuestas', 'datos', 'probar'], RECUERDO = 'ortostep-panel-seccion';
   const botones = Array.from(document.querySelectorAll('[data-seccion]'));
-  botones.forEach((b) => b.addEventListener('click', () => {
-    const s = b.dataset.seccion;
-    botones.forEach((x) => x.toggleAttribute('aria-current', x === b));
-    b.setAttribute('aria-current', 'page');
-    ['chats', 'respuestas', 'datos', 'probar'].forEach((n) => { $('s-' + n).hidden = n !== s; });
+  function seccionGuardada() {
+    try {
+      const s = localStorage.getItem(RECUERDO);
+      return SECCIONES.includes(s) ? s : 'resumen';
+    } catch (e) { return 'resumen'; }
+  }
+  function abrirSeccion(s) {
+    if (!SECCIONES.includes(s)) s = 'resumen';
+    botones.forEach((x) => { if (x.dataset.seccion === s) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current'); });
+    SECCIONES.forEach((n) => { $('s-' + n).hidden = n !== s; });
+    try { localStorage.setItem(RECUERDO, s); } catch (e) { /* navegador en modo privado: no se recuerda, y ya */ }
+    const b = botones.find((x) => x.dataset.seccion === s);
+    if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });   // en celular la barra se desliza
+    if (s === 'resumen') cargarResumen();
+    if (s === 'rapidas') abrirRapidas();
     if (s === 'respuestas') cargarRespuestas().catch(falla);
     if (s === 'datos') cargarDatos().catch(falla);
     if (s === 'probar') $('pruebaTexto').focus();
-  }));
+  }
+  botones.forEach((b) => b.addEventListener('click', () => abrirSeccion(b.dataset.seccion)));
 
   /* ---------- Chats ---------- */
   function telefonoBonito(t) {
@@ -81,16 +120,33 @@
       : d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
   }
   const estadoDe = (c) => c.pendiente ? 'Espera a una persona' : c.modo === 'humano' ? 'Lo atiende el equipo' : 'Lo atiende el asistente';
+  // Mismas reglas que estadoDe.
+  const FILTROS = {
+    todos: () => true,
+    espera: (c) => !!c.pendiente,
+    equipo: (c) => !c.pendiente && c.modo === 'humano',
+    asistente: (c) => !c.pendiente && c.modo !== 'humano'
+  };
+  let filtroChats = 'todos';
+  const botonesFiltro = Array.from(document.querySelectorAll('[data-filtro]'));
+  function elegirFiltro(f) {
+    filtroChats = FILTROS[f] ? f : 'todos';
+    botonesFiltro.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filtro === filtroChats)));
+    pintarLista();
+  }
+  botonesFiltro.forEach((b) => b.addEventListener('click', () => elegirFiltro(b.dataset.filtro)));
 
   function pintarLista() {
     const b = $('buscar').value.trim().toLowerCase(), ul = $('lista');
     const digitos = b.replace(/\D/g, '');
     // Si nada cambió no se vuelve a pintar: así no se pierde el clic ni el foco de quien está usando la lista.
-    const nueva = JSON.stringify([lista, b, actual]);
+    const nueva = JSON.stringify([lista, b, actual, filtroChats]);
     if (nueva === huellaLista) return;
     huellaLista = nueva;
     ul.replaceChildren();
-    lista.filter((c) => !b || c.nombre.toLowerCase().includes(b) || (digitos && c.telefono.includes(digitos))).forEach((c) => {
+    const visibles = lista.filter(FILTROS[filtroChats])
+      .filter((c) => !b || c.nombre.toLowerCase().includes(b) || (digitos && c.telefono.includes(digitos)));
+    visibles.forEach((c) => {
       const bt = el('button', c.pendiente ? 'espera' : ''), f = el('span', 'fila');
       f.append(el('strong', '', c.nombre || telefonoBonito(c.telefono)), el('small', '', hora(c.ultimo_mensaje)));
       bt.append(f, el('span', 'previa', ({ bot: 'Asistente: ', asesor: 'Equipo: ' }[c.ultimo_autor] || '') + (c.ultimo_texto || 'Archivo')), el('span', 'etiqueta', estadoDe(c)));
@@ -99,6 +155,8 @@
       const li = el('li'); li.append(bt); ul.append(li);
     });
     $('listaVacia').hidden = lista.length > 0;
+    $('sinCoincidencias').hidden = !lista.length || visibles.length > 0;
+    botonesFiltro.forEach((x) => { x.querySelector('.n').textContent = '(' + lista.filter(FILTROS[x.dataset.filtro]).length + ')'; });
     const n = lista.filter((c) => c.pendiente).length, g = $('globo');
     g.textContent = n; g.hidden = !n;
     document.title = (n ? `(${n}) ` : '') + 'WhatsApp · ORTOSTEP';
@@ -122,13 +180,13 @@
     } catch (e) { falla(e); }
   }
   async function abrir(tel) {
-    actual = tel; huella = ''; $('texto').value = '';
+    actual = tel; huella = ''; $('texto').value = ''; cerrarMenu();
     $('s-chats').classList.add('abierto');
     pintarLista();
     try { await pintarChat(true); } catch (e) { falla(e); }
   }
   function cerrarVista() {
-    actual = null; $('chat').hidden = true; $('sinChat').hidden = false; $('s-chats').classList.remove('abierto'); pintarLista();
+    actual = null; $('chat').hidden = true; $('sinChat').hidden = false; $('s-chats').classList.remove('abierto'); cerrarMenu(); pintarLista();
   }
   $('volver').addEventListener('click', cerrarVista);
 
@@ -158,7 +216,7 @@
     $('sinChat').hidden = true; $('chat').hidden = false;
     $('cNombre').textContent = (c.nombre ? c.nombre + ' · ' : '') + telefonoBonito(c.telefono);
     $('cEstado').textContent = estadoDe(c) + (c.motivo && (c.pendiente || c.modo === 'humano') ? ': ' + c.motivo : '');
-    $('cPedidos').textContent = r.pedidos.length ? 'Pedidos de este número: ' + r.pedidos.map((p) => `${p.folio} (${p.producto}, ${p.etapa.replace(/_/g, ' ')})`).join('; ') : 'Sin pedidos con este número';
+    $('cPedidos').textContent = r.pedidos.length ? 'Pedidos de este número: ' + r.pedidos.map((p) => `${p.folio} (${p.producto}, ${(ETAPAS[p.etapa] || p.etapa.replace(/_/g, ' ')).toLowerCase()})`).join('; ') : 'Sin pedidos con este número';
     $('aBot').hidden = c.modo === 'bot' && !c.pendiente;
     $('formResponder').hidden = !c.ventana_abierta; $('cerrada').hidden = c.ventana_abierta;
     const abajo = alFinal || caja.scrollHeight - caja.scrollTop - caja.clientHeight < 80;
@@ -167,15 +225,13 @@
   }
   $('formResponder').addEventListener('submit', (ev) => {
     ev.preventDefault();
+    cerrarMenu();
     const t = $('texto'), texto = t.value.trim(), tel = actual;
     if (!texto) return;
-    ocupado(ev.target.querySelector('button'), async () => {
+    ocupado(ev.target.querySelector('button[type=submit]'), async () => {
       try { await api('chats/' + encodeURIComponent(tel) + '/responder', 'POST', { texto: texto }); if (tel === actual) t.value = ''; }
       finally { await refrescar(); }
     });
-  });
-  $('texto').addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('formResponder').requestSubmit(); }
   });
   const accion = (id, ruta, listo, pregunta) => $(id).addEventListener('click', (ev) => {
     if (pregunta && !window.confirm(pregunta)) return;
@@ -191,13 +247,193 @@
   accion('aCerrar', 'cerrar', 'Tema cerrado. Lo siguiente que escriba se atiende como consulta nueva.');
   accion('aBorrar', 'borrar', 'Chat borrado.', '¿Borrar este chat y todos sus mensajes? No se puede deshacer. Sus pedidos no se tocan.');
 
-  /* ---------- Respuestas ---------- */
+  /* ---------- Respuestas rápidas dentro del chat ----------
+     Con "/" o con ⚡ se abre una lista. Elegir una solo la pone en el cuadro de texto: nunca se envía sola. */
+  let rapidas = [], rapidasError = '', menu = null, descartada = -1;
+  const sinAcentos = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  async function cargarRapidas() {
+    try { rapidas = await api('rapidas'); rapidasError = ''; }
+    catch (e) { rapidasError = e.message; throw e; }
+    if (menu) { menu.opciones = buscarRapidas(menu.tk.q); menu.activa = menu.opciones.length ? 0 : -1; pintarMenu(); }
+    return rapidas;
+  }
+  function buscarRapidas(q) {
+    q = sinAcentos(q);
+    if (!q) return rapidas.slice();
+    const lugar = (r) => r.atajo.startsWith(q) ? 0 : r.atajo.includes(q) ? 1 : sinAcentos(r.texto_listo + ' ' + r.texto).includes(q) ? 2 : 3;
+    return rapidas.map((r) => [lugar(r), r]).filter((x) => x[0] < 3).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  }
+  // El "/algo" que se está escribiendo justo antes del cursor, al inicio o después de un espacio.
+  // Se busca con lo escrito antes del cursor, pero al elegir se cambia la palabra completa (si el cursor quedó a la mitad).
+  function barraEscrita(t) {
+    if (t.selectionStart !== t.selectionEnd) return null;
+    const antes = t.value.slice(0, t.selectionStart), m = /(^|\s)\/([^\s/]*)$/.exec(antes);
+    if (!m) return null;
+    const despues = /^[^\s/]*/.exec(t.value.slice(t.selectionStart))[0];
+    return { inicio: antes.length - m[2].length - 1, fin: antes.length + despues.length, q: m[2] };
+  }
+  function abrirMenu(modo, tk) {
+    const opciones = buscarRapidas(tk.q);
+    menu = { modo: modo, tk: tk, opciones: opciones, activa: opciones.length ? 0 : -1 };
+    pintarMenu();
+  }
+  function cerrarMenu() { if (menu) { menu = null; pintarMenu(); } }
+  function pintarMenu() {
+    const ul = $('rapidasMenu'), t = $('texto');
+    ul.replaceChildren();
+    $('bRapidas').setAttribute('aria-expanded', String(!!menu));
+    t.setAttribute('aria-expanded', String(!!menu));
+    t.removeAttribute('aria-activedescendant');
+    ul.hidden = !menu;
+    if (!menu) return;
+    if (!menu.opciones.length) {
+      const nada = el('li', 'nada', rapidasError || (rapidas.length
+        ? 'Ninguna respuesta rápida coincide con «' + menu.tk.q + '».'
+        : 'Aún no hay respuestas rápidas. Agrégalas en la pestaña Respuestas rápidas.'));
+      nada.setAttribute('role', 'option'); nada.setAttribute('aria-disabled', 'true');
+      ul.append(nada);
+      return;
+    }
+    menu.opciones.forEach((r, i) => {
+      const li = el('li');
+      li.id = 'rapida-' + i;
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(i === menu.activa));
+      li.append(el('strong', '', '/' + r.atajo), el('span', '', r.texto_listo));
+      li.addEventListener('mousedown', (ev) => ev.preventDefault());   // que el cuadro de texto no pierda el foco
+      li.addEventListener('click', () => usarRapida(i));
+      ul.append(li);
+    });
+    if (menu.activa >= 0) {
+      t.setAttribute('aria-activedescendant', 'rapida-' + menu.activa);
+      const activa = ul.children[menu.activa];
+      if (activa.scrollIntoView) activa.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  function usarRapida(i) {
+    const r = menu && menu.opciones[i], t = $('texto');
+    if (!r) return;
+    const { inicio, fin } = menu.tk;
+    t.value = t.value.slice(0, inicio) + r.texto_listo + t.value.slice(fin);
+    const pos = inicio + r.texto_listo.length;
+    descartada = -1; cerrarMenu();
+    t.focus(); t.setSelectionRange(pos, pos);
+  }
+  function revisarBarra() {
+    const tk = barraEscrita($('texto'));
+    if (!tk) { descartada = -1; cerrarMenu(); return; }
+    if (tk.inicio === descartada) return;   // ya la cerró con Esc
+    abrirMenu('barra', tk);
+  }
+  $('texto').addEventListener('input', revisarBarra);
+  $('texto').addEventListener('click', () => { if (menu) revisarBarra(); });
+  $('texto').addEventListener('keyup', (ev) => { if (menu && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) revisarBarra(); });
+  $('texto').addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== $('texto')) cerrarMenu(); }, 150));
+  $('texto').addEventListener('keydown', (ev) => {
+    if (menu && !ev.isComposing) {
+      const n = menu.opciones.length;
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (n) { menu.activa = (menu.activa + (ev.key === 'ArrowDown' ? 1 : -1) + n) % n; pintarMenu(); }
+        return;
+      }
+      if (ev.key === 'Enter') {
+        ev.preventDefault();   // con la lista abierta, Enter elige; nunca envía
+        if (menu.activa >= 0) usarRapida(menu.activa);
+        else { descartada = menu.modo === 'barra' ? menu.tk.inicio : -1; cerrarMenu(); }
+        return;
+      }
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        descartada = menu.modo === 'barra' ? menu.tk.inicio : -1;
+        cerrarMenu();
+        return;
+      }
+    }
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('formResponder').requestSubmit(); }
+  });
+  $('bRapidas').addEventListener('mousedown', (ev) => ev.preventDefault());
+  $('bRapidas').addEventListener('click', () => {
+    const t = $('texto');
+    if (menu) { cerrarMenu(); t.focus(); return; }
+    abrirMenu('boton', { inicio: t.selectionStart, fin: t.selectionEnd, q: '' });
+    t.focus();
+    if (rapidasError) cargarRapidas().catch(() => {});   // quizá ya se arregló
+  });
+
+  /* ---------- Sección Respuestas rápidas ---------- */
   let numero = 0;
   function campo(ficha, texto, control) {
     const id = 'c' + (++numero), l = el('label', '', texto);
     l.htmlFor = id; control.id = id; ficha.append(l, control);
     return control;
   }
+  function vacioRapidas() {
+    $('rapidasVacio').hidden = !!rapidasError || $('listaRapidas').children.length > 0;
+  }
+  async function abrirRapidas() {
+    const est = $('rapidasEstado');
+    est.className = 'estado'; est.textContent = 'Cargando…'; est.hidden = false; $('rapidasVacio').hidden = true;
+    try {
+      await cargarRapidas();
+      est.hidden = true;
+      $('listaRapidas').replaceChildren(...rapidas.map(fichaRapida));
+    } catch (e) {
+      est.className = 'estado error'; est.textContent = e.message; est.hidden = !e.message;
+      $('listaRapidas').replaceChildren();
+    }
+    vacioRapidas();
+  }
+  function fichaRapida(r) {
+    const f = el('form', 'ficha rapida');
+    const id = 'c' + (++numero), etiqueta = el('label', '', 'Atajo'), caja = el('div', 'atajo'), a = el('input');
+    etiqueta.htmlFor = id; a.id = id; a.value = r.atajo || ''; a.maxLength = 31; a.required = true; a.placeholder = 'saludo';
+    a.autocomplete = 'off'; a.spellcheck = false; a.setAttribute('autocapitalize', 'none');
+    caja.append(el('span', '', '/'), a);
+    f.append(etiqueta, caja);
+    const t = campo(f, 'Texto', el('textarea'));
+    t.value = r.texto || ''; t.maxLength = 2000; t.required = true;
+    t.rows = Math.min(8, Math.max(3, Math.ceil((r.texto || '').length / 90)));
+    const titulo = el('p', 'desc', 'Así queda al ponerla en un chat:'), listo = el('p', 'listo', r.texto_listo || '');
+    titulo.hidden = listo.hidden = !r.id;
+    const pie = el('div', 'pie'), b = el('button', 'principal', r.id ? 'Guardar' : 'Agregar'), quitar = el('button', 'peligro', r.id ? 'Borrar' : 'Cancelar');
+    b.type = 'submit'; quitar.type = 'button';
+    pie.append(b, quitar);
+    f.append(titulo, listo, pie);
+    f.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      ocupado(b, async () => {
+        const g = await api('rapidas' + (r.id ? '/' + encodeURIComponent(r.id) : ''), r.id ? 'PUT' : 'POST', { atajo: a.value, texto: t.value });
+        if (r.id) {
+          Object.assign(r, g);
+          a.value = g.atajo; t.value = g.texto; listo.textContent = g.texto_listo;
+          aviso('Guardada. Ya la puedes usar en los chats.');
+        } else {
+          f.replaceWith(fichaRapida(g));
+          aviso('Agregada. En un chat escribe /' + g.atajo + ' para usarla.');
+        }
+        cargarRapidas().catch(() => {});
+      });
+    });
+    quitar.addEventListener('click', () => {
+      if (!r.id) { f.remove(); vacioRapidas(); return; }
+      if (!window.confirm('¿Borrar la respuesta rápida /' + r.atajo + '? No se puede deshacer.')) return;
+      ocupado(quitar, async () => {
+        await api('rapidas/' + encodeURIComponent(r.id), 'DELETE');
+        f.remove(); vacioRapidas();
+        aviso('Respuesta rápida borrada.');
+        cargarRapidas().catch(() => {});
+      });
+    });
+    return f;
+  }
+  $('nuevaRapida').addEventListener('click', () => {
+    const f = fichaRapida({ atajo: '', texto: '' });
+    $('listaRapidas').prepend(f); vacioRapidas();
+    f.querySelector('input').focus();
+  });
+
+  /* ---------- Respuestas del asistente ---------- */
   function fichaRespuesta(r) {
     const f = el('form', 'ficha' + (r.activa ? '' : ' apagada'));
     const p = campo(f, 'Pregunta', el('input')); p.value = r.pregunta; p.maxLength = 300; p.required = true;
@@ -244,6 +480,7 @@
       ocupado(b, async () => {
         const g = await api('ajustes/' + encodeURIComponent(a.clave), 'PUT', { valor: c.value });
         c.value = g.valor; sin.hidden = !!g.valor; aviso('Guardado.');
+        cargarRapidas().catch(() => {});   // las respuestas rápidas usan estos datos
       });
     });
     return f;
@@ -274,6 +511,270 @@
     });
   });
   $('pruebaLimpiar').addEventListener('click', () => { vuelta++; prueba = []; pintarPrueba(); $('pruebaTexto').focus(); });
+
+  /* ---------- Gráficas ----------
+     SVG hecho aquí mismo: la política de seguridad del panel no deja cargar librerías de fuera.
+     Los colores salen de panel.css (clases serie-1 y serie-2), así se ven bien en modo claro y oscuro. */
+  const SVG = 'http://www.w3.org/2000/svg';
+  function trazo(tipo, atributos, clase) {
+    const e = document.createElementNS(SVG, tipo);
+    Object.keys(atributos).forEach((k) => e.setAttribute(k, atributos[k]));
+    if (clase) e.setAttribute('class', clase);
+    return e;
+  }
+  function escalaBonita(maximo) {   // tope redondo y 3 a 5 rayas
+    if (maximo <= 4) return { tope: 4, paso: 1 };
+    const bruto = maximo / 4, potencia = Math.pow(10, Math.floor(Math.log10(bruto))), f = bruto / potencia;
+    const paso = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * potencia;
+    return { tope: Math.ceil(maximo / paso) * paso, paso: paso };
+  }
+  function columna(x, y, ancho, alto) {   // esquinas redondas arriba, rectas en la base
+    const r = Math.min(4, ancho / 2, alto);
+    return `M${x},${y + alto}V${y + r}Q${x},${y} ${x + r},${y}H${x + ancho - r}Q${x + ancho},${y} ${x + ancho},${y + r}V${y + alto}Z`;
+  }
+  // cfg: { etiquetas, titulos, series: [{ nombre, clase, valores }], cada(ranura) → cada cuántas barras va un letrero, lleva(i, cada), descripcion }
+  // La escala (los números de la izquierda) va aparte y fija; las barras van en otra parte que se desliza de lado si no caben.
+  function dibujarBarras(caja, cfg) {
+    const lienzo = caja.querySelector('.lienzo'), globo = caja.querySelector('.globo-dato');
+    const n = cfg.etiquetas.length, k = cfg.series.length;
+    const EJE = 44, IZQ = 4, DER = 12, ARRIBA = 12, ABAJO = 28, ALTO = 210;
+    const maximo = Math.max(0, ...cfg.series.map((s) => Math.max(0, ...s.valores.map(Number))));
+    // clientWidth redondea hacia arriba y saldría una barra de desplazamiento de más.
+    const disponible = Math.max(120, (Math.floor(lienzo.getBoundingClientRect().width) || 600) - EJE);
+    // Si no caben, las barras se hacen más anchas y se deslizan de lado (en celular, con 90 días). Sin datos no hace falta.
+    const ancho = maximo ? Math.max(disponible, IZQ + DER + n * (k * 3 + 3)) : disponible;
+    const ranura = (ancho - IZQ - DER) / Math.max(1, n);
+    const grueso = Math.max(1.5, Math.min(24, (ranura * 0.72 - (k - 1) * 2) / k)), grupo = grueso * k + (k - 1) * 2;
+    const escala = escalaBonita(maximo), base = ALTO - ABAJO, alturaDe = (v) => (v / escala.tope) * (base - ARRIBA);
+
+    const eje = trazo('svg', { width: EJE, height: ALTO, viewBox: `0 0 ${EJE} ${ALTO}`, 'aria-hidden': 'true' }, 'grafica eje-fijo');
+    const s = trazo('svg', { width: ancho, height: ALTO, viewBox: `0 0 ${ancho} ${ALTO}`, role: 'img', tabindex: '0', 'aria-label': cfg.descripcion }, 'grafica');
+    const resalte = trazo('rect', { x: IZQ, y: ARRIBA - 6, width: ranura, height: base - ARRIBA + 6, rx: 4 }, 'resalte');
+    s.append(resalte);
+    for (let v = 0; v <= escala.tope; v += escala.paso) {
+      const y = Math.round(base - alturaDe(v)) + 0.5;
+      if (v > 0) s.append(trazo('line', { x1: 0, x2: ancho - DER, y1: y, y2: y }, 'rejilla'));
+      const t = trazo('text', { x: EJE - 8, y: y + 4, 'text-anchor': 'end' }, 'marca');
+      t.textContent = cifra(v); eje.append(t);
+    }
+    cfg.series.forEach((serie, j) => serie.valores.forEach((v, i) => {
+      if (!(v > 0)) return;
+      const x = IZQ + i * ranura + (ranura - grupo) / 2 + j * (grueso + 2), h = Math.max(1, alturaDe(v));
+      s.append(trazo('path', { d: columna(x, base - h, grueso, h) }, 'columna ' + serie.clase));
+    }));
+    s.append(trazo('line', { x1: 0, x2: ancho - DER, y1: base + 0.5, y2: base + 0.5 }, 'eje'));
+    const cada = cfg.cada(ranura);
+    cfg.etiquetas.forEach((texto, i) => {
+      if (!cfg.lleva(i, cada)) return;
+      const centro = IZQ + (i + 0.5) * ranura, mitad = texto.length * 3.3;
+      let x = centro, ancla = 'middle';
+      if (centro + mitad > ancho - 2) { x = ancho - 2; ancla = 'end'; }
+      else if (centro - mitad < 2) { x = 2; ancla = 'start'; }
+      const t = trazo('text', { x: x, y: base + 18, 'text-anchor': ancla }, 'marca');
+      t.textContent = texto; s.append(t);
+    });
+    if (!maximo) {
+      const t = trazo('text', { x: ancho / 2, y: ARRIBA + (base - ARRIBA) / 2, 'text-anchor': 'middle' }, 'sin-datos');
+      t.textContent = 'Sin datos en este periodo'; s.append(t);
+    }
+    const desliza = el('div', 'desliza');
+    desliza.append(s);
+
+    // Al pasar el dedo o el ratón (o con las flechas del teclado) se ven los números de esa barra.
+    let activa = -1;
+    function ver(i) {
+      activa = Math.max(0, Math.min(n - 1, i));
+      resalte.setAttribute('x', IZQ + activa * ranura); resalte.classList.add('ver');
+      globo.replaceChildren(el('strong', '', cfg.titulos[activa]));
+      cfg.series.forEach((serie) => {
+        const fila = el('span', 'fila');
+        fila.append(el('span', 'clave ' + serie.clase), el('b', '', cifra(serie.valores[activa])), document.createTextNode(' ' + serie.nombre));
+        globo.append(fila);
+      });
+      globo.hidden = false;
+      const centro = lienzo.offsetLeft + EJE + IZQ + (activa + 0.5) * ranura - desliza.scrollLeft, w = globo.offsetWidth;
+      let izq = centro + 14;
+      if (izq + w > caja.clientWidth) izq = centro - 14 - w;
+      globo.style.left = Math.max(0, izq) + 'px';
+      globo.style.top = (lienzo.offsetTop + 6) + 'px';
+    }
+    function esconder() { activa = -1; resalte.classList.remove('ver'); globo.hidden = true; }
+    function bajoElPuntero(ev) {
+      const i = Math.floor((ev.clientX - s.getBoundingClientRect().left - IZQ) / ranura);
+      if (i >= 0 && i < n) ver(i); else esconder();
+    }
+    s.addEventListener('pointermove', bajoElPuntero);
+    s.addEventListener('pointerdown', bajoElPuntero);
+    s.addEventListener('pointerleave', (ev) => { if (ev.pointerType === 'mouse') esconder(); });
+    s.addEventListener('blur', esconder);
+    desliza.addEventListener('scroll', () => { if (activa >= 0) ver(activa); });
+    s.addEventListener('keydown', (ev) => {
+      const paso = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+      if (paso) { ev.preventDefault(); ver(activa < 0 ? (paso > 0 ? 0 : n - 1) : activa + paso); }
+      else if (ev.key === 'Home') { ev.preventDefault(); ver(0); }
+      else if (ev.key === 'End') { ev.preventDefault(); ver(n - 1); }
+      else if (ev.key === 'Escape') esconder();
+      else return;
+      if (activa >= 0) {   // que la barra elegida se vea si la gráfica está deslizada
+        const x = IZQ + activa * ranura;
+        if (x < desliza.scrollLeft || x + ranura > desliza.scrollLeft + desliza.clientWidth) desliza.scrollLeft = x - desliza.clientWidth / 2;
+      }
+    });
+    globo.hidden = true;
+    lienzo.replaceChildren(eje, desliza);
+    if (desliza.scrollWidth > desliza.clientWidth) desliza.scrollLeft = desliza.scrollWidth;   // lo más reciente a la vista
+  }
+  function dibujarGraficas(d) {
+    const dias = d.por_dia || [], horas = d.por_hora || [];
+    const cortas = dias.map((x) => fechaCorta(x.dia)), largas = dias.map((x) => capital(fechaLarga(x.dia, { weekday: 'long' })));
+    const cadaDia = (r) => Math.max(1, Math.ceil(56 / r)), llevaDia = (i, c) => (dias.length - 1 - i) % c === 0;
+    dibujarBarras($('gMensajes'), {
+      etiquetas: cortas, titulos: largas, cada: cadaDia, lleva: llevaDia,
+      descripcion: 'Gráfica de mensajes recibidos y respondidos por día. Los números están en «Ver los datos por día».',
+      series: [{ nombre: 'recibidos', clase: 'serie-1', valores: dias.map((x) => x.recibidos) },
+        { nombre: 'respondidos', clase: 'serie-2', valores: dias.map((x) => x.respondidos) }]
+    });
+    dibujarBarras($('gPedidos'), {
+      etiquetas: cortas, titulos: largas, cada: cadaDia, lleva: llevaDia,
+      descripcion: 'Gráfica de pedidos nuevos por día. Los números están en «Ver los datos por día».',
+      series: [{ nombre: 'pedidos', clase: 'serie-1', valores: dias.map((x) => x.pedidos) }]
+    });
+    dibujarBarras($('gHoras'), {
+      etiquetas: horas.map((_, h) => h + ':00'), titulos: horas.map((_, h) => `De ${h}:00 a ${h}:59`),
+      cada: (r) => [1, 2, 3, 4, 6, 12].find((c) => c * r >= 42) || 12, lleva: (i, c) => i % c === 0,
+      descripcion: 'Gráfica de mensajes de clientes según la hora del día. Los números están en «Ver los datos por hora».',
+      series: [{ nombre: 'mensajes', clase: 'serie-1', valores: horas }]
+    });
+  }
+  let anchoVisto = window.innerWidth, tiempoRedibujo;
+  window.addEventListener('resize', () => {
+    if (window.innerWidth === anchoVisto) return;   // en celular, la barra del navegador cambia el alto al desplazarse
+    anchoVisto = window.innerWidth;
+    clearTimeout(tiempoRedibujo);
+    tiempoRedibujo = setTimeout(() => { if (resumen && !$('s-resumen').hidden) dibujarGraficas(resumen); }, 200);
+  });
+
+  /* ---------- Resumen ---------- */
+  const PRODUCTOS = { clasica: 'Plantilla Clásica', deportiva: 'Plantilla Deportiva', sandalia: 'Sandalia', bostoniana: 'Bostoniana' };
+  const ETAPAS = {
+    esperando_pago: 'Esperando pago', por_entrar_a_diseno: 'Por entrar a diseño', en_diseno: 'En diseño', revision: 'En revisión',
+    diseno_terminado: 'Diseño terminado', en_fabricacion: 'En fabricación', enviado: 'Enviado', entregado: 'Entregado', cancelado: 'Cancelado'
+  };
+  const PAGOS = { cortesia: 'Cortesía', pagado: 'Pagado', cancelado: 'Cancelado', pendiente: 'Pendiente' };
+  let resumen = null, vueltaResumen = 0;
+
+  function indicador(nombre, valor, nota, alerta, boton) {
+    const t = el(boton ? 'button' : 'div', 'indicador' + (alerta ? ' alerta' : ''));
+    if (boton) t.type = 'button';
+    t.append(el('span', 'nombre', nombre), el('strong', 'valor', valor));
+    if (nota) t.append(el('span', 'nota', nota));
+    return t;
+  }
+  const celda = (texto, clase) => el('td', clase || '', texto);
+  function barrita(valor, maximo) {
+    const td = el('td', 'barrita'), b = el('span');
+    td.setAttribute('aria-hidden', 'true');
+    b.style.width = (maximo > 0 ? Math.round((valor / maximo) * 100) : 0) + '%';
+    td.append(b);
+    return td;
+  }
+  function llenar(id, filas, vacio, columnas) {
+    const tb = $(id);
+    if (!filas.length) {
+      const tr = el('tr'), td = el('td', 'vacio-tabla', vacio);
+      td.colSpan = columnas; tr.append(td); tb.replaceChildren(tr);
+      return;
+    }
+    tb.replaceChildren(...filas.map((celdas) => { const tr = el('tr'); tr.append(...celdas); return tr; }));
+  }
+  function periodoTexto(d) {
+    const otroAno = String(d.desde).slice(0, 4) !== String(d.hasta).slice(0, 4), ano = otroAno ? { year: 'numeric' } : {};
+    return d.dias === 1
+      ? 'Hoy, ' + fechaLarga(d.hasta) + ', en hora del centro de México.'
+      : 'Del ' + fechaLarga(d.desde, ano) + ' al ' + fechaLarga(d.hasta, ano) + ', en hora del centro de México.';
+  }
+
+  async function cargarResumen() {
+    const esta = ++vueltaResumen, estado = $('resumenEstado'), datos = $('resumenDatos');
+    estado.className = 'estado'; estado.textContent = 'Cargando…'; estado.hidden = false;
+    datos.classList.add('recargando');
+    $('actualizar').disabled = true;
+    try {
+      const d = await api('tablero?dias=' + encodeURIComponent($('periodo').value));
+      if (esta !== vueltaResumen) return;
+      resumen = d;
+      estado.hidden = true; datos.hidden = false;   // visible antes de dibujar, para medir el ancho
+      pintarResumen(d);
+      $('actualizado').textContent = 'Actualizado a las ' + horaCorta(new Date());
+    } catch (e) {
+      if (esta !== vueltaResumen) return;
+      estado.className = 'estado error';
+      estado.textContent = e.message;
+      estado.hidden = !e.message;
+      datos.hidden = true;
+    } finally {
+      if (esta === vueltaResumen) { datos.classList.remove('recargando'); $('actualizar').disabled = false; }
+    }
+  }
+  $('periodo').addEventListener('change', cargarResumen);
+  $('actualizar').addEventListener('click', cargarResumen);
+
+  function pintarResumen(d) {
+    const w = d.whatsapp, p = d.pedidos;
+    $('resumenPeriodo').textContent = periodoTexto(d);
+
+    const esperan = indicador('Esperan a una persona ahora', cifra(w.esperando_ahora),
+      w.esperando_ahora > 0 ? 'Toca para ver esos chats' : 'Nadie espera en este momento', w.esperando_ahora > 0, true);
+    // Que se vea la lista de quienes esperan: sin el chat que quedó abierto (en celular la tapa) ni lo escrito en «Buscar».
+    esperan.addEventListener('click', () => {
+      $('buscar').value = '';
+      if (actual) cerrarVista();
+      elegirFiltro('espera');
+      abrirSeccion('chats');
+    });
+    $('tarjetasWhatsapp').replaceChildren(
+      indicador('Personas que escribieron', cifra(w.personas), plural(w.personas_nuevas, 'nueva', 'nuevas')),
+      indicador('Mensajes recibidos', cifra(w.recibidos)),
+      indicador('Contestados por el asistente', cifra(w.del_asistente),
+        w.personas ? `Solo con el asistente: ${cifra(w.solo_asistente)} de ${plural(w.personas, 'persona', 'personas')}` : ''),
+      indicador('Contestados por el equipo', cifra(w.del_equipo)),
+      indicador('Pasaron a una persona', cifra(w.pases),
+        w.pases_sin_respuesta ? `${cifra(w.pases_sin_respuesta)} sin respuesta del equipo` : (w.pases ? 'Todas con respuesta del equipo' : '')),
+      esperan,
+      indicador('Tiempo de respuesta del equipo', duracion(w.respuesta_equipo_min),
+        w.respuesta_equipo_min == null ? 'Todavía no hay respuestas del equipo en este periodo' : 'La mitad se contestó en menos tiempo'),
+      indicador('Mensajes que no se entregaron', cifra(w.no_entregados),
+        w.no_entregados > 0 ? 'WhatsApp no los pudo entregar' : '', w.no_entregados > 0)
+    );
+    $('tarjetasPedidos').replaceChildren(
+      indicador('Pedidos nuevos', cifra(p.nuevos), p.cancelados ? plural(p.cancelados, 'cancelado', 'cancelados') : ''),
+      indicador('Pagados', cifra(p.pagados), 'Pagos recibidos en el periodo'),
+      indicador('Ventas', pesos(p.ventas_mxn || 0)),
+      indicador('Ticket promedio', pesos(p.ticket_promedio_mxn), 'Por pedido pagado'),
+      indicador('Cortesías', cifra(p.cortesias), 'Pedidos sin costo'),
+      indicador('Pedidos de personas que antes escribieron al WhatsApp', cifra(p.desde_whatsapp),
+        p.nuevos ? Math.round((100 * p.desde_whatsapp) / p.nuevos) + '% de los pedidos nuevos' : '')
+    );
+
+    dibujarGraficas(d);
+    const dias = d.por_dia || [];
+    llenar('tMensajesDia', dias.map((x) => [celda(capital(fechaLarga(x.dia, { weekday: 'long' }))), celda(cifra(x.recibidos), 'num'), celda(cifra(x.respondidos), 'num')]), 'Sin datos.', 3);
+    llenar('tPedidosDia', dias.map((x) => [celda(capital(fechaLarga(x.dia, { weekday: 'long' }))), celda(cifra(x.pedidos), 'num')]), 'Sin datos.', 2);
+    llenar('tHoras', (d.por_hora || []).map((v, h) => [celda(`De ${h}:00 a ${h}:59`), celda(cifra(v), 'num')]), 'Sin datos.', 2);
+
+    const motivos = d.motivos || [], masVeces = Math.max(0, ...motivos.map((m) => m.veces));
+    llenar('tMotivos', motivos.map((m) => [celda(m.motivo || 'Sin motivo', 'texto'), celda(cifra(m.veces), 'num'), barrita(m.veces, masVeces)]),
+      'Ningún chat pasó a una persona en este periodo.', 3);
+    llenar('tProductos', (p.por_producto || []).map((x) => [celda(PRODUCTOS[x.producto] || x.producto), celda(cifra(x.pedidos), 'num'),
+      celda(cifra(x.pagados), 'num'), celda(pesos(x.ventas_mxn || 0), 'num')]), 'Sin datos.', 4);
+    const etapas = p.por_etapa || [], masPedidos = Math.max(0, ...etapas.map((x) => x.pedidos));
+    llenar('tEtapas', etapas.map((x) => [celda(ETAPAS[x.etapa] || x.etapa), celda(cifra(x.pedidos), 'num'), barrita(x.pedidos, masPedidos)]), 'Sin datos.', 3);
+    llenar('tUltimos', (d.ultimos_pedidos || []).map((x) => {
+      const pago = el('td'); pago.append(el('span', 'pildora ' + x.pago, PAGOS[x.pago] || x.pago));
+      return [celda(x.folio), celda(fechaCorta(x.fecha)), celda(PRODUCTOS[x.producto] || x.producto), celda(pesos(x.total_mxn || 0), 'num'),
+        pago, celda(ETAPAS[x.etapa] || x.etapa)];
+    }), 'Sin pedidos en este periodo.', 6);
+  }
 
   /* ---------- Arranque ---------- */
   (async () => {

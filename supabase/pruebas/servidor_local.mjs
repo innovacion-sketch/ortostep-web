@@ -14,7 +14,7 @@ await db.exec(`
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (id uuid default gen_random_uuid(), bucket_id text, name text);
   alter table storage.objects enable row level security;`);
-for (const f of ['schema.sql', 'schema_v3_integracion.sql', 'schema_v4_whatsapp.sql', 'schema_v5_diseno_automatico.sql', 'schema_v6_pagos.sql', 'schema_v7_cortesia.sql', 'schema_v8_textos.sql']) await db.exec(fs.readFileSync(RAIZ + f, 'utf8'));
+for (const f of ['schema.sql', 'schema_v3_integracion.sql', 'schema_v4_whatsapp.sql', 'schema_v5_diseno_automatico.sql', 'schema_v6_pagos.sql', 'schema_v7_cortesia.sql', 'schema_v8_textos.sql', 'schema_v9_tablero.sql']) await db.exec(fs.readFileSync(RAIZ + f, 'utf8'));
 
 const id = (s) => { if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw Object.assign(new Error('nombre no válido: ' + s), { http: 400 }); return '"' + s + '"'; };
 const OPS = { eq: '=', neq: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' };
@@ -77,6 +77,7 @@ http.createServer(async (req, res) => {
     });
     responder(r === null ? 204 : req.method === 'POST' && !u.pathname.includes('/rpc/') ? 201 : 200, r);
   } catch (e) {
-    responder(e.http || (e.code === '42501' ? 403 : 400), { code: e.code, message: e.message });
+    // Como PostgREST: sin permiso → 403; llave repetida o que no existe (por ejemplo, un atajo repetido) → 409.
+    responder(e.http || (e.code === '42501' ? 403 : ['23505', '23503'].includes(e.code) ? 409 : 400), { code: e.code, message: e.message });
   }
 }).listen(puerto, '127.0.0.1', () => console.log('Supabase de mentira en http://127.0.0.1:' + puerto));

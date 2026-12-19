@@ -14,8 +14,10 @@ Está en `https://<dirección-del-servicio>/panel/` y se entra con `PANEL_PASSWO
 
 | Pestaña | Para qué |
 |---|---|
+| **Resumen** | Estadísticas de hoy, 7, 30 o 90 días: personas que escribieron, quién contestó, chats que pasaron a una persona y cuánto tardó el equipo, pedidos, ventas y en qué etapa va cada pedido. |
 | **Chats** | Ver las conversaciones. En rojo, quien espera a una persona. Si contestas tú, el asistente se calla en ese chat hasta que lo devuelvas o pasen las horas de `horas_reactivar_bot`. |
-| **Respuestas** | Cambiar, apagar o agregar preguntas frecuentes. |
+| **Respuestas rápidas** | Textos listos para contestar: en un chat escribe `/` o toca ⚡ y elige uno. Pueden llevar `{precio_clasica}` y los demás datos. |
+| **Asistente** | Cambiar, apagar o agregar las preguntas frecuentes que usa el asistente. |
 | **Datos** | Cambiar **tiempos, precios** y políticas. Los que dicen *página y WhatsApp* cambian en los dos lados, y el precio también en los pedidos nuevos. |
 | **Probar** | Platicar con el asistente sin mandar nada por WhatsApp. |
 
@@ -23,7 +25,7 @@ Los cambios se usan al momento. No hay que volver a desplegar.
 
 ## Qué contesta y qué no
 
-- Contesta solo con lo que está en **Datos** y **Respuestas**. Si algo no está, lo dice y pasa el chat a una persona.
+- Contesta solo con lo que está en **Datos** y **Asistente**. Si algo no está, lo dice y pasa el chat a una persona.
 - Pasa a una persona: pagos y comprobantes, quejas, garantía, cambios, cancelaciones, facturas, heridas o dolor intenso, borrado de datos, y a quien lo pida.
 - Nunca da números de cuenta, descuentos ni diagnósticos.
 - Solo da información de los pedidos hechos con el mismo número desde el que le escriben.
@@ -32,7 +34,7 @@ Los cambios se usan al momento. No hay que volver a desplegar.
 
 ## Ponerlo a funcionar
 
-1. **Supabase:** ejecuta `supabase/schema_v4_whatsapp.sql` en una consulta nueva.
+1. **Supabase:** ejecuta `supabase/schema_v4_whatsapp.sql` en una consulta nueva y, después de la v7 y la v8, `supabase/schema_v9_tablero.sql` (el Resumen y las respuestas rápidas).
 2. **Easypanel:** App desde GitHub, rama `main`, **Build Path** `/whatsapp`, `Dockerfile`, puerto **8000**, HTTPS activado. **Una sola réplica.**
 3. **Environment:** las variables de `config.ejemplo.env`.
 4. Abre `https://<dirección>/salud`. Dice `"listo": true`, o qué falta.

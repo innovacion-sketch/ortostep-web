@@ -2,6 +2,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 // Uso:  cd supabase/pruebas && npm install && npm test
 const RAIZ = fileURLToPath(new URL('../', import.meta.url));
@@ -588,6 +589,232 @@ await ok('schema_v8_textos.sql cambia las respuestas originales, dos veces sin d
   esperar(t.garantia.endsWith('Mi texto: lo ve un ortesista.'), 'pisó lo editado'); esperar(/Consulta antes a tu médico/.test(t.diabetes) && !/pie diab/i.test(t.diabetes) && /No las uses si tienes heridas/.test(t.diabetes) && /No las uses si tienes heridas/.test(t.no_medico), 'diabetes');
   esperar(/datos\? Tus fotos, tus videos y lo que nos cuentas de tus pies solo los usamos para diseñar,/.test(t.privacidad), t.privacidad);
   esperar(/a tu medida, para tu comodidad/.test(t.que_es) && /envío|enviamos gratis/.test(t.que_es) && /límite|número limitado de usos/.test(t.codigo_promocion) && /enviar tu pedido/.test(t.codigo_promocion), t.que_es + t.codigo_promocion);
+});
+
+// --- v9: tablero del panel y respuestas rápidas ---
+const V9 = fs.readFileSync(RAIZ + 'schema_v9_tablero.sql', 'utf8');
+// Supabase da permisos a anon y authenticated sobre todo lo que se crea: la v9 tiene que quitarlos.
+await db.exec(`alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;`);
+const rapida = async (atajo) => (await q('select * from wa_respuestas_rapidas where atajo = $1', [atajo]))[0];
+await ok('schema_v9_tablero.sql se ejecuta dos veces y respeta las respuestas rápidas editadas', async () => {
+  await db.exec(V9);
+  const r = await q('select atajo, texto from wa_respuestas_rapidas order by orden, atajo');
+  esperar(r.map((x) => x.atajo).join() === 'saludo,pedido,precios,gracias', JSON.stringify(r));
+  esperar(r[0].texto === '¡Hola! Gracias por escribir a ORTOSTEP. ¿En qué te ayudo?' && r[1].texto.includes('en {enlace_pagina}: eliges'), JSON.stringify(r));
+  esperar(r[2].texto === 'Precios por par, con envío gratis a todo México: Plantilla Clásica ${precio_clasica}, Plantilla Deportiva ${precio_deportiva} y Bostoniana ${precio_bostoniana}.', r[2].texto);
+  const antes = await rapida('saludo'); await new Promise((f) => setTimeout(f, 20));
+  await q(`update wa_respuestas_rapidas set texto = 'Hola, aquí el equipo de ORTOSTEP.' where atajo = 'saludo'`);
+  await q(`insert into wa_respuestas_rapidas (atajo, texto, orden) values ('horario', 'Te contestamos de 9 a 18 h.', 50)`);
+  esperar((await rapida('saludo')).actualizado > antes.actualizado, 'no anotó la fecha del cambio');
+  await db.exec(V9);
+  esperar((await rapida('saludo')).texto === 'Hola, aquí el equipo de ORTOSTEP.' && (await rapida('horario')) && (await q('select count(*)::int n from wa_respuestas_rapidas'))[0].n === 5, 'pisó lo editado');
+});
+for (const [que, atajo, texto, por] of [['mayúsculas en el atajo', 'Saludo', 'x', 'atajo_check'], ['espacios en el atajo', 'mi saludo', 'x', 'atajo_check'],
+  ['acentos en el atajo', 'adiós', 'x', 'atajo_check'], ['un atajo que empieza con guion', '-hola', 'x', 'atajo_check'], ['un atajo de 31 letras', 'a'.repeat(31), 'x', 'atajo_check'],
+  ['un texto vacío', 'vacio', '   ', 'texto_check'], ['un texto de 2001 letras', 'largo', 'x'.repeat(2001), 'texto_check'], ['un atajo repetido', 'gracias', 'Otra vez', 'duplicate key']])
+  await falla(`v9: las respuestas rápidas no aceptan ${que}`, () => q('insert into wa_respuestas_rapidas (atajo, texto) values ($1, $2)', [atajo, texto]), por);
+await ok('v9: un atajo de 30 letras con números, guion y guion bajo, y un texto de 2000, sí se guardan', async () => {
+  const atajo = '0a_-' + 'b'.repeat(26);
+  await q('insert into wa_respuestas_rapidas (atajo, texto) values ($1, $2)', [atajo, 'x'.repeat(2000)]);
+  await q('delete from wa_respuestas_rapidas where atajo = $1', [atajo]);
+});
+
+await ok('v9: pasar a una persona hace lo mismo que antes y además anota el pase con su motivo', async () => {
+  const E = '+5215511110005';
+  await q(`insert into wa_conversaciones (telefono, nombre) values ($1, 'Eva')`, [E]);
+  for (const m of ['pide factura', 'x'.repeat(600), null]) await como('service_role', () => q('select wa_pasar_a_persona($1, $2)', [E, m]));
+  await como('service_role', () => q('select wa_pasar_a_persona($1, $2)', ['+5215500000000', 'no existe ese chat']));
+  const ev = await q('select telefono, tipo, motivo from wa_eventos order by id');
+  esperar(ev.length === 3 && ev.every((e) => e.telefono === E && e.tipo === 'pase_a_persona') && ev[0].motivo === 'pide factura' && ev[1].motivo.length === 500 && ev[2].motivo === '',
+    JSON.stringify(ev.map((e) => [e.telefono, e.motivo.length])));
+  const c = (await q('select modo, pendiente, motivo, humano_desde is not null h from wa_conversaciones where telefono = $1', [E]))[0];
+  esperar(c.modo === 'humano' && c.pendiente && c.motivo === '' && c.h, JSON.stringify(c));
+  await q('delete from wa_conversaciones where telefono = $1', [E]);
+  esperar((await q('select count(*)::int n from wa_eventos'))[0].n === 0, 'borrar el chat dejó sus pases');
+});
+await ok('v9: si el servidor repite la llamada, el mismo pase se anota una sola vez', async () => {
+  const E = '+5215511110005', pasar = (m) => como('service_role', () => q('select wa_pasar_a_persona($1, $2)', [E, m]));
+  const eventos = async () => (await q('select motivo from wa_eventos where telefono = $1 order by id', [E])).map((e) => e.motivo);
+  await q(`insert into wa_conversaciones (telefono, nombre) values ($1, 'Eva')`, [E]);
+  await pasar('Pide hablar con alguien'); await pasar('Pide hablar con alguien'); await pasar('Pide hablar con alguien');
+  let ev = await eventos();
+  esperar(isDeepStrictEqual(ev, ['Pide hablar con alguien']), 'tres llamadas iguales seguidas: ' + JSON.stringify(ev));
+  await pasar('tiene una queja');   // otro motivo sí es otro pase
+  await q(`update wa_conversaciones set modo = 'bot', pendiente = false, motivo = '' where telefono = $1`, [E]);   // «devolver al asistente»
+  await pasar('Pide hablar con alguien');
+  ev = await eventos();
+  esperar(isDeepStrictEqual(ev, ['Pide hablar con alguien', 'tiene una queja', 'Pide hablar con alguien']), 'después de devolverlo al asistente: ' + JSON.stringify(ev));
+  await q('delete from wa_conversaciones where telefono = $1', [E]);
+});
+await falla('v9: wa_eventos solo guarda pases a una persona', () => q(`insert into wa_eventos (telefono, tipo) values ('+5215511110005', 'otro')`), 'tipo_check');
+await ok('v9: etapa_pedido sigue la misma regla que «¿cómo va mi pedido?»', async () => {
+  const casos = [[['nuevo', false, false, null], 'esperando_pago'], [['nuevo', true, false, null], 'por_entrar_a_diseno'], [['ficha_lista', false, true, 'ficha_lista'], 'por_entrar_a_diseno'],
+    [['ficha_lista', false, false, 'en_cola_diseno'], 'en_diseno'], [['nuevo', false, false, 'requiere_revision'], 'revision'], [['nuevo', true, false, 'rechazado'], 'revision'],
+    [['stl_listo', true, false, 'stl_validado'], 'diseno_terminado'], [['en_produccion', true, false, 'stl_validado'], 'en_fabricacion'], [['enviado', true, false, null], 'enviado'],
+    [['entregado', false, true, 'stl_validado'], 'entregado'], [['cancelado', true, false, 'stl_validado'], 'cancelado']];
+  for (const [args, etapa] of casos) esperar((await q('select etapa_pedido($1, $2, $3, $4) e', args))[0].e === etapa, JSON.stringify(args) + ' → ' + etapa);
+  const r = await q(`select w.etapa a, etapa_pedido(p.estado, p.pagado, p.gratis, (select estado from disenos d where d.pedido = p.id order by version desc limit 1)) b
+                       from pedidos p, lateral pedidos_por_whatsapp('+52' || right(regexp_replace(p.whatsapp, '[^0-9]', '', 'g'), 10)) w where w.folio = p.folio`);
+  esperar(r.length >= 5 && r.every((x) => x.a === x.b), JSON.stringify(r.filter((x) => x.a !== x.b)));
+});
+
+// Tablero con datos sembrados a mano. T(d, 'hh:mm') = hace d días a esa hora, en hora del centro de México.
+const MX = `'America/Mexico_City'`;
+const T = (d, h) => `((((now() at time zone ${MX})::date - ${d}) + time '${h}') at time zone ${MX})`;
+const HOY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date());
+const dia = (d) => { const x = new Date(HOY + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - d); return x.toISOString().slice(0, 10); };
+const tablero = async (n) => (await como('service_role', () => q('select wa_tablero($1) t', [n])))[0].t;
+const igual = (real, esperado, que) => esperar(isDeepStrictEqual(real, esperado), `${que}: ${JSON.stringify(real)}`);
+const prod = (...v) => ['clasica', 'deportiva', 'sandalia', 'bostoniana'].map((producto, i) => ({ producto, pedidos: v[i][0], pagados: v[i][1], ventas_mxn: v[i][2] }));
+const etapas = (...v) => ['esperando_pago', 'por_entrar_a_diseno', 'en_diseno', 'revision', 'diseno_terminado', 'en_fabricacion', 'enviado', 'entregado', 'cancelado']
+  .map((etapa, i) => ({ etapa, pedidos: v[i] }));
+const horas = (o) => Array.from({ length: 24 }, (_, h) => o[h] || 0);
+const wa = (personas, personas_nuevas, recibidos, del_asistente, del_equipo, no_entregados, pases, solo_asistente, respuesta_equipo_min, pases_sin_respuesta) =>
+  ({ personas, personas_nuevas, recibidos, del_asistente, del_equipo, no_entregados, pases, solo_asistente, esperando_ahora: 2, respuesta_equipo_min, pases_sin_respuesta });
+const folio9 = (n) => 'OS-V9-' + String(n).padStart(2, '0');
+const [A, B, C, D, F] = ['+5215511110001', '+5215511110002', '+5215511110003', '+5215511110004', '+5215511110006'];
+await ok('v9: se siembran chats, mensajes, pases y pedidos en distintos días y horas', async () => {
+  await q('delete from wa_conversaciones');         // sin chats de antes (se borran también sus mensajes y pases)
+  await q('update pedidos set de_prueba = true');   // los pedidos de las pruebas de arriba quedan «de prueba»: ninguno debe contar
+  for (const [tel, d, h, pendiente] of [[A, 40, '10:00', false], [B, 6, '00:00', false], [C, 0, '00:00', true], [D, 7, '23:59:59', true], [F, 60, '09:00', false]])
+    await q(`insert into wa_conversaciones (telefono, pendiente, creado) values ($1, $2, ${T(d, h)})`, [tel, pendiente]);
+  const mensajes = [
+    [A, 'cliente', 40, '10:00'], [A, 'bot', 40, '10:01', 'delivered'], [A, 'asesor', 40, '10:38', 'delivered'], [A, 'cliente', 1, '23:59:59'], [A, 'bot', 0, '00:00', 'failed'],
+    [B, 'cliente', 6, '00:00'], [B, 'bot', 6, '00:01', 'sent'], [B, 'cliente', 6, '09:30'], [B, 'asesor', 6, '10:00', 'undelivered'], [B, 'asesor', 6, '10:20', 'delivered'],
+    [C, 'cliente', 0, '00:00'], [C, 'sistema', 0, '00:00'],
+    [D, 'cliente', 7, '23:59:59'], [D, 'cliente', 2, '12:00'], [D, 'asesor', 2, '12:30:10'], [D, 'asesor', 1, '08:40', 'read']];
+  for (const [tel, autor, d, h, envio = null] of mensajes)
+    await q(`insert into wa_mensajes (telefono, autor, texto, envio, creado) values ($1, $2, 'x', $3, ${T(d, h)})`, [tel, autor, envio]);
+  // Contestados: A a los 33 min, B a los 10 y en el mismo instante, D a los 20 min 10 s y a las 20 h. Sin contestar: C y los 8 de F.
+  const pases = [[A, 40, '10:05', 'pide factura'], [B, 6, '09:50', 'pide factura'], [B, 6, '10:20', 'tiene una queja'], [D, 2, '12:10', '  '], [C, 0, '00:00', 'tiene una queja'], [D, 2, '12:40', ' pide factura\n'],
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [F, 60, '10:00', 'zona ' + n])];
+  for (const [tel, d, h, motivo] of pases)
+    await q(`insert into wa_eventos (telefono, tipo, motivo, creado) values ($1, 'pase_a_persona', $2, ${T(d, h)})`, [tel, motivo]);
+  const P = (n, producto, total, creado, whatsapp, o = {}) => ({ n, producto, total, creado, whatsapp, gratis: false, pagado: null, estado: 'nuevo', prueba: false, disenos: [], ...o });
+  const pedidos = [
+    P(1, 'clasica', 1798, [0, '00:00'], '5511110001', { pagado: [0, '00:00'] }),                                         // A escribió antes
+    P(2, 'deportiva', 1998, [1, '23:59:59'], '5511110003', { pagado: [0, '00:00'], disenos: [[1, 'en_cola_diseno']] }),     // C escribió después
+    P(3, 'bostoniana', 0, [3, '15:00'], '5511110004', { gratis: true, disenos: [[2, 'stl_validado'], [1, 'en_cola_diseno']] }),
+    P(4, 'clasica', 1798, [6, '00:00'], '5512345678', { pagado: [5, '10:00'], estado: 'cancelado' }),
+    P(5, 'sandalia', 2798, [7, '23:59:59'], '5511110002', { pagado: [6, '08:00'], estado: 'en_produccion' }),
+    P(6, 'clasica', 1798, [20, '12:00'], '1234', { estado: 'cancelado' }),
+    P(7, 'deportiva', 1998, [45, '12:00'], '5511110001', { pagado: [44, '12:00'], estado: 'entregado' }),
+    P(8, 'clasica', 1798, [2, '10:00'], '+52 1 (55) 1111-0004', { disenos: [[1, 'requiere_revision']] }),
+    P(9, 'clasica', 1798, [0, '00:00'], '5511110001', { pagado: [0, '00:00'], prueba: true }),
+    P(10, 'bostoniana', 2858, [60, '09:00'], '5511110006', { estado: 'enviado' }),                                      // mismo instante que su chat: no es «antes»
+    P(11, 'deportiva', 0, [1, '12:00'], null, { gratis: true, pagado: [1, '12:00'] }),
+    P(12, 'clasica', 1500, [400, '12:00'], null, { pagado: [3, '12:00'] }),
+    P(13, 'sandalia', 2798, [4, '08:00'], '5511110003', { disenos: [[1, 'ficha_lista']] })];
+  for (const p of pedidos) {
+    const id = '99999999-0000-0000-0000-0000000009' + String(p.n).padStart(2, '0');
+    await q(`insert into pedidos (id, folio, creado, producto, precio_mxn, total_mxn, gratis, pagado, pagado_en, estado, whatsapp, de_prueba, datos, archivos)
+             values ($1, $2, ${T(...p.creado)}, $3, $4, $4, $5, $6, ${p.pagado ? T(...p.pagado) : 'null'}, $7, $8, $9, '{}', '{}')`,
+      [id, folio9(p.n), p.producto, p.total, p.gratis, !!p.pagado, p.estado, p.whatsapp, p.prueba]);
+    for (const [version, estado] of p.disenos) await q(`insert into disenos (pedido, version, estado, ficha) values ($1, $2, $3, '{}')`, [id, version, estado]);
+  }
+});
+await ok('v9: tablero de hoy: cuenta desde la medianoche del centro de México, sin el pedido de prueba', async () => {
+  igual(await tablero(1), {
+    dias: 1, desde: HOY, hasta: HOY,
+    whatsapp: wa(1, 1, 1, 1, 0, 1, 1, 0, null, 1),
+    pedidos: { nuevos: 1, pagados: 2, ventas_mxn: 3796, ticket_promedio_mxn: 1898, cortesias: 0, cancelados: 0, desde_whatsapp: 1,
+               por_producto: prod([1, 1, 1798], [0, 1, 1998], [0, 0, 0], [0, 0, 0]), por_etapa: etapas(0, 1, 0, 0, 0, 0, 0, 0, 0) },
+    por_dia: [{ dia: HOY, recibidos: 1, respondidos: 1, pedidos: 1 }],
+    por_hora: horas({ 0: 1 }),
+    motivos: [{ motivo: 'tiene una queja', veces: 1 }],
+    ultimos_pedidos: [{ folio: 'OS-V9-01', fecha: HOY, producto: 'clasica', total_mxn: 1798, pago: 'pagado', etapa: 'por_entrar_a_diseno' }],
+  }, 'hoy');
+});
+await ok('v9: lo de las 23:59:59 cuenta para ayer y lo de las 00:00 para hoy', async () => {
+  const t = await tablero(2);
+  esperar(t.desde === dia(1) && t.whatsapp.recibidos === 2 && t.whatsapp.solo_asistente === 1 && t.pedidos.nuevos === 3, JSON.stringify(t));
+  igual(t.por_dia, [{ dia: dia(1), recibidos: 1, respondidos: 1, pedidos: 2 }, { dia: HOY, recibidos: 1, respondidos: 1, pedidos: 1 }], 'por día');
+  igual(t.por_hora, horas({ 0: 1, 23: 1 }), 'por hora');
+});
+await ok('v9: tablero de 7 días: mensajes, pases, mediana de respuesta (con decimales), ventas, etapas y últimos pedidos', async () => {
+  igual(await tablero(7), {
+    dias: 7, desde: dia(6), hasta: HOY,
+    whatsapp: wa(4, 2, 5, 2, 4, 2, 5, 1, 15.1, 1),
+    pedidos: { nuevos: 7, pagados: 4, ventas_mxn: 8094, ticket_promedio_mxn: 2024, cortesias: 2, cancelados: 1, desde_whatsapp: 3,
+               por_producto: prod([3, 2, 3298], [2, 1, 1998], [1, 1, 2798], [1, 0, 0]), por_etapa: etapas(1, 2, 1, 1, 1, 0, 0, 0, 1) },
+    por_dia: [[6, 2, 3, 1], [5, 0, 0, 0], [4, 0, 0, 1], [3, 0, 0, 1], [2, 1, 1, 1], [1, 1, 1, 2], [0, 1, 1, 1]]
+      .map(([d, recibidos, respondidos, pedidos]) => ({ dia: dia(d), recibidos, respondidos, pedidos })),
+    por_hora: horas({ 0: 2, 9: 1, 12: 1, 23: 1 }),
+    motivos: [{ motivo: 'pide factura', veces: 2 }, { motivo: 'tiene una queja', veces: 2 }, { motivo: 'Sin motivo', veces: 1 }],
+    ultimos_pedidos: [[1, 0, 'clasica', 1798, 'pagado', 'por_entrar_a_diseno'], [2, 1, 'deportiva', 1998, 'pagado', 'en_diseno'],
+      [11, 1, 'deportiva', 0, 'cortesia', 'por_entrar_a_diseno'], [8, 2, 'clasica', 1798, 'pendiente', 'revision'], [3, 3, 'bostoniana', 0, 'cortesia', 'diseno_terminado'],
+      [13, 4, 'sandalia', 2798, 'pendiente', 'esperando_pago'], [4, 6, 'clasica', 1798, 'pagado', 'cancelado']]
+      .map(([n, d, producto, total_mxn, pago, etapa]) => ({ folio: folio9(n), fecha: dia(d), producto, total_mxn, pago, etapa })),
+  }, '7 días');
+});
+await ok('v9: tablero de 30 días: el borde de la semana y los cancelados', async () => {
+  const t = await tablero(30);
+  igual(t.whatsapp, wa(4, 3, 6, 2, 4, 2, 5, 1, 15.1, 1), 'whatsapp');
+  igual(t.pedidos, { nuevos: 9, pagados: 4, ventas_mxn: 8094, ticket_promedio_mxn: 2024, cortesias: 2, cancelados: 2, desde_whatsapp: 3,
+    por_producto: prod([4, 2, 3298], [2, 1, 1998], [2, 1, 2798], [1, 0, 0]), por_etapa: etapas(1, 2, 1, 1, 1, 1, 0, 0, 2) }, 'pedidos');
+  esperar(t.desde === dia(29) && t.por_dia.length === 30 && t.por_dia[0].dia === dia(29) && t.por_dia[29].dia === HOY, 'días');
+  igual(t.por_dia[22], { dia: dia(7), recibidos: 1, respondidos: 0, pedidos: 1 }, 'hace 7 días');
+  igual(t.por_dia[9], { dia: dia(20), recibidos: 0, respondidos: 0, pedidos: 1 }, 'hace 20 días');
+  igual(t.por_hora, horas({ 0: 2, 9: 1, 12: 1, 23: 2 }), 'por hora');
+});
+await ok('v9: tablero de 90 días: mediana impar, solo 8 motivos, y no cuenta a quien escribió después de su pedido', async () => {
+  const t = await tablero(90);
+  igual(t.whatsapp, wa(4, 5, 7, 3, 5, 2, 14, 0, 20.2, 9), 'whatsapp');
+  igual(t.pedidos, { nuevos: 11, pagados: 5, ventas_mxn: 10092, ticket_promedio_mxn: 2018, cortesias: 2, cancelados: 2, desde_whatsapp: 3,
+    por_producto: prod([4, 2, 3298], [3, 2, 3996], [2, 1, 2798], [2, 0, 0]), por_etapa: etapas(1, 2, 1, 1, 1, 1, 1, 1, 2) }, 'pedidos');
+  igual(t.motivos, [['pide factura', 3], ['tiene una queja', 2], ['Sin motivo', 1], ...[1, 2, 3, 4, 5].map((n) => ['zona ' + n, 1])].map(([motivo, veces]) => ({ motivo, veces })), 'motivos');
+  igual(t.por_hora, horas({ 0: 2, 9: 1, 10: 1, 12: 1, 23: 2 }), 'por hora');
+  const suma = (k) => t.por_dia.reduce((s, x) => s + x[k], 0);
+  esperar(t.por_dia.length === 90 && suma('recibidos') === 7 && suma('respondidos') === 8 && suma('pedidos') === 11, 'sumas por día');
+  const u = t.ultimos_pedidos, seis = u.find((x) => x.folio === 'OS-V9-06');
+  esperar(u.length === 11 && u.at(-1).folio === 'OS-V9-10' && u.at(-1).pago === 'pendiente' && u.at(-1).etapa === 'enviado' && seis.pago === 'cancelado' && seis.fecha === dia(20), JSON.stringify(u));
+});
+await ok('v9: tablero de 366 días: un elemento por día; lo pagado cuenta por la fecha del pago, no la del pedido', async () => {
+  const t = await tablero(366);
+  esperar(t.dias === 366 && t.desde === dia(365) && t.hasta === HOY && t.por_dia.length === 366 && t.por_dia[0].dia === dia(365) && t.por_dia[365].dia === HOY, 'días');
+  esperar(t.pedidos.nuevos === 11 && t.pedidos.pagados === 5 && t.pedidos.ventas_mxn === 10092, JSON.stringify(t.pedidos));
+});
+for (const n of [0, 367, 400, -1, null])
+  await falla(`v9: el tablero no acepta un periodo de ${n} días`, () => tablero(n), 'Periodo no v');
+await ok('v9: últimos pedidos: como máximo 15, del más nuevo al más viejo', async () => {
+  for (let i = 14; i <= 18; i++)
+    await q(`insert into pedidos (id, folio, creado, producto, precio_mxn, total_mxn, datos, archivos)
+             values ($1, $2, ${T(5, '12:00')} + make_interval(mins => $3), 'clasica', 1798, 1798, '{}', '{}')`, ['99999999-0000-0000-0000-0000000009' + i, folio9(i), i]);
+  const u = (await tablero(90)).ultimos_pedidos.map((x) => x.folio);
+  esperar(u.join() === [1, 2, 11, 8, 3, 13, 18, 17, 16, 15, 14, 4, 5, 6, 7].map(folio9).join(), u.join());
+});
+await ok('v9: sin chats ni pedidos, el tablero da ceros (no vacíos)', async () => {
+  await q('delete from wa_conversaciones'); await q('update pedidos set de_prueba = true');
+  igual(await tablero(30), {
+    dias: 30, desde: dia(29), hasta: HOY,
+    whatsapp: { ...wa(0, 0, 0, 0, 0, 0, 0, 0, null, 0), esperando_ahora: 0 },
+    pedidos: { nuevos: 0, pagados: 0, ventas_mxn: 0, ticket_promedio_mxn: null, cortesias: 0, cancelados: 0, desde_whatsapp: 0,
+               por_producto: prod([0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]), por_etapa: etapas(0, 0, 0, 0, 0, 0, 0, 0, 0) },
+    por_dia: Array.from({ length: 30 }, (_, i) => ({ dia: dia(29 - i), recibidos: 0, respondidos: 0, pedidos: 0 })),
+    por_hora: horas({}), motivos: [], ultimos_pedidos: [],
+  }, 'vacío');
+});
+
+// Permisos de la v9
+await ok('v9: las tablas nuevas tienen RLS activado', async () => {
+  const r = await q(`select relname, relrowsecurity from pg_class where relname in ('wa_eventos', 'wa_respuestas_rapidas') and relkind = 'r'`);
+  esperar(r.length === 2 && r.every((x) => x.relrowsecurity), JSON.stringify(r));
+});
+for (const rol of ['anon', 'authenticated'])
+  for (const [que, sql] of [['ver el tablero', 'select wa_tablero(30)'], ['leer los pases', 'select * from wa_eventos'], ['leer las respuestas rápidas', 'select * from wa_respuestas_rapidas'],
+    ['agregar respuestas rápidas', `insert into wa_respuestas_rapidas (atajo, texto) values ('hack', 'x')`], ['usar el contador de pases', `select nextval('public.wa_eventos_id_seq')`],
+    ['usar etapa_pedido', `select etapa_pedido('nuevo', true, false, null)`], ['pasar un chat a una persona', `select wa_pasar_a_persona('+5215511110001', 'x')`]])
+    await falla(`v9: ${rol === 'anon' ? 'la página (anon)' : 'un usuario con sesión (authenticated)'} no puede ${que}`, () => como(rol, () => q(sql)), 'permission denied');
+await ok('v9: el servidor (service_role) ve el tablero, los pases y cambia las respuestas rápidas', async () => {
+  await como('service_role', async () => {
+    await q('select wa_tablero(7)'); await q('select * from wa_eventos');
+    const n = await q(`insert into wa_respuestas_rapidas (atajo, texto) values ('envio', 'Envío gratis.') returning id`);
+    await q(`update wa_respuestas_rapidas set texto = 'Envío gratis a todo México.' where id = $1`, [n[0].id]);
+    esperar((await q('select texto from wa_respuestas_rapidas where id = $1', [n[0].id]))[0].texto === 'Envío gratis a todo México.', 'no cambió');
+    await q('delete from wa_respuestas_rapidas where id = $1', [n[0].id]);
+  });
 });
 
 console.log(`\n${pasos} correctas, ${fallos} con fallo`);

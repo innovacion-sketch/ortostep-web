@@ -12,6 +12,7 @@ import logging
 import subprocess
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 AQUI = Path(__file__).parent
@@ -98,6 +99,26 @@ async def hasta(condicion, que, segundos=8.0):
     raise AssertionError(f"no pasó a tiempo: {que}")
 
 
+def funciones_del_panel(*nombres: str) -> str:
+    """Saca funciones de panel.js para probarlas con node, sin abrir un navegador."""
+    codigo = (AQUI.parent / "ortostep_whatsapp" / "panel" / "panel.js").read_text(encoding="utf-8")
+    partes = []
+    for nombre in nombres:
+        inicio, nivel = codigo.index(f"function {nombre}("), 0
+        for i in range(codigo.index("{", inicio), len(codigo)):
+            nivel += {"{": 1, "}": -1}.get(codigo[i], 0)
+            if nivel == 0:
+                partes.append(codigo[inicio:i + 1])
+                break
+    return "\n".join(partes)
+
+
+def probar_en_node(js: str):
+    r = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
 async def principal(solo_servir: bool):
     nodo = subprocess.Popen(["node", "servidor_local.mjs", str(P_BASE)], cwd=AQUI.parent.parent / "supabase" / "pruebas")
     tw = TwilioFalso()
@@ -157,7 +178,7 @@ async def principal(solo_servir: bool):
             await asyncio.Event().wait()
 
         s = (await c.get("/salud")).json()
-        assert s["listo"] and not s["faltan"] and s["base_de_datos"] == "ok", s
+        assert s["listo"] and not s["faltan"] and s["base_de_datos"] == "ok" and s["tablero"] == "ok", s
         ok("/salud dice que está listo")
 
         r = await twilio_manda({"From": f"whatsapp:{ANA}", "To": f"whatsapp:{NUMERO}", "Body": "hola"}, firma="falsa")
@@ -204,7 +225,8 @@ async def principal(solo_servir: bool):
         ok("al pasar a una persona, el asistente se calla")
 
         # ---------- Panel ----------
-        for metodo, ruta in (("GET", "chats"), ("GET", "ajustes"), ("POST", "probar"), ("GET", "archivo/1"), ("POST", f"chats/{ANA}/borrar")):
+        for metodo, ruta in (("GET", "chats"), ("GET", "ajustes"), ("POST", "probar"), ("GET", "archivo/1"), ("POST", f"chats/{ANA}/borrar"),
+                             ("GET", "tablero?dias=30"), ("GET", "rapidas"), ("POST", "rapidas"), ("PUT", "rapidas/1"), ("DELETE", "rapidas/1")):
             assert (await panel(metodo, ruta)).status_code == 401, ruta
         assert (await c.post("/panel/api/entrar", json={"clave": "otra"})).status_code == 401
         assert (await c.get("/panel/api/chats", cookies={"ortostep_panel": f"{int(time.time()) + 999}.{'0' * 64}"})).status_code == 401
@@ -215,6 +237,10 @@ async def principal(solo_servir: bool):
         c.cookies.set("ortostep_panel", r.headers["set-cookie"].split("ortostep_panel=")[1].split(";")[0], domain="127.0.0.1", path="/panel")
         ok("el panel pide contraseña en todas sus rutas")
         assert (await c.post(f"/panel/api/chats/{ANA}/borrar")).status_code == 403
+        for metodo, ruta in (("POST", "rapidas"), ("PUT", "rapidas/1"), ("DELETE", "rapidas/1")):
+            r = await c.request(metodo, "/panel/api/" + ruta, json=None if metodo == "DELETE" else {"atajo": "x", "texto": "y"})
+            assert r.status_code == 403, (ruta, r.text)
+        assert not await sql("select 1 from wa_respuestas_rapidas where atajo = 'x'")
         ok("otra página no puede usar la sesión abierta")
         ch = (await panel("GET", "chats")).json()
         assert [x["telefono"] for x in ch] == [ANA, BETO] and ch[0]["pendiente"]
@@ -332,6 +358,174 @@ async def principal(solo_servir: bool):
         await hasta(lambda: len(tw.enviados) > antes, "avisar del tope")
         assert len(peticiones) == llamadas and (await conv("+5215599999999"))["modo"] == "humano"
         ok("con el tope diario, ya no gasta en IA y pasa a una persona")
+
+        # ---------- Resumen (tablero) ----------
+        for d in ("", "0", "2", "365", "treinta"):
+            r = await panel("GET", f"tablero?dias={d}")
+            assert r.status_code == 400 and r.json()["detail"] == "Elige un periodo válido.", (d, r.text)
+        assert (await panel("GET", "tablero")).status_code == 400
+        ok("el resumen solo acepta los periodos que ofrece el panel")
+
+        async def uno(q):
+            return next(iter((await sql(q))[0].values()))
+
+        async def tablero(dias):
+            r = await panel("GET", f"tablero?dias={dias}")
+            assert r.status_code == 200, r.text
+            return r.json()
+
+        # Un pedido pagado (sin chat antes) y uno de prueba, que no debe contar en nada.
+        pa, pb, pc = "a0000000-0000-0000-0000-000000000001", "b0000000-0000-0000-0000-000000000002", "c0000000-0000-0000-0000-000000000003"
+        await sql(f"""select crear_pedido('{pb}', 'deportiva', '{{"nombre":"BRUNO PAZ","whatsapp":"3311112222"}}', '{{}}')""")
+        await sql(f"update pedidos set pagado = true, pagado_en = now() where id = '{pb}'")
+        await sql(f"""select crear_pedido('{pc}', 'clasica', '{{"nombre":"PEDIDO DE PRUEBA","whatsapp":"5512345678"}}', '{{}}')""")
+        await sql(f"update pedidos set de_prueba = true, pagado = true, pagado_en = now() where id = '{pc}'")
+        venta, fa, fb = (await uno(f"select total_mxn from pedidos where id = '{pb}'"), await uno(f"select folio from pedidos where id = '{pa}'"),
+                         await uno(f"select folio from pedidos where id = '{pb}'"))
+        await asyncio.sleep(0.5)  # que termine de guardarse lo anterior
+
+        esperado = {
+            "personas": await uno("select count(distinct telefono) from wa_mensajes where autor = 'cliente'"),
+            "personas_nuevas": await uno("select count(*) from wa_conversaciones"),
+            "recibidos": await uno("select count(*) from wa_mensajes where autor = 'cliente'"),
+            "del_asistente": await uno("select count(*) from wa_mensajes where autor = 'bot'"),
+            "del_equipo": await uno("select count(*) from wa_mensajes where autor = 'asesor'"),
+            "no_entregados": await uno("select count(*) from wa_mensajes where autor in ('bot', 'asesor') and envio in ('failed', 'undelivered')"),
+            "pases": await uno("select count(*) from wa_eventos where tipo = 'pase_a_persona'"),
+            "solo_asistente": await uno("""select count(distinct m.telefono) from wa_mensajes m where m.autor = 'cliente'
+                                           and not exists (select 1 from wa_eventos e where e.telefono = m.telefono)"""),
+            "esperando_ahora": await uno("select count(*) from wa_conversaciones where pendiente"),
+            "pases_sin_respuesta": await uno("""select count(*) from wa_eventos e where not exists (select 1 from wa_mensajes m
+                                                where m.telefono = e.telefono and m.autor = 'asesor' and m.creado >= e.creado)"""),
+        }
+        t = await tablero(30)
+        w, p = t["whatsapp"], t["pedidos"]
+        assert {k: w[k] for k in esperado} == esperado, (w, esperado)
+        assert esperado["pases"] >= 5 and esperado["no_entregados"] >= 1 and esperado["pases_sin_respuesta"] >= 1
+        assert isinstance(w["respuesta_equipo_min"], (int, float)) and w["respuesta_equipo_min"] >= 0, w
+        assert "Pide hablar con alguien" in [x["motivo"] for x in await sql(f"select motivo from wa_eventos where telefono = '{ANA}'")]
+        ok("el resumen cuenta bien los mensajes, los pases a una persona y quién espera")
+
+        dias = [date.fromisoformat(x["dia"]) for x in t["por_dia"]]
+        assert t["dias"] == 30 and len(dias) == 30 and len(t["por_hora"]) == 24
+        assert all((b - a).days == 1 for a, b in zip(dias, dias[1:])) and t["por_dia"][0]["dia"] == t["desde"] and t["por_dia"][-1]["dia"] == t["hasta"]
+        assert t["hasta"] == await uno("select to_char(now() at time zone 'America/Mexico_City', 'YYYY-MM-DD')")
+        assert sum(t["por_hora"]) == w["recibidos"] == sum(x["recibidos"] for x in t["por_dia"])
+        assert sum(x["respondidos"] for x in t["por_dia"]) == w["del_asistente"] + w["del_equipo"]
+        assert sum(x["pedidos"] for x in t["por_dia"]) == p["nuevos"]
+        veces = {x["motivo"]: x["veces"] for x in t["motivos"]}
+        assert len(t["motivos"]) <= 8 and veces["Pide hablar con alguien"] == await uno("select count(*) from wa_eventos where motivo = 'Pide hablar con alguien'")
+        assert [x["veces"] for x in t["motivos"]] == sorted(veces.values(), reverse=True)
+        ok("el resumen trae un dato por cada día y por cada hora, y los motivos más comunes")
+
+        assert (p["nuevos"], p["pagados"], p["ventas_mxn"], p["ticket_promedio_mxn"], p["cortesias"], p["cancelados"], p["desde_whatsapp"]) == (
+            2, 1, venta, venta, 0, 0, 1), p
+        assert p["por_producto"] == [{"producto": "clasica", "pedidos": 1, "pagados": 0, "ventas_mxn": 0},
+                                     {"producto": "deportiva", "pedidos": 1, "pagados": 1, "ventas_mxn": venta},
+                                     {"producto": "sandalia", "pedidos": 0, "pagados": 0, "ventas_mxn": 0},
+                                     {"producto": "bostoniana", "pedidos": 0, "pagados": 0, "ventas_mxn": 0}], p["por_producto"]
+        etapas = ["esperando_pago", "por_entrar_a_diseno", "en_diseno", "revision", "diseno_terminado", "en_fabricacion", "enviado", "entregado", "cancelado"]
+        assert p["por_etapa"] == [{"etapa": e, "pedidos": 1 if e in ("esperando_pago", "por_entrar_a_diseno") else 0} for e in etapas], p["por_etapa"]
+        assert t["ultimos_pedidos"] == [
+            {"folio": fb, "fecha": t["hasta"], "producto": "deportiva", "total_mxn": venta, "pago": "pagado", "etapa": "por_entrar_a_diseno"},
+            {"folio": fa, "fecha": t["hasta"], "producto": "clasica", "total_mxn": await uno(f"select total_mxn from pedidos where id = '{pa}'"),
+             "pago": "pendiente", "etapa": "esperando_pago"}], t["ultimos_pedidos"]
+        texto = json.dumps(t, ensure_ascii=False)
+        assert "LÓPEZ" not in texto and "BRUNO" not in texto and "5512345678" not in texto and "3311112222" not in texto
+        ok("el resumen cuenta ventas y etapas sin los pedidos de prueba y sin datos personales")
+
+        CARLA = "+5215587654321"
+        await escribe(CARLA, "quiero hablar con una persona")
+        await hasta(lambda: sql(f"select 1 from wa_mensajes where telefono = '{CARLA}' and autor = 'bot'"), "que el asistente pase a Carla")
+        w2 = (await tablero(30))["whatsapp"]
+        cambio = {k: w2[k] - w[k] for k in ("personas", "personas_nuevas", "recibidos", "del_asistente", "del_equipo", "pases", "solo_asistente",
+                                            "esperando_ahora", "pases_sin_respuesta")}
+        assert cambio == {"personas": 1, "personas_nuevas": 1, "recibidos": 1, "del_asistente": 1, "del_equipo": 0, "pases": 1, "solo_asistente": 0,
+                          "esperando_ahora": 1, "pases_sin_respuesta": 1}, cambio
+        assert await sql(f"select tipo, motivo from wa_eventos where telefono = '{CARLA}'") == [{"tipo": "pase_a_persona", "motivo": "Pide hablar con alguien"}]
+        assert (await panel("POST", f"chats/{CARLA}/responder", json={"texto": "Hola Carla, te atiendo yo"})).status_code == 200
+        w3 = (await tablero(30))["whatsapp"]
+        assert (w3["del_equipo"] - w2["del_equipo"], w3["pases_sin_respuesta"] - w2["pases_sin_respuesta"], w3["esperando_ahora"] - w2["esperando_ahora"]) == (1, -1, -1), w3
+        assert w3["respuesta_equipo_min"] is not None and w3["respuesta_equipo_min"] >= 0
+        ok("cuando el asistente pasa un chat a una persona, deja un evento y se cuenta en el resumen")
+
+        for d in (1, 7, 90):
+            x = await tablero(d)
+            assert x["dias"] == d and len(x["por_dia"]) == d and x["hasta"] == t["hasta"] and set(x) == set(t), x.keys()
+            assert x["whatsapp"]["recibidos"] <= w3["recibidos"] if d == 1 else x["whatsapp"]["recibidos"] == w3["recibidos"]
+        assert (await tablero(1))["desde"] == t["hasta"]
+        ok("el resumen funciona con hoy, 7, 30 y 90 días")
+
+        # ---------- Respuestas rápidas ----------
+        rapidas = (await panel("GET", "rapidas")).json()
+        assert {x["atajo"] for x in rapidas} == {"saludo", "pedido", "precios", "gracias"}, rapidas
+        assert all(set(x) == {"id", "atajo", "texto", "texto_listo", "orden"} for x in rapidas)
+        assert [(x["orden"], x["atajo"]) for x in rapidas] == sorted((x["orden"], x["atajo"]) for x in rapidas)
+        precios = next(x for x in rapidas if x["atajo"] == "precios")
+        assert "${precio_clasica}" in precios["texto"] and "Plantilla Clásica $1,850" in precios["texto_listo"], precios
+        assert all("{" not in x["texto_listo"] for x in rapidas)
+        ok("las respuestas rápidas traen los datos de la pestaña Datos ya puestos")
+
+        r = await panel("POST", "rapidas", json={"atajo": " /Envio Gratis ", "texto": "  Envío gratis; la Clásica cuesta ${precio_clasica}.  "})
+        assert r.status_code == 200, r.text
+        nueva = r.json()
+        assert {k: v for k, v in nueva.items() if k != "id"} == {"atajo": "envio-gratis", "texto": "Envío gratis; la Clásica cuesta ${precio_clasica}.",
+                                                                "texto_listo": "Envío gratis; la Clásica cuesta $1,850.", "orden": 100}, nueva
+        assert nueva["id"] in [x["id"] for x in (await panel("GET", "rapidas")).json()]
+        r = await panel("POST", "rapidas", json={"atajo": "ENVIO-gratis", "texto": "otra"})
+        assert r.status_code == 409 and r.json()["detail"] == "Ya hay una respuesta rápida con ese atajo.", r.text
+        for atajo in ("envío", "a" * 31, "a" * 200):
+            r = await panel("POST", "rapidas", json={"atajo": atajo, "texto": "hola"})
+            assert r.status_code == 400 and r.json()["detail"] == "El atajo va en minúsculas, sin espacios ni acentos, por ejemplo: saludo", r.text
+        r = await panel("POST", "rapidas", json={"atajo": "precio", "texto": "Cuesta {precio_clasik}"})
+        assert r.status_code == 400 and "{precio_clasik}" in r.json()["detail"], r.text
+        for texto in ("   ", "x" * 2001, "x" * 6000):
+            r = await panel("POST", "rapidas", json={"atajo": "precio", "texto": texto})
+            assert r.status_code == 400 and isinstance(r.json()["detail"], str), r.text
+        assert not await sql("select 1 from wa_respuestas_rapidas where atajo in ('envío', 'precio')")
+        ok("revisa el atajo, el texto y los {datos}, y no deja atajos repetidos")
+
+        assert (await panel("PUT", "ajustes/precio_clasica", json={"valor": "1900"})).status_code == 200
+        assert next(x for x in (await panel("GET", "rapidas")).json() if x["id"] == nueva["id"])["texto_listo"].endswith("$1,900.")
+        assert (await panel("PUT", "ajustes/precio_clasica", json={"valor": "1850"})).status_code == 200
+        r = await panel("PUT", f"rapidas/{nueva['id']}", json={"atajo": "envio", "texto": " El envío es gratis a todo México. "})
+        assert r.status_code == 200 and (r.json()["atajo"], r.json()["texto_listo"]) == ("envio", "El envío es gratis a todo México."), r.text
+        assert (await panel("PUT", f"rapidas/{nueva['id']}", json={"atajo": "saludo", "texto": "x"})).status_code == 409
+        for malo in ("999999", "99999999999999999999", "9223372036854775808", "0", "-1"):   # el segundo y el tercero no caben en la base
+            for metodo, cuerpo in (("PUT", {"atajo": "nada", "texto": "x"}), ("DELETE", None)):
+                r = await panel(metodo, f"rapidas/{malo}", json=cuerpo)
+                assert r.status_code == 404 and r.json()["detail"] == "Esa respuesta rápida no existe.", (metodo, malo, r.text)
+        r = await panel("DELETE", f"rapidas/{nueva['id']}")
+        assert r.status_code == 200 and r.json()["atajo"] == "envio", r.text
+        r = await panel("DELETE", f"rapidas/{nueva['id']}")
+        assert r.status_code == 404 and r.json()["detail"] == "Esa respuesta rápida no existe."
+        assert {x["atajo"] for x in (await panel("GET", "rapidas")).json()} == {"saludo", "pedido", "precios", "gracias"}
+        ok("las respuestas rápidas se agregan, se cambian y se borran desde el panel, y siguen los precios")
+
+        r = probar_en_node(funciones_del_panel("duracion", "barraEscrita") + """
+            const cuadro = (value, cursor) => ({ value, selectionStart: cursor, selectionEnd: cursor });
+            console.log(JSON.stringify({
+              tiempos: [null, 0.4, 59.4, 59.6, 61, 1439.6, 2880].map(duracion),
+              barras: [cuadro('Hola /saludo', 9), cuadro('Hola /saludo', 12), cuadro('/pre', 4), cuadro('Hola /sal mundo', 9), cuadro('Hola/sal', 8)].map(barraEscrita)
+            }));""")
+        assert r["tiempos"] == ["—", "menos de 1 min", "59 min", "1 h", "1 h 1 min", "1 día", "2 días"], r["tiempos"]
+        assert r["barras"] == [{"inicio": 5, "fin": 12, "q": "sal"}, {"inicio": 5, "fin": 12, "q": "saludo"}, {"inicio": 0, "fin": 4, "q": "pre"},
+                               {"inicio": 5, "fin": 9, "q": "sal"}, None], r["barras"]
+        ok("el panel redondea bien el tiempo de respuesta y la respuesta rápida cambia el /atajo completo")
+
+        await sql("alter table wa_respuestas_rapidas rename to wa_respuestas_rapidas_x")
+        await sql("alter function wa_tablero(integer) rename to wa_tablero_x")
+        try:
+            for metodo, ruta, cuerpo in (("GET", "rapidas", None), ("GET", "tablero?dias=7", None), ("POST", "rapidas", {"atajo": "x", "texto": "y"}),
+                                         ("PUT", "rapidas/1", {"atajo": "x", "texto": "y"}), ("DELETE", "rapidas/1", None)):
+                r = await panel(metodo, ruta, json=cuerpo)
+                assert r.status_code == 503 and r.json()["detail"] == "Falta ejecutar schema_v9_tablero.sql en Supabase.", (ruta, r.text)
+            assert (await panel("GET", "chats")).status_code == 200
+        finally:
+            await sql("alter table wa_respuestas_rapidas_x rename to wa_respuestas_rapidas")
+            await sql("alter function wa_tablero_x(integer) rename to wa_tablero")
+        assert (await panel("GET", "rapidas")).status_code == 200
+        ok("si falta el SQL del tablero, el panel lo dice claro y lo demás sigue funcionando")
 
         await panel("POST", f"chats/{ANA}/borrar")
         assert not await sql(f"select 1 from wa_mensajes where telefono = '{ANA}'") and await sql("select 1 from pedidos")

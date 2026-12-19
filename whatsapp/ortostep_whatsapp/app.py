@@ -7,7 +7,7 @@ import hmac
 import logging
 import re
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 import anthropic
@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from .agente import Agente, FallaDelAsistente, armar_mensajes
 from .base import Base, ErrorBase, ahora
 from .config import Config, normalizar_telefono
-from .conocimiento import Conocimiento, claves_desconocidas, describir_pedidos
+from .conocimiento import Conocimiento, claves_desconocidas, describir_pedidos, normalizar_atajo, rellenar
 from .servicio import Servicio, corto
 from .twilio_canal import ErrorDeEnvio, Twilio, firma_valida, leer_entrante
 
@@ -33,6 +33,9 @@ VACIO = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response/>"
 SIN_BASE = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Message>Tenemos un problema técnico en este momento. "
             "Por favor escríbenos de nuevo en unos minutos.</Message></Response>")
 DIAS_SESION = 7
+PERIODOS = {"1", "7", "30", "90"}   # días que se pueden ver en el Resumen
+FALTA_V9 = "Falta ejecutar schema_v9_tablero.sql en Supabase."
+ID_MAXIMO = 9223372036854775807   # el mayor número que cabe en un id (bigint) de la base
 
 
 # ---------- Lo que manda el panel ----------
@@ -53,6 +56,12 @@ class Pregunta(BaseModel):
     pregunta: str = Field(min_length=3, max_length=300)
     respuesta: str = Field(min_length=1, max_length=3000)
     activa: bool = True
+
+
+class Rapida(BaseModel):
+    # Sin topes aquí: revisar_rapida los revisa y contesta con un mensaje claro (aquí saldría un error que el panel no explica).
+    atajo: str
+    texto: str
 
 
 class Dicho(BaseModel):
@@ -108,23 +117,37 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         return RedirectResponse("/panel/")
 
     # ---------- Salud ----------
-    revision = {"cuando": 0.0, "base": ""}
+    revision = {"cuando": 0.0, "base": "", "tablero": ""}
+
+    def explicar(e: ErrorBase, falta: str) -> str:
+        return (falta if e.estado == 404 else
+                "la clave secreta no es válida" if e.estado in (401, 403) else f"sin conexión ({e.estado})")
 
     @app.get("/salud")
     async def salud():
         """Dice si está listo y qué falta. No muestra claves ni datos de clientes."""
         if time.monotonic() - revision["cuando"] > 15 or not revision["cuando"]:
+            contesta = True
             try:
                 for t in ("ajustes", "bot_respuestas", "wa_mensajes", "wa_bandeja"):
                     await base.leer(t, select="*", limit="1")
                 revision["base"] = "ok"
             except ErrorBase as e:
-                revision["base"] = ("falta ejecutar schema_v4_whatsapp.sql en Supabase" if e.estado == 404 else
-                                    "la clave secreta no es válida" if e.estado in (401, 403) else f"sin conexión ({e.estado})")
+                revision["base"] = explicar(e, "falta ejecutar schema_v4_whatsapp.sql en Supabase")
+                contesta = e.estado == 404
+            # El tablero (v9) va aparte y no cambia "listo": el asistente contesta aunque falte.
+            revision["tablero"] = revision["base"]
+            if contesta:
+                try:
+                    await base.leer("wa_respuestas_rapidas", select="id", limit="1")
+                    revision["tablero"] = "ok"
+                except ErrorBase as e:
+                    revision["tablero"] = explicar(e, "falta ejecutar schema_v9_tablero.sql")
             revision["cuando"] = time.monotonic()
         faltan = cfg.faltan()
         return {"listo": not faltan and revision["base"] == "ok" and not agente.ultimo_error, "faltan": faltan,
-                "base_de_datos": revision["base"], "modelo": cfg.modelo, "ultimo_error_ia": agente.ultimo_error or None,
+                "base_de_datos": revision["base"], "tablero": revision["tablero"], "modelo": cfg.modelo,
+                "ultimo_error_ia": agente.ultimo_error or None,
                 "notas_de_voz": bool(cfg.groq_clave), "avisos": bool(cfg.avisos_url), "version": 1}
 
     # ---------- Twilio ----------
@@ -339,6 +362,83 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
             raise HTTPException(404, "Esa respuesta no existe.")
         saber.olvidar()
         return filas[0]
+
+    # ---------- Panel: resumen y respuestas rápidas (schema_v9_tablero.sql) ----------
+    @contextmanager
+    def tablas_v9():
+        """Lo del tablero es opcional: si falta su SQL se dice claro, y el resto del panel sigue igual."""
+        try:
+            yield
+        except ErrorBase as e:
+            if e.estado == 404:
+                raise HTTPException(503, FALTA_V9) from None
+            if e.estado == 409 or "duplicate key" in e.mensaje:
+                raise HTTPException(409, "Ya hay una respuesta rápida con ese atajo.") from None
+            raise
+
+    @app.get("/panel/api/tablero", dependencies=[Depends(exigir_sesion)])
+    async def tablero(dias: str = ""):
+        if dias not in PERIODOS:
+            raise HTTPException(400, "Elige un periodo válido.")
+        with tablas_v9():
+            return await base.rpc("wa_tablero", reintentar=True, p_dias=int(dias))
+
+    async def listas(filas: list[dict]) -> list[dict]:
+        """Cada respuesta rápida con sus {datos} ya cambiados por el valor de la pestaña Datos."""
+        ajustes = (await saber.actual()).ajustes
+        return [{"id": f["id"], "atajo": f["atajo"], "texto": f["texto"], "texto_listo": rellenar(f["texto"], ajustes),
+                 "orden": f["orden"]} for f in filas]
+
+    async def revisar_rapida(r: Rapida) -> dict:
+        atajo = normalizar_atajo(r.atajo)
+        if not atajo:
+            raise HTTPException(400, "El atajo va en minúsculas, sin espacios ni acentos, por ejemplo: saludo")
+        texto = r.texto.strip()
+        if not texto:
+            raise HTTPException(400, "Escribe el texto de la respuesta rápida.")
+        if len(texto) > 2000:
+            raise HTTPException(400, "El texto puede tener hasta 2000 caracteres.")
+        raras = claves_desconocidas(texto, (await saber.actual()).ajustes)
+        if raras:
+            raise HTTPException(400, "No existe este dato: " + ", ".join("{" + c + "}" for c in raras) + ". Revisa la pestaña Datos.")
+        return {"atajo": atajo, "texto": texto}
+
+    def revisar_id(id: int) -> None:
+        """Un número que no cabe en la base no puede ser de ninguna respuesta (y la base contestaría con un error)."""
+        if not 0 < id <= ID_MAXIMO:
+            raise HTTPException(404, "Esa respuesta rápida no existe.")
+
+    @app.get("/panel/api/rapidas", dependencies=[Depends(exigir_sesion)])
+    async def ver_rapidas():
+        with tablas_v9():
+            filas = await base.leer("wa_respuestas_rapidas", select="id,atajo,texto,orden", order="orden.asc,atajo.asc")
+        return await listas(filas)
+
+    @app.post("/panel/api/rapidas", dependencies=[Depends(exigir_sesion)])
+    async def agregar_rapida(r: Rapida):
+        fila = await revisar_rapida(r)
+        with tablas_v9():
+            fila = await base.insertar("wa_respuestas_rapidas", fila)
+        return (await listas([fila]))[0]
+
+    @app.put("/panel/api/rapidas/{id}", dependencies=[Depends(exigir_sesion)])
+    async def guardar_rapida(id: int, r: Rapida):
+        revisar_id(id)
+        fila = await revisar_rapida(r)
+        with tablas_v9():
+            filas = await base.cambiar("wa_respuestas_rapidas", {"id": f"eq.{id}"}, fila)
+        if not filas:
+            raise HTTPException(404, "Esa respuesta rápida no existe.")
+        return (await listas(filas))[0]
+
+    @app.delete("/panel/api/rapidas/{id}", dependencies=[Depends(exigir_sesion)])
+    async def borrar_rapida(id: int):
+        revisar_id(id)
+        with tablas_v9():
+            filas = await base.borrar("wa_respuestas_rapidas", {"id": f"eq.{id}"})
+        if not filas:
+            raise HTTPException(404, "Esa respuesta rápida no existe.")
+        return (await listas(filas))[0]
 
     # ---------- Panel: probar sin mandar nada por WhatsApp ----------
     @app.post("/panel/api/probar", dependencies=[Depends(exigir_sesion)])

@@ -23,8 +23,10 @@
   <header class="barra">
     <strong>ORTOSTEP</strong>
     <nav aria-label="Secciones">
-      <button data-seccion="chats" aria-current="page">Chats <span id="globo" class="globo" hidden></span></button>
-      <button data-seccion="respuestas">Respuestas</button>
+      <button data-seccion="resumen" aria-current="page">Resumen</button>
+      <button data-seccion="chats">Chats <span id="globo" class="globo" hidden></span></button>
+      <button data-seccion="rapidas">Respuestas rápidas</button>
+      <button data-seccion="respuestas">Asistente</button>
       <button data-seccion="datos">Datos</button>
       <button data-seccion="probar">Probar</button>
     </nav>
@@ -33,11 +35,132 @@
 
   <p id="aviso" class="aviso" role="status" hidden></p>
 
-  <section id="s-chats" class="chats">
+  <section id="s-resumen" class="pagina ancha">
+    <div class="encabezado">
+      <h1>Resumen</h1>
+      <div class="filtros-resumen">
+        <label for="periodo">Periodo</label>
+        <select id="periodo">
+          <option value="1">Hoy</option>
+          <option value="7">Últimos 7 días</option>
+          <option value="30" selected>Últimos 30 días</option>
+          <option value="90">Últimos 90 días</option>
+        </select>
+        <button id="actualizar" type="button">Actualizar</button>
+        <span id="actualizado" class="actualizado"></span>
+      </div>
+    </div>
+    <p id="resumenEstado" class="estado" role="status">Cargando…</p>
+
+    <div id="resumenDatos" hidden>
+      <p id="resumenPeriodo" class="ayuda"></p>
+
+      <h2 class="apartado">WhatsApp</h2>
+      <div id="tarjetasWhatsapp" class="indicadores"></div>
+      <div class="bloques">
+        <article id="gMensajes" class="bloque ancho">
+          <h3>Mensajes por día</h3>
+          <ul class="leyenda">
+            <li><span class="muestra serie-1"></span>Recibidos</li>
+            <li><span class="muestra serie-2"></span>Respondidos (asistente y equipo)</li>
+          </ul>
+          <div class="lienzo"></div>
+          <div class="globo-dato" aria-hidden="true" hidden></div>
+          <details>
+            <summary>Ver los datos por día</summary>
+            <div class="tabla"><table>
+              <thead><tr><th scope="col">Día</th><th scope="col" class="num">Recibidos</th><th scope="col" class="num">Respondidos</th></tr></thead>
+              <tbody id="tMensajesDia"></tbody>
+            </table></div>
+          </details>
+        </article>
+        <article id="gHoras" class="bloque">
+          <h3>¿A qué hora escriben?</h3>
+          <p class="sub">Mensajes de clientes según la hora del día</p>
+          <div class="lienzo"></div>
+          <div class="globo-dato" aria-hidden="true" hidden></div>
+          <details>
+            <summary>Ver los datos por hora</summary>
+            <div class="tabla"><table>
+              <thead><tr><th scope="col">Hora</th><th scope="col" class="num">Mensajes</th></tr></thead>
+              <tbody id="tHoras"></tbody>
+            </table></div>
+          </details>
+        </article>
+        <article class="bloque">
+          <h3>Por qué pasaron a una persona</h3>
+          <div class="tabla"><table>
+            <thead><tr><th scope="col">Motivo</th><th scope="col" class="num">Veces</th><th aria-hidden="true"></th></tr></thead>
+            <tbody id="tMotivos"></tbody>
+          </table></div>
+        </article>
+      </div>
+
+      <h2 class="apartado">Pedidos</h2>
+      <div id="tarjetasPedidos" class="indicadores"></div>
+      <div class="bloques">
+        <article id="gPedidos" class="bloque ancho">
+          <h3>Pedidos por día</h3>
+          <div class="lienzo"></div>
+          <div class="globo-dato" aria-hidden="true" hidden></div>
+          <details>
+            <summary>Ver los datos por día</summary>
+            <div class="tabla"><table>
+              <thead><tr><th scope="col">Día</th><th scope="col" class="num">Pedidos</th></tr></thead>
+              <tbody id="tPedidosDia"></tbody>
+            </table></div>
+          </details>
+        </article>
+        <article class="bloque">
+          <h3>Por producto</h3>
+          <div class="tabla"><table>
+            <thead><tr><th scope="col">Producto</th><th scope="col" class="num">Pedidos</th><th scope="col" class="num">Pagados</th><th scope="col" class="num">Ventas</th></tr></thead>
+            <tbody id="tProductos"></tbody>
+          </table></div>
+        </article>
+        <article class="bloque">
+          <h3>Dónde van los pedidos</h3>
+          <div class="tabla"><table>
+            <thead><tr><th scope="col">Etapa</th><th scope="col" class="num">Pedidos</th><th aria-hidden="true"></th></tr></thead>
+            <tbody id="tEtapas"></tbody>
+          </table></div>
+        </article>
+        <article class="bloque ancho">
+          <h3>Últimos pedidos</h3>
+          <div class="tabla"><table>
+            <thead><tr><th scope="col">Folio</th><th scope="col">Fecha</th><th scope="col">Producto</th><th scope="col" class="num">Total</th><th scope="col">Pago</th><th scope="col">Etapa</th></tr></thead>
+            <tbody id="tUltimos"></tbody>
+          </table></div>
+        </article>
+      </div>
+
+      <section class="bloque como">
+        <h2>Cómo se cuenta</h2>
+        <ul>
+          <li>Los periodos van en hora del centro de México. «Hoy» cuenta desde las 12 de la noche.</li>
+          <li>Las ventas suman los pedidos que se pagaron dentro del periodo. No cuentan las cortesías ni los pedidos cancelados.</li>
+          <li>Los pedidos de prueba no cuentan en ningún número.</li>
+          <li>El tiempo de respuesta del equipo es la mediana: se mide desde que un chat pasa a una persona hasta que alguien del equipo contesta. La mitad de las veces se contestó más rápido que eso.</li>
+          <li>«Respondidos» son los mensajes del asistente y del equipo juntos.</li>
+          <li>«Esperan a una persona ahora» es cómo están los chats en este momento, sin importar el periodo.</li>
+          <li>«Pedidos de personas que antes escribieron al WhatsApp» son los pedidos hechos desde un número que ya nos había escrito por WhatsApp antes.</li>
+        </ul>
+      </section>
+    </div>
+  </section>
+
+  <section id="s-chats" class="chats" hidden>
     <aside>
       <input id="buscar" type="search" placeholder="Buscar nombre o número" aria-label="Buscar chat">
+      <div id="filtros" class="filtros" role="group" aria-label="Mostrar chats">
+        <button type="button" data-filtro="todos" aria-pressed="true">Todos <span class="n">(0)</span></button>
+        <button type="button" data-filtro="espera" aria-pressed="false">Esperan a una persona <span class="n">(0)</span></button>
+        <button type="button" data-filtro="equipo" aria-pressed="false">Los atiende el equipo <span class="n">(0)</span></button>
+        <button type="button" data-filtro="asistente" aria-pressed="false">Los atiende el asistente <span class="n">(0)</span></button>
+      </div>
       <ul id="lista"></ul>
       <p id="listaVacia" class="vacio" hidden>Aquí aparecerán los chats cuando alguien escriba.</p>
+      <p id="sinCoincidencias" class="vacio" hidden>No hay chats que coincidan.</p>
     </aside>
     <div id="conversacion" class="conversacion">
       <p id="sinChat" class="vacio">Elige un chat para verlo.</p>
@@ -57,12 +180,26 @@
         </div>
         <div id="mensajes" class="mensajes" tabindex="0" aria-label="Mensajes"></div>
         <form id="formResponder" class="caja">
-          <textarea id="texto" rows="2" maxlength="4000" aria-label="Tu respuesta" placeholder="Escribe tu respuesta. Al enviarla, el asistente deja de contestar este chat."></textarea>
+          <ul id="rapidasMenu" class="menu-rapidas" role="listbox" aria-label="Respuestas rápidas" hidden></ul>
+          <textarea id="texto" rows="2" maxlength="4000" aria-label="Tu respuesta" aria-autocomplete="list" aria-controls="rapidasMenu" aria-expanded="false"
+            placeholder="Escribe tu respuesta o / para una respuesta rápida. Al enviarla, el asistente deja de contestar este chat."></textarea>
+          <button type="button" id="bRapidas" class="rayo" aria-label="Respuestas rápidas" title="Respuestas rápidas (también puedes escribir /)"
+            aria-haspopup="listbox" aria-controls="rapidasMenu" aria-expanded="false">⚡</button>
           <button class="principal" type="submit">Enviar</button>
         </form>
         <p id="cerrada" class="aviso-ventana" hidden>Pasaron más de 24 horas desde su último mensaje. WhatsApp no deja escribirle hasta que el cliente escriba de nuevo.</p>
       </div>
     </div>
+  </section>
+
+  <section id="s-rapidas" class="pagina" hidden>
+    <h1>Respuestas rápidas</h1>
+    <p class="ayuda">Textos que usas seguido, para contestar más rápido. En un chat, escribe <code>/</code> o toca ⚡ y elige una:
+      se pone en el cuadro de texto y tú decides cuándo enviarla. Puedes usar <code>{precio_clasica}</code> y los demás datos de la pestaña Datos.</p>
+    <button id="nuevaRapida" class="principal" type="button">Agregar respuesta rápida</button>
+    <p id="rapidasEstado" class="estado" role="status" hidden></p>
+    <p id="rapidasVacio" class="vacio" hidden>Aún no tienes respuestas rápidas. Toca «Agregar respuesta rápida» para crear la primera.</p>
+    <div id="listaRapidas"></div>
   </section>
 
   <section id="s-respuestas" class="pagina" hidden>

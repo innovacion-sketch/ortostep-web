@@ -33,7 +33,7 @@ class Config:
     supabase_clave: str = field(default_factory=lambda: _txt("SUPABASE_SECRET_KEY"), repr=False)
     url_publica: str = field(default_factory=lambda: _txt("PUBLIC_BASE_URL").rstrip("/"))
     pagina: str = field(default_factory=lambda: _txt("PAGINA_URL", "https://ortostep.com.mx").rstrip("/"))
-    whatsapp: str = field(default_factory=lambda: _txt("WHATSAPP", "525568182010"))
+    whatsapp: str = field(default_factory=lambda: _txt("WHATSAPP", "5215666984094"))
     # «prueba» (no se mueve dinero) o «real». Cualquier otra cosa cuenta como prueba.
     modo: str = field(default_factory=lambda: _txt("PAGOS_MODO", "prueba").lower())
     # Mercado Pago

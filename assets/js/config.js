@@ -16,8 +16,9 @@ window.ORTOSTEP_CONFIG = {
   /* Tamaño máximo por archivo, en MB. En el plan gratis de Supabase el máximo es 50. */
   maxUploadMB: 50,
 
-  /* WhatsApp del negocio: 52 + 10 dígitos, sin espacios ni signos. */
-  whatsapp: '525568182010',
+  /* WhatsApp del negocio (lo contesta el bot), sin espacios ni signos: tal como lo
+     registró Twilio, 521 + 10 dígitos. */
+  whatsapp: '5215666984094',
 
   /* Pagos en línea: dirección del servicio de la carpeta /pagos, sin diagonal al final
      (por ejemplo 'https://pagos.ortostep.com.mx'). Vacío: no aparece el botón de pagar. */

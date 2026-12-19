@@ -217,9 +217,9 @@
      ========================================================== */
   var flow = $('flujoCompra');
   var PRODUCTS = {
-    clasica:    { name: 'Plantilla Clásica',   price: 1798, img: 'assets/img/producto-clasica.webp' },
-    deportiva:  { name: 'Plantilla Deportiva', price: 1998, img: 'assets/img/producto-deportiva.webp' },
-    sandalia:   { name: 'Sandalia',            price: 2798, img: 'assets/img/producto-sandalia.webp' },
+    clasica:    { name: 'Plantilla Clásica',   price: 1598, img: 'assets/img/producto-clasica.webp' },
+    deportiva:  { name: 'Plantilla Deportiva', price: 1798, img: 'assets/img/producto-deportiva.webp' },
+    sandalia:   { name: 'Sandalia',            price: 2498, img: 'assets/img/producto-sandalia.webp' },
     bostoniana: { name: 'Bostoniana',          price: 2858, img: 'assets/img/producto-bostoniana.webp' }
   };
   // Precios editados en Supabase (assets/js/ajustes.js). Los de arriba son el respaldo si no hay conexión.
@@ -233,6 +233,29 @@
   });
   function priceText(p) { return money(PRODUCTS[p].price) + ' MXN · el par'; }
   function esCalzado(p) { return p === 'sandalia' || p === 'bostoniana'; }
+  // Productos que todavía no se venden (config.js → proximamente): se ven en gris, con su precio, y no se pueden elegir.
+  var PRONTO = (Array.isArray(C.proximamente) ? C.proximamente : []).filter(function (k) { return PRODUCTS[k]; });
+  function sePuedePedir(p) { return !!PRODUCTS[p] && PRONTO.indexOf(p) < 0; }
+  function primeroQueSePuede() { return Object.keys(PRODUCTS).filter(sePuedePedir)[0] || 'clasica'; }
+  PRONTO.forEach(function (k) {
+    var card = $('prod-' + k);
+    if (card && !card.classList.contains('is-soon')) {
+      card.classList.add('is-soon');
+      var aviso = document.createElement('span');
+      aviso.className = 'soon-badge';
+      aviso.textContent = 'Próximamente';
+      card.insertBefore(aviso, card.firstChild);
+    }
+    qsa('[data-flow-open][data-product="' + k + '"]').forEach(function (b) {
+      b.disabled = true;
+      b.textContent = 'Próximamente';
+      b.setAttribute('aria-label', PRODUCTS[k].name + ': próximamente');
+    });
+    qsa('.prod-switch button[data-prod="' + k + '"]', flow).forEach(function (b) {
+      b.disabled = true;
+      b.textContent = PRODUCTS[k].name + ' · Próximamente';
+    });
+  });
   var STEP_NAMES = ['Tus datos', 'Tu escaneo', 'Tus fotos', 'Tu marcha en video', 'Zonas de presión', 'Datos para tu comodidad', 'Tu actividad y tu calzado', 'Tu objetivo y envío'];
   /* Zonas de presión o incomodidad (en los datos se llaman «dolor»). zona = nombre general con el que trabaja el programa de extracción (worker/…/ficha.py);
      nombre = la parte exacta, la que ven el cliente y la diseñadora. El dibujo y la forma de cada zona
@@ -492,6 +515,7 @@
 
   /* ---------- Abrir / cerrar ---------- */
   function setProduct(p) {
+    if (!sePuedePedir(p)) p = primeroQueSePuede(); // un avance guardado o un botón viejo no abren uno que no se vende
     S.product = p;
     $('fpName').textContent = PRODUCTS[p].name;
     $('fpPrice').textContent = priceText(p);

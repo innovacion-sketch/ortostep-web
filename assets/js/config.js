@@ -20,6 +20,10 @@ window.ORTOSTEP_CONFIG = {
      registró Twilio, 521 + 10 dígitos. */
   whatsapp: '5215666984094',
 
+  /* Productos que se ven en gris con «Próximamente» y todavía no se pueden pedir.
+     Para abrir uno, bórralo de la lista (por ejemplo: proximamente: []). */
+  proximamente: ['sandalia'],
+
   /* Pagos en línea: dirección del servicio de la carpeta /pagos, sin diagonal al final
      (por ejemplo 'https://pagos.ortostep.com.mx'). Vacío: no aparece el botón de pagar. */
   pagosUrl: '',

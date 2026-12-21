@@ -45,6 +45,9 @@ ID_MAXIMO = 9223372036854775807   # el mayor número que cabe en un id (bigint) 
 # contraseña larga, 300 intentos cada 15 minutos no alcanzan para adivinarla).
 INTENTOS_POR_IP, INTENTOS_EN_TOTAL, VENTANA_INTENTOS = 10, 300, 15 * 60
 TOKEN_RASTREO = re.compile(r"[0-9a-fA-F]{16,64}")
+# El código de ejemplo de la plantilla ortostep_pedido_enviado (crear_plantilla_twilio.ps1 y plantillas_twilio.md): Meta
+# revisa que la liga del botón abra una página. Con este código se ve una página de ejemplo, sin datos de nadie.
+EJEMPLO_RASTREO = "9f1c2b3a4d5e6f708192a3b4c5d6e7f8"
 # Liga de rastreo a la que se manda al cliente: https, sin usuario (@) ni puerto. La base ya solo deja ligas de las
 # paqueterías de la lista dominios_rastreo; esto es por si acaso.
 LIGA_SEGURA = re.compile(r'https://[A-Za-z0-9.-]+(?:[/?#][^\s<>"]*)?')
@@ -724,6 +727,12 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
                                    ["Revisa que la liga esté completa, tal como te llegó por WhatsApp."], whatsapp=wa)
         if not TOKEN_RASTREO.fullmatch(token):
             return no_existe
+        if token.lower() == EJEMPLO_RASTREO:
+            return pagina_rastreo(200, "Así verás el envío de tu pedido",
+                                  ["Esta es una página de ejemplo. Cuando tu pedido salga, aquí verás su paquetería y su número "
+                                   "de guía, o te llevaremos directo al rastreo de la paquetería."],
+                                  [("Pedido", "OS-261221-00079"), ("Paquetería", "DHL"), ("Número de guía", "JD0146000062")],
+                                  whatsapp=wa)
         try:
             d = await base.rastreo_destino(token)
         except ErrorBase as e:

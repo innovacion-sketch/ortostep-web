@@ -950,7 +950,10 @@ async def principal(solo_servir: bool):
                 r = await nadie.get(f"/rastreo/{malo}")
                 assert r.status_code == 404 and "No encontramos este envío" in r.text and r.headers["content-type"].startswith("text/html"), malo
             assert (await nadie.get("/rastreo/")).status_code == 404
-            ok("/rastreo/<código> lleva a la página de la paquetería; un código que no existe da una página amable")
+            r = await nadie.get("/rastreo/9f1c2b3a4d5e6f708192a3b4c5d6e7f8")   # el ejemplo que revisa Meta en la plantilla
+            assert r.status_code == 200 and "página de ejemplo" in r.text and "JD0146000062" in r.text, r.text[:300]
+            ok("/rastreo/<código> lleva a la página de la paquetería; un código que no existe da una página amable; "
+               "el ejemplo de la plantilla abre")
 
             # Twilio avisa después que el aviso no llegó: queda fallido y el chat pasa a una persona (una sola vez).
             r = await twilio_manda({"MessageSid": "SMaviso1", "MessageStatus": "failed", "ErrorCode": "63003"}, "/webhooks/twilio/estado")

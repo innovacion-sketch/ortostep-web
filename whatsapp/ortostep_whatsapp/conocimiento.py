@@ -168,8 +168,9 @@ def promocion_2x1(ajustes: dict[str, str], ahora: datetime) -> str | None:
             "- Los 2 pares son para la misma persona; no sirve para dos personas distintas.\n"
             "- Se elige en la página al hacer el pedido. Ahí mismo puede pedir 1 solo par si lo prefiere.\n"
             "- En su pedido, el 2.º par lleva el mismo folio con -2 al final.\n"
+            "- Los 2 pares se envían juntos, en un solo paquete, cuando los dos están listos.\n"
             "Menciónalo cuando pregunte por precios, productos o cómo pedir. Si pregunta algo del 2x1 que no está aquí "
-            "(por ejemplo, si los 2 pares llegan juntos), dilo con honestidad y usa pasar_a_persona.")
+            "(por ejemplo, si la garantía es por par), dilo con honestidad y usa pasar_a_persona.")
 
 
 def claves_desconocidas(texto: str, ajustes: dict[str, str]) -> list[str]:
@@ -204,17 +205,43 @@ def armar_sistema(ajustes: dict[str, str], respuestas: list[dict]) -> str:
             "<preguntas_frecuentes>" + "\n".join(preguntas) + "\n</preguntas_frecuentes>")
 
 
-def _que_decir(etapa: str) -> str:
+def _fecha(valor) -> str | None:
+    """'2026-12-21' (o una fecha) → «21 de diciembre de 2026». None si no hay o no se entiende."""
+    try:
+        return fecha_en_texto(date.fromisoformat(str(valor)[:10])) if valor else None
+    except ValueError:
+        return None
+
+
+def _que_decir(etapa: str, p: dict | None = None) -> str:
+    """Qué decir en cada etapa. Si el pedido ya salió y trae su guía (pedidos_por_whatsapp_v3), la da tal cual."""
+    p = p or {}
+    guia = str(p.get("guia") or "").strip()
+    if etapa == "enviado" and guia:
+        paq = str(p.get("paqueteria") or "").strip() or "la paquetería"
+        liga = str(p.get("liga_rastreo") or p.get("rastreo_url") or "").strip()
+        cuando = _fecha(p.get("enviado_en"))
+        return (f"Su pedido ya se envió{f' el {cuando}' if cuando else ''} con {paq}. Su número de guía es {guia}"
+                + (f" y puede seguir su envío en {liga}" if liga else "")
+                + ". Si pregunta por su envío o su guía, dale estos datos tal cual, sin cambiarlos. "
+                  "Si dice que no le ha llegado, que algo salió mal o pregunta algo del envío que no está aquí, usa pasar_a_persona.")
+    if etapa == "entregado":
+        cuando = _fecha(p.get("entregado_en"))
+        if cuando:
+            return (f"Su pedido aparece como entregado el {cuando}"
+                    + (f" (se envió con {str(p.get('paqueteria') or '').strip() or 'la paquetería'}, guía {guia})" if guia else "")
+                    + ". Si dice que no lo recibió o algo no quedó bien, usa pasar_a_persona.")
     return ETAPAS.get(etapa, "No hay detalle de esta etapa: usa pasar_a_persona.")
 
 
 def describir_pedidos(pedidos: list[dict]) -> list[dict]:
     """Los pedidos como los entiende el asistente. Acepta lo que devuelve pedidos_por_whatsapp (v4) y
-    pedidos_por_whatsapp_v2 (v10, con producto2, promo, gratis y el 2.º par en «segundo»)."""
+    pedidos_por_whatsapp_v2 (v10, con producto2, promo, gratis y el 2.º par en «segundo») y pedidos_por_whatsapp_v3
+    (v11: además paquetería, guía, liga de rastreo y fechas de envío y entrega, si el pedido ya salió)."""
     salida = []
     for p in pedidos:
         d = {"folio": p["folio"], "producto": PRODUCTOS.get(p["producto"], p["producto"]), "fecha_del_pedido": str(p["fecha"]),
-             "etapa": p["etapa"], "que_decir": _que_decir(p["etapa"])}
+             "etapa": p["etapa"], "que_decir": _que_decir(p["etapa"], p)}
         p2 = p.get("producto2")
         if p2 and not p.get("gratis"):   # con cortesía es 1 solo par, aunque algo diga otra cosa
             uno, dos = d["producto"], PRODUCTOS.get(p2, p2)

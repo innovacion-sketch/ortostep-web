@@ -81,6 +81,11 @@ def armar_mensajes(historial: list[dict]) -> list[dict]:
             rol, texto = "assistant", m["texto"]
         elif m["autor"] == "asesor":
             rol, texto = "user", f"<nota>Una persona del equipo le escribió al cliente: {m['texto']}</nota>"
+        elif m["autor"] == "sistema":
+            # Un aviso automático (pedido enviado o entregado, schema_v11): el asistente sabe qué recibió el cliente.
+            que = "No le llegó este aviso automático" if m.get("envio") == "failed" else "Se le mandó este aviso automático por WhatsApp"
+            aviso = (m.get("texto") or "").replace("<", "‹").replace(">", "›").strip()   # lleva el nombre que escribió el cliente
+            rol, texto = "user", f"<nota>{que}: {aviso}</nota>"
         else:
             rol, texto = "user", f"<nota>{m['texto']}</nota>"
         if not texto or (rol == "assistant" and not turnos):

@@ -9,10 +9,11 @@ from dataclasses import dataclass, field
 import httpx
 
 from .agente import Agente, FallaDelAsistente, Respuesta, armar_mensajes, partir
-from .base import Base
+from .avisos import limpiar_variables, motivo_de_falla, texto_del_aviso, variantes_telefono
+from .base import Base, ErrorBase
 from .config import Config
 from .conocimiento import Conocimiento
-from .twilio_canal import ErrorDeEnvio, Twilio, explicar_error, transcribir
+from .twilio_canal import DEFINITIVOS, ErrorDeEnvio, Twilio, explicar_error, transcribir
 
 log = logging.getLogger("ortostep.servicio")
 
@@ -95,6 +96,12 @@ class Servicio:
         self.cfg, self.base, self.agente, self.twilio, self.saber = cfg, base, agente, twilio, saber
         self.turnos = Turnos(self.procesar, cfg.espera, cfg.espera_maxima)
         self._tareas: set[asyncio.Task] = set()
+        # Avisos que Twilio ya aceptó pero que la base no alcanzó a marcar como enviados (id → identificador de Twilio):
+        # si vuelven a la cola, se marcan sin mandarlos otra vez.
+        self._avisos_mandados: dict[int, str] = {}
+        self._falta_v11 = False
+        self._avisando = asyncio.Lock()
+        self._parar = False   # el servicio se está apagando: ya no se toman avisos
 
     async def recibir(self, m: dict) -> None:
         """Guarda el mensaje (una sola vez) y programa la respuesta. No espera al asistente: Twilio da 15 segundos."""
@@ -199,13 +206,32 @@ class Servicio:
         if not fallo:
             filtro["envio"] = f"in.({self._ANTES[estado]})"
         cambios = {"envio": "failed" if fallo else estado, "envio_error": explicar_error(codigo) if fallo else None}
-        for pausa in (0, 2, 5):  # el aviso puede llegar antes de que el mensaje quede guardado
+        aviso = None
+        for pausa in (0, 2, 5):  # Twilio puede avisar antes de que el mensaje (o su aviso) quede guardado
             await asyncio.sleep(pausa)
+            if fallo and aviso is None:
+                # ¿Era un aviso automático (pedido enviado o entregado)? Entonces queda como fallido en su cola (schema_v11).
+                # Se busca en cada vuelta: si Twilio avisó antes de que se anotara el identificador del aviso, en la
+                # siguiente vuelta ya está (y así queda fallido y el pase dice el folio).
+                aviso = await self._aviso_por_sid(sid, estado, cambios["envio_error"])
             filas = await self.base.cambiar("wa_mensajes", filtro, cambios)
-            if filas or not fallo:
+            if not fallo or (filas and (aviso is not None or filas[0]["autor"] != "sistema")) or (aviso and not aviso.get("cambio")):
                 break
         if fallo and filas and filas[0]["autor"] == "bot":
             await self.escalar(filas[0]["telefono"], f"No se le pudo entregar la respuesta: {cambios['envio_error']}")
+        elif fallo and ((aviso and aviso.get("cambio")) or (filas and filas[0]["autor"] == "sistema" and aviso is None)):
+            # Un aviso automático no llegó: que una persona le avise al cliente.
+            tel = filas[0]["telefono"] if filas else await self._chat_existente((aviso or {}).get("telefono") or "")
+            if tel:
+                await self.escalar(tel, motivo_de_falla((aviso or {}).get("tipo") or "", (aviso or {}).get("folio") or "",
+                                                        cambios["envio_error"], codigo))
+
+    async def _aviso_por_sid(self, sid: str, estado: str, error: str) -> dict | None:
+        try:
+            return await self.base.aviso_por_sid(sid, estado, error)
+        except ErrorBase as e:
+            log.warning("no se pudo marcar como fallido un aviso automático: %s", e)
+            return None
 
     # ---------- Vigilancia ----------
     async def vigilar(self, cada: float = 60.0) -> None:
@@ -219,3 +245,102 @@ class Servicio:
             except Exception as e:
                 log.warning("no se pudo revisar si hay mensajes sin contestar: %s", e)
             await asyncio.sleep(cada)
+
+    # ---------- Avisos automáticos (schema_v11_logistica_avisos.sql) ----------
+    async def vigilar_avisos(self, cada: float = 60.0) -> None:
+        """Cada minuto manda los avisos que ya toca («va en camino», «se entregó»). Un error nunca detiene el servicio."""
+        while True:
+            try:
+                await self.mandar_avisos()
+            except Exception as e:
+                log.warning("no se pudieron revisar los avisos automáticos: %s", e)
+            await asyncio.sleep(cada)
+
+    async def mandar_avisos(self, tandas: int = 5, limite: int = 10) -> int:
+        """Toma de la cola los avisos que ya toca mandar y los manda. Devuelve cuántos tomó."""
+        total = 0
+        async with self._avisando:   # una sola vuelta a la vez
+            for _ in range(tandas):
+                if self._parar:
+                    break
+                try:
+                    avisos = await self.base.tomar_avisos(limite)
+                except ErrorBase as e:
+                    if e.estado != 404:
+                        raise
+                    if not self._falta_v11:
+                        log.warning("los avisos automáticos no funcionan: falta ejecutar schema_v11_logistica_avisos.sql en Supabase")
+                    self._falta_v11 = True
+                    return total
+                self._falta_v11 = False
+                for a in avisos:
+                    if self._parar:
+                        # Se apaga: los que faltan quedan «enviando» y la base los vuelve a dar en 15 minutos
+                        # (no se mandaron, así que no se repiten).
+                        log.info("el servicio se apaga: el aviso %s se manda después", a.get("id"))
+                        continue
+                    try:
+                        await self._mandar_aviso(a)
+                    except Exception:
+                        # Queda «enviando»: la base lo vuelve a dar en 15 minutos (hasta 3 intentos).
+                        log.exception("no se pudo mandar el aviso %s", a.get("id"))
+                total += len(avisos)
+                if len(avisos) < limite:
+                    break
+        return total
+
+    async def detener_avisos(self, espera: float = 5.0) -> bool:
+        """Al apagar el servicio (por ejemplo, al publicar una versión nueva): ya no toma avisos y espera a que termine el
+        que se está mandando. Si se cortara a la mitad (Twilio ya lo aceptó pero no se anotó), quedaría «enviando» y el
+        servicio nuevo lo mandaría otra vez a los 15 minutos. Docker da unos 10 segundos para apagar y mandar un aviso
+        tarda menos de 1: por eso espera hasta 5. Devuelve False si no alcanzó a terminar."""
+        self._parar = True
+        try:
+            await asyncio.wait_for(self._avisando.acquire(), espera)
+        except asyncio.TimeoutError:
+            log.warning("el servicio se apagó mientras mandaba un aviso: revisa en la página de logística si se repitió")
+            return False
+        self._avisando.release()
+        return True
+
+    async def _chat_existente(self, tel: str) -> str | None:
+        """El chat que ya existe con ese celular (+521… o +52…), el más reciente."""
+        if not tel:
+            return None
+        filas = await self.base.chats_del_telefono(variantes_telefono(tel))
+        return filas[0]["telefono"] if filas else None
+
+    async def _chat_del_aviso(self, tel: str, nombre: str) -> str:
+        """El número al que se manda el aviso: el de su chat si ya escribió; si no, se crea su chat (sin cambiar quién lo atiende)."""
+        existente = await self._chat_existente(tel)
+        if existente:
+            return existente
+        # Con el número como llegan los mensajes de México (+521…), para que no queden dos chats del mismo cliente.
+        await self.base.crear_chat(variantes_telefono(tel)[0], " ".join((nombre or "").split()).title())
+        return await self._chat_existente(tel) or tel
+
+    async def _mandar_aviso(self, a: dict) -> None:
+        aid, tipo, folio = int(a["id"]), a.get("tipo") or "", a.get("folio") or ""
+        if aid in self._avisos_mandados:   # Twilio ya lo aceptó antes: solo falta anotarlo
+            await self.base.aviso_resultado(aid, True, self._avisos_mandados[aid])
+            self._avisos_mandados.pop(aid, None)
+            return
+        tel = await self._chat_del_aviso(a.get("telefono") or "", a.get("nombre") or "")
+        variables = limpiar_variables(a.get("variables"), tipo)
+        texto = texto_del_aviso(tipo, variables)
+        try:
+            sid = await self.twilio.enviar_plantilla(tel, a.get("content_sid") or "", variables)
+        except ErrorDeEnvio as e:
+            definitivo = e.codigo in DEFINITIVOS
+            r = await self.base.aviso_resultado(aid, False, None, str(e), definitivo)
+            log.warning("no se pudo mandar el aviso %s (%s) a %s: %s", aid, tipo, corto(tel), e)
+            if r.get("estado") == "fallido":
+                await self.base.guardar_saliente(tel, "sistema", texto, None, "failed", str(e))
+                await self.escalar(tel, motivo_de_falla(tipo, folio, str(e), e.codigo), a.get("nombre") or "")
+            return
+        # Primero se anota en la cola (así no se repite aunque falle lo demás) y después se guarda en el chat.
+        self._avisos_mandados[aid] = sid
+        await self.base.aviso_resultado(aid, True, sid)
+        self._avisos_mandados.pop(aid, None)
+        log.info("aviso %s (%s) mandado a %s", aid, tipo, corto(tel))
+        await self.base.guardar_saliente(tel, "sistema", texto, sid, "queued")

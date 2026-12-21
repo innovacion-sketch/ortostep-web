@@ -39,6 +39,8 @@ class Config:
     url_publica: str = field(default_factory=lambda: _txt("PUBLIC_BASE_URL").rstrip("/"))
     panel_clave: str = field(default_factory=lambda: _txt("PANEL_PASSWORD"), repr=False)
     # Opcionales
+    # Contraseña de la página de logística (/logistica/), para quien hace las guías. Vacía: la página está apagada.
+    logistica_clave: str = field(default_factory=lambda: _txt("LOGISTICA_PASSWORD"), repr=False)
     groq_clave: str = field(default_factory=lambda: _txt("GROQ_API_KEY"), repr=False)
     avisos_url: str = field(default_factory=lambda: _txt("AVISOS_WEBHOOK_URL"), repr=False)
     espera: float = field(default_factory=lambda: _num("ESPERA_SEGUNDOS", 4.0))
@@ -67,3 +69,14 @@ class Config:
         if len(self.panel_clave) < 10:
             f.append("PANEL_PASSWORD (mínimo 10 caracteres)")
         return f
+
+    def logistica_apagada(self) -> str:
+        """Por qué la página de logística está apagada ("" si está lista). Es opcional: no cuenta en faltan()."""
+        if not self.logistica_clave:
+            return "La página de logística está apagada: falta LOGISTICA_PASSWORD en las variables del servicio."
+        if len(self.logistica_clave) < 10:
+            return "La página de logística está apagada: LOGISTICA_PASSWORD necesita mínimo 10 caracteres."
+        if self.logistica_clave == self.panel_clave:
+            # Con la misma contraseña, quien hace las guías podría entrar al panel (chats y datos del negocio).
+            return "La página de logística está apagada: LOGISTICA_PASSWORD debe ser distinta de PANEL_PASSWORD."
+        return ""

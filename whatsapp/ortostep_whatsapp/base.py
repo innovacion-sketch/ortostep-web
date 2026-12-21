@@ -8,9 +8,10 @@ import httpx
 
 
 class ErrorBase(Exception):
-    def __init__(self, estado: int, mensaje: str):
+    def __init__(self, estado: int, mensaje: str, codigo: str = ""):
         super().__init__(f"Supabase {estado}: {mensaje}")
-        self.estado, self.mensaje = estado, mensaje
+        # codigo: el de Postgres o PostgREST. P0001 = un mensaje escrito para personas (los de logística, schema_v11).
+        self.estado, self.mensaje, self.codigo = estado, mensaje, codigo or ""
 
 
 def ahora() -> str:
@@ -42,10 +43,12 @@ class Base:
             await asyncio.sleep(0.4 * (intento + 1))
         if r.status_code >= 400:
             try:
-                mensaje = r.json().get("message", "")
-            except ValueError:
-                mensaje = r.text[:200]
-            raise ErrorBase(r.status_code, mensaje)
+                d = r.json()
+                mensaje, codigo = str(d.get("message") or ""), str(d.get("code") or "")
+            except (ValueError, AttributeError):
+                mensaje, codigo = r.text[:200], ""
+            raise ErrorBase(r.status_code, mensaje, codigo)
+        # Una función que devuelve null: PostgREST contesta «null» y el Supabase de pruebas, vacío (204). Los dos son None.
         return r.json() if r.content else None
 
     async def leer(self, tabla: str, **params) -> list[dict]:
@@ -106,10 +109,64 @@ class Base:
         await self.marcar_atendidos(tel)
 
     async def pedidos_de(self, tel: str) -> list[dict]:
-        """Los pedidos del número, con el 2.º par de cada 2x1 (schema_v10). Si falta ese SQL, usa la función de la v4."""
-        try:
-            return await self.rpc("pedidos_por_whatsapp_v2", reintentar=True, p_telefono=tel) or []
-        except ErrorBase as e:
-            if e.estado != 404:
-                raise
+        """Los pedidos del número, con el 2.º par de cada 2x1 y, si ya salió, su paquetería y su guía (schema_v11).
+        Si falta ese SQL usa la función de la v10 (sin guía) y, si también falta, la de la v4."""
+        for funcion in ("pedidos_por_whatsapp_v3", "pedidos_por_whatsapp_v2"):
+            try:
+                return await self.rpc(funcion, reintentar=True, p_telefono=tel) or []
+            except ErrorBase as e:
+                if e.estado != 404:
+                    raise
         return await self.rpc("pedidos_por_whatsapp", reintentar=True, p_telefono=tel)
+
+    # ---------- Avisos automáticos (schema_v11_logistica_avisos.sql) ----------
+    async def tomar_avisos(self, limite: int = 10) -> list[dict]:
+        """Los avisos que ya toca mandar; quedan como «enviando». Vacío si están apagados o falta la plantilla."""
+        return await self.rpc("tomar_avisos", p_limite=limite) or []
+
+    async def aviso_resultado(self, id: int, ok: bool, sid: str | None = None, error: str | None = None,
+                              definitivo: bool = False) -> dict:
+        # Se puede reintentar: solo cambia el aviso si sigue «enviando».
+        return await self.rpc("aviso_resultado", reintentar=True, p_id=id, p_ok=ok, p_twilio_sid=sid, p_error=error,
+                              p_definitivo=definitivo) or {}
+
+    async def aviso_por_sid(self, sid: str, estado: str, error: str | None = None) -> dict | None:
+        """Lo que Twilio dijo de un mensaje. None si ese mensaje no es un aviso automático (o falta la v11)."""
+        try:
+            return await self.rpc("aviso_por_sid", reintentar=True, p_twilio_sid=sid, p_estado=estado, p_error=error)
+        except ErrorBase as e:
+            if e.estado == 404:
+                return None
+            raise
+
+    async def rastreo_destino(self, token: str) -> dict | None:
+        return await self.rpc("rastreo_destino", reintentar=True, p_token=token)
+
+    async def chats_del_telefono(self, variantes: list[str]) -> list[dict]:
+        """Los chats que ya existen con alguno de esos números (+52… y +521… son el mismo celular), el más reciente primero."""
+        return await self.leer("wa_conversaciones", select="telefono,nombre,modo", telefono=f"in.({','.join(variantes)})",
+                               order="ultimo_mensaje.desc")
+
+    async def crear_chat(self, tel: str, nombre: str) -> None:
+        """Crea el chat si no existe. Si ya existe (otro proceso lo creó al mismo tiempo), no lo toca."""
+        try:
+            await self.insertar("wa_conversaciones", {"telefono": tel, "nombre": (nombre or "")[:80]})
+        except ErrorBase as e:
+            if e.estado != 409:
+                raise
+
+    # ---------- Página de logística ----------
+    async def logistica_pedidos(self, pruebas: bool) -> dict:
+        return await self.rpc("logistica_pedidos", reintentar=True, p_incluir_pruebas=pruebas)
+
+    async def logistica_revisar(self, folio: str, quien: str, nota: str | None) -> dict:
+        return await self.rpc("logistica_revisar", p_folio=folio, p_quien=quien, p_nota=nota)
+
+    async def logistica_enviado(self, folio: str, paqueteria: str, guia: str, rastreo_url: str | None, quien: str,
+                                corregir: bool = False) -> dict:
+        """«Marcar enviado» (corregir=False) o «Corregir guía» de un pedido en camino (corregir=True)."""
+        return await self.rpc("logistica_enviado", p_folio=folio, p_paqueteria=paqueteria, p_guia=guia,
+                              p_rastreo_url=rastreo_url, p_quien=quien, p_corregir=bool(corregir))
+
+    async def logistica_entregado(self, folio: str, quien: str) -> dict:
+        return await self.rpc("logistica_entregado", p_folio=folio, p_quien=quien)

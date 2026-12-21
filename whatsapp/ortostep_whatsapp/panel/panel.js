@@ -149,7 +149,7 @@
     visibles.forEach((c) => {
       const bt = el('button', c.pendiente ? 'espera' : ''), f = el('span', 'fila');
       f.append(el('strong', '', c.nombre || telefonoBonito(c.telefono)), el('small', '', hora(c.ultimo_mensaje)));
-      bt.append(f, el('span', 'previa', ({ bot: 'Asistente: ', asesor: 'Equipo: ' }[c.ultimo_autor] || '') + (c.ultimo_texto || 'Archivo')), el('span', 'etiqueta', estadoDe(c)));
+      bt.append(f, el('span', 'previa', ({ bot: 'Asistente: ', asesor: 'Equipo: ', sistema: 'Aviso automático: ' }[c.ultimo_autor] || '') + (c.ultimo_texto || 'Archivo')), el('span', 'etiqueta', estadoDe(c)));
       if (c.telefono === actual) bt.setAttribute('aria-current', 'true');
       bt.addEventListener('click', () => abrir(c.telefono));
       const li = el('li'); li.append(bt); ul.append(li);
@@ -202,7 +202,8 @@
       else { const a = el('a', '', 'Descargar ' + (ARCHIVOS[m.tipo] || 'archivo').toLowerCase()); a.href = url; d.append(a); }
     } else if (m.tipo && m.tipo !== 'texto') d.append(el('em', '', ARCHIVOS[m.tipo] || 'Archivo'), document.createTextNode(m.texto ? '\n' : ''));
     if (m.texto) d.append(document.createTextNode(m.texto));
-    const quien = { bot: 'Asistente', asesor: 'Equipo' }[m.autor];
+    // «sistema»: los avisos automáticos de logística (pedido enviado o entregado), con el texto que recibió el cliente.
+    const quien = { bot: 'Asistente', asesor: 'Equipo', sistema: 'Aviso automático' }[m.autor];
     if (m.creado) d.append(el('small', '', [quien, hora(m.creado), ENVIOS[m.envio]].filter(Boolean).join(' · ')));
     if (m.envio === 'failed') d.append(el('small', 'error', 'No se entregó. ' + (m.envio_error || '')));
     return d;
@@ -472,15 +473,27 @@
     precio_deportiva: 'Precio · Plantilla Deportiva', precio_sandalia: 'Precio · Sandalia', precio_bostoniana: 'Precio · Bostoniana',
     enlace_pagina: 'Liga de la página', correo: 'Correo', metodos_pago: 'Formas de pago', facturacion: 'Factura e IVA',
     devoluciones: 'Devoluciones de dinero', horario_asesores: 'Horario del equipo', horas_reactivar_bot: 'Horas para que el asistente retome',
-    promo_2x1_hasta: 'Último día del 2x1 de apertura (AAAA-MM-DD)'
+    promo_2x1_hasta: 'Último día del 2x1 de apertura (AAAA-MM-DD)',
+    avisos_whatsapp: 'Avisos automáticos por WhatsApp (si / no)',
+    plantilla_pedido_enviado: 'Plantilla «tu pedido va en camino» (Content SID de Twilio, HX…)',
+    plantilla_pedido_entregado: 'Plantilla «tu pedido se entregó» (Content SID de Twilio, HX…)',
+    dominios_rastreo: 'Páginas de paquetería que se aceptan como liga de rastreo (separadas por comas)'
   };
+  // Datos que solo usa el servicio (no tiene caso escribirlos como {dato} en una respuesta).
+  const INTERNOS = ['avisos_whatsapp', 'plantilla_pedido_enviado', 'plantilla_pedido_entregado', 'dominios_rastreo'];
   function fichaDato(a) {
-    const f = el('form', 'ficha'), largo = ['metodos_pago', 'facturacion', 'devoluciones'].includes(a.clave);
-    const c = campo(f, NOMBRES[a.clave] || a.clave, el(largo ? 'textarea' : 'input')); c.value = a.valor; c.maxLength = 1500;
+    const f = el('form', 'ficha'), largo = ['metodos_pago', 'facturacion', 'devoluciones', 'dominios_rastreo'].includes(a.clave);
+    let control = el(largo ? 'textarea' : 'input');
+    if (a.clave === 'avisos_whatsapp') {   // el interruptor: solo si o no
+      control = el('select');
+      control.append(new Option('No: apagados (no se manda nada)', 'no'), new Option('Sí: encendidos', 'si'));
+    } else control.maxLength = 1500;
+    const c = campo(f, NOMBRES[a.clave] || a.clave, control); c.value = a.valor;
     f.append(el('p', 'desc', a.descripcion));
     const pie = el('div', 'pie'), b = el('button', 'principal', 'Guardar'), sin = el('span', 'sin', 'Sin definir');
     b.type = 'submit'; sin.hidden = !!a.valor;
-    pie.append(b, el('code', '', '{' + a.clave + '}'));
+    pie.append(b);
+    if (!INTERNOS.includes(a.clave)) pie.append(el('code', '', '{' + a.clave + '}'));
     if (a.publico) pie.append(el('span', 'marca', 'página y WhatsApp'));
     pie.append(sin); f.append(pie);
     f.addEventListener('submit', (ev) => {

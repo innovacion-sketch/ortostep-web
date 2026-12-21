@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#2B2D42">
+<title>Logística · ORTOSTEP</title>
+<link rel="stylesheet" href="logistica.css">
+</head>
+<body>
+
+<p id="cargando" class="estado" role="status">Cargando…</p>
+
+<main id="entrada" class="entrada" hidden>
+  <form id="formEntrar" class="tarjeta">
+    <p class="marca">ORTOSTEP</p>
+    <h1>Logística</h1>
+    <p class="ayuda">Aquí revisas los pedidos antes de hacer la guía y los marcas como enviados y entregados.</p>
+    <label for="clave">Contraseña de logística</label>
+    <input id="clave" type="password" autocomplete="current-password" required>
+    <label for="nombreEntrar">¿Cómo te llamas?</label>
+    <input id="nombreEntrar" autocomplete="name" maxlength="60" required placeholder="Por ejemplo: Lupita">
+    <p class="nota">Tu nombre queda anotado en cada pedido que revises, envíes o entregues.</p>
+    <button class="principal" type="submit">Entrar</button>
+    <p id="errorEntrar" class="error" role="alert" hidden></p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header class="barra">
+    <strong class="logo">ORTOSTEP <span>Logística</span></strong>
+    <button id="quien" type="button" class="en-barra" title="Cambiar tu nombre"></button>
+    <button id="salir" type="button" class="en-barra">Salir</button>
+  </header>
+
+  <nav id="pestanas" class="pestanas" aria-label="Pedidos"></nav>
+
+  <main class="contenido">
+    <p id="avisosApagados" class="avisos-apagados" role="note" hidden></p>
+    <div class="herramientas">
+      <input id="buscar" type="search" placeholder="Buscar folio, nombre, teléfono o guía" aria-label="Buscar pedido">
+      <div class="herramientas-fila">
+        <label class="casilla"><input id="pruebas" type="checkbox"> Mostrar pedidos de prueba</label>
+        <button id="actualizar" type="button">Actualizar</button>
+      </div>
+    </div>
+    <p id="ayudaSeccion" class="ayuda"></p>
+    <p id="estado" class="estado" role="status">Cargando…</p>
+    <div id="lista" class="lista"></div>
+  </main>
+</div>
+
+<p id="aviso" class="aviso" role="status" hidden></p>
+
+<dialog id="confirmar" class="dialogo" aria-labelledby="cTitulo">
+  <form method="dialog">
+    <h2 id="cTitulo"></h2>
+    <div id="cCuerpo" class="cuerpo"></div>
+    <div class="botones">
+      <button value="no" type="submit">Cancelar</button>
+      <button id="cSi" value="si" type="submit" class="principal">Sí</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dNombre" class="dialogo" aria-labelledby="nTitulo">
+  <form id="formNombre" method="dialog">
+    <h2 id="nTitulo">¿Cómo te llamas?</h2>
+    <p class="ayuda">Tu nombre queda anotado en cada pedido que revises, envíes o entregues.</p>
+    <label for="nombreNuevo" class="oculto">Tu nombre</label>
+    <input id="nombreNuevo" autocomplete="name" maxlength="60" placeholder="Por ejemplo: Lupita">
+    <p id="errorNombre" class="error" role="alert" hidden></p>
+    <!-- Guardar va primero: es el que se usa al dar Enter en el cuadro de texto. -->
+    <div class="botones invertidos">
+      <button id="nGuardar" value="si" type="submit" class="principal">Guardar</button>
+      <button value="no" type="submit" formnovalidate>Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<noscript>Esta página necesita JavaScript.</noscript>
+<script src="logistica.js"></script>
+</body>
+</html>

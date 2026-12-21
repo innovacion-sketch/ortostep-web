@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import html
+import ipaddress
 import logging
 import re
 import time
@@ -12,7 +14,7 @@ from pathlib import Path
 
 import anthropic
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from .agente import Agente, FallaDelAsistente, armar_mensajes
@@ -29,13 +31,23 @@ logging.getLogger("twilio").setLevel(logging.WARNING)
 log = logging.getLogger("ortostep")
 
 PANEL = Path(__file__).parent / "panel"
+LOGISTICA = Path(__file__).parent / "logistica"
 VACIO = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response/>"
 SIN_BASE = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Message>Tenemos un problema técnico en este momento. "
             "Por favor escríbenos de nuevo en unos minutos.</Message></Response>")
 DIAS_SESION = 7
 PERIODOS = {"1", "7", "30", "90"}   # días que se pueden ver en el Resumen
 FALTA_V9 = "Falta ejecutar schema_v9_tablero.sql en Supabase."
+FALTA_V11 = "Falta ejecutar schema_v11_logistica_avisos.sql en Supabase."
 ID_MAXIMO = 9223372036854775807   # el mayor número que cabe en un id (bigint) de la base
+# Página de logística: intentos de contraseña fallidos permitidos en 15 minutos, por dirección y en total.
+# El total es alto: si fuera bajo, cualquiera con unas cuantas direcciones dejaría sin entrar al equipo (con una
+# contraseña larga, 300 intentos cada 15 minutos no alcanzan para adivinarla).
+INTENTOS_POR_IP, INTENTOS_EN_TOTAL, VENTANA_INTENTOS = 10, 300, 15 * 60
+TOKEN_RASTREO = re.compile(r"[0-9a-fA-F]{16,64}")
+# Liga de rastreo a la que se manda al cliente: https, sin usuario (@) ni puerto. La base ya solo deja ligas de las
+# paqueterías de la lista dominios_rastreo; esto es por si acaso.
+LIGA_SEGURA = re.compile(r'https://[A-Za-z0-9.-]+(?:[/?#][^\s<>"]*)?')
 
 
 # ---------- Lo que manda el panel ----------
@@ -73,6 +85,100 @@ class Prueba(BaseModel):
     mensajes: list[Dicho] = Field(min_length=1, max_length=40)
 
 
+# ---------- Lo que manda la página de logística ----------
+# Los topes son amplios a propósito: la base revisa cada dato y contesta con un mensaje claro.
+class Paso(BaseModel):
+    folio: str = Field(max_length=60)
+    quien: str = Field(default="", max_length=200)
+
+
+class Revision(Paso):
+    nota: str | None = Field(default=None, max_length=2000)
+
+
+class Envio(Paso):
+    paqueteria: str = Field(default="", max_length=200)
+    guia: str = Field(default="", max_length=200)
+    rastreo_url: str | None = Field(default=None, max_length=1000)
+    corregir: bool = False   # «Corregir guía» de un pedido en camino (sin esto, «Marcar enviado» no cambia una guía)
+
+
+def firma_de_sesion(secreto: bytes, uso: str, vence: int) -> str:
+    """«vence.firma». uso ('panel' o 'logistica') va dentro de lo firmado: una sesión no sirve para la otra."""
+    mensaje = str(vence) if uso == "panel" else f"{uso}|{vence}"   # el panel firma así desde antes: sus sesiones siguen valiendo
+    return f"{vence}.{hmac.new(secreto, mensaje.encode(), hashlib.sha256).hexdigest()}"
+
+
+def sesion_valida(galleta: str, secreto: bytes, uso: str) -> bool:
+    vence = (galleta or "").split(".")[0]
+    return (vence.isdigit() and len(vence) <= 12 and int(vence) > time.time()
+            and hmac.compare_digest(galleta.encode(), firma_de_sesion(secreto, uso, int(vence)).encode()))
+
+
+def secreto_de(uso: str, clave: str, otra: str) -> bytes:
+    """El secreto con que se firma la sesión de cada página. Cambia si cambia su contraseña (cierra las sesiones abiertas)."""
+    return hashlib.sha256(f"{uso}|{clave}|{otra}".encode()).digest()
+
+
+def ip_de(request: Request) -> str:
+    """De dónde viene la petición. Detrás del proxy de Easypanel, la ÚLTIMA dirección de X-Forwarded-For la pone el
+    proxy (la del celular); las anteriores las puede inventar cualquiera.
+    Una dirección IPv6 cuenta por su bloque /64: un mismo celular o módem tiene millones de direcciones de ese bloque."""
+    xff = request.headers.get("x-forwarded-for", "")
+    ultima = xff.split(",")[-1].strip() if xff else ""
+    ip = ultima[:64] or (request.client.host if request.client else "") or "?"
+    try:
+        dir_ip = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if dir_ip.version == 4:
+        return str(dir_ip)
+    if dir_ip.ipv4_mapped:   # ::ffff:1.2.3.4 es la IPv4 1.2.3.4
+        return str(dir_ip.ipv4_mapped)
+    return str(ipaddress.ip_network(f"{dir_ip}/64", strict=False))
+
+
+def pagina_rastreo(estado: int, titulo: str, parrafos: list[str], datos: list[tuple[str, str]] = (), whatsapp: str = "") -> HTMLResponse:
+    """La página de https://ortostep.com.mx/rastreo/… cuando no hay liga de la paquetería. Todo va escapado y sin datos personales."""
+    e = html.escape
+    filas = "".join(f"<div class=\"dato\"><dt>{e(k)}</dt><dd>{e(v)}</dd></div>" for k, v in datos if v)
+    texto = "".join(f"<p>{e(p)}</p>" for p in parrafos if p)
+    wa = (f"<p class=\"ayuda\">¿Dudas? <a href=\"https://wa.me/{e(whatsapp)}\">Escríbenos por WhatsApp</a>.</p>"
+          if re.fullmatch(r"\d{8,15}", whatsapp or "") else "")
+    cuerpo = f"""<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{e(titulo)} · ORTOSTEP</title>
+<style>
+:root{{--navy:#2B2D42;--teal:#0E7C7B;--teal-pale:#EAF4F4;--bg:#F4F9F9;--card:#fff;--ink:#23253A;--ink-soft:#4B4E63;--line:#DCE9E9}}
+@media (prefers-color-scheme:dark){{:root{{--teal:#2EA8A5;--teal-pale:#1E3338;--bg:#171927;--card:#22243A;--ink:#F2F4F7;--ink-soft:#C6C9D6;--line:#333650}}}}
+*{{box-sizing:border-box}}
+body{{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}}
+header{{background:var(--navy);color:#fff;padding:14px 20px;font-weight:800;letter-spacing:.06em}}
+main{{width:min(520px,100%);margin:0 auto;padding:24px 16px 48px}}
+.tarjeta{{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px 20px;display:grid;gap:12px}}
+h1{{font-size:1.35rem;margin:0;color:var(--teal)}}
+p{{margin:0}}
+dl{{margin:4px 0 0;display:grid;gap:8px}}
+.dato{{background:var(--teal-pale);border-radius:12px;padding:10px 14px}}
+dt{{font-size:.85rem;color:var(--ink-soft)}}
+dd{{margin:0;font-weight:700;font-size:1.1rem;overflow-wrap:anywhere;user-select:all}}
+.ayuda{{color:var(--ink-soft);font-size:.95rem}}
+a{{color:var(--teal);font-weight:700}}
+</style>
+</head>
+<body>
+<header>ORTOSTEP</header>
+<main><div class="tarjeta"><h1>{e(titulo)}</h1>{texto}{f"<dl>{filas}</dl>" if filas else ""}{wa}
+<p class="ayuda"><a href="https://ortostep.com.mx/">ortostep.com.mx</a></p></div></main>
+</body>
+</html>"""
+    return HTMLResponse(cuerpo, status_code=estado)
+
+
 def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAPI:
     cfg = cfg or Config()
     base = Base(cfg.supabase_url or "http://sin-configurar.invalid", cfg.supabase_clave)
@@ -85,9 +191,14 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
     async def vida(app: FastAPI):
         for f in cfg.faltan():
             log.error("falta configurar: %s", f)
-        vigia = asyncio.create_task(servicio.vigilar()) if cfg.supabase_clave else None
+        if cfg.logistica_apagada():
+            log.info("%s", cfg.logistica_apagada())
+        # Uno retoma los chats sin contestar; el otro manda los avisos automáticos (pedido enviado y entregado).
+        vigias = [asyncio.create_task(servicio.vigilar()), asyncio.create_task(servicio.vigilar_avisos())] if cfg.supabase_clave else []
         yield
-        if vigia:
+        # Primero deja terminar el aviso que se está mandando (si se cortara a la mitad, podría llegar dos veces).
+        await servicio.detener_avisos()
+        for vigia in vigias:
             vigia.cancel()
         # Al volver a desplegar, deja terminar las respuestas que ya estaban en camino.
         try:
@@ -106,9 +217,14 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         r.headers["X-Frame-Options"] = "DENY"
         r.headers["Referrer-Policy"] = "no-referrer"
         r.headers["X-Robots-Tag"] = "noindex"
-        if request.url.path.startswith("/panel"):
+        if request.url.path.startswith(("/panel", "/logistica")):
             r.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; "
                                                     "media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            r.headers["Cache-Control"] = "no-store"
+        elif request.url.path.startswith("/rastreo"):
+            # Página sin programas: solo su estilo. No se guarda en caché (la guía puede corregirse).
+            r.headers["Content-Security-Policy"] = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
+                                                    "base-uri 'none'; form-action 'none'")
             r.headers["Cache-Control"] = "no-store"
         return r
 
@@ -117,7 +233,7 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         return RedirectResponse("/panel/")
 
     # ---------- Salud ----------
-    revision = {"cuando": 0.0, "base": "", "tablero": ""}
+    revision = {"cuando": 0.0, "base": "", "tablero": "", "avisos": ""}
 
     def explicar(e: ErrorBase, falta: str) -> str:
         return (falta if e.estado == 404 else
@@ -136,19 +252,26 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
                 revision["base"] = explicar(e, "falta ejecutar schema_v4_whatsapp.sql en Supabase")
                 contesta = e.estado == 404
             # El tablero (v9) va aparte y no cambia "listo": el asistente contesta aunque falte.
-            revision["tablero"] = revision["base"]
+            revision["tablero"] = revision["avisos"] = revision["base"]
             if contesta:
                 try:
                     await base.leer("wa_respuestas_rapidas", select="id", limit="1")
                     revision["tablero"] = "ok"
                 except ErrorBase as e:
                     revision["tablero"] = explicar(e, "falta ejecutar schema_v9_tablero.sql")
+                # Logística y avisos automáticos (v11): tampoco cambian "listo".
+                try:
+                    await base.leer("avisos", select="id", limit="1")
+                    revision["avisos"] = "ok"
+                except ErrorBase as e:
+                    revision["avisos"] = explicar(e, "falta ejecutar schema_v11_logistica_avisos.sql")
             revision["cuando"] = time.monotonic()
         faltan = cfg.faltan()
         return {"listo": not faltan and revision["base"] == "ok" and not agente.ultimo_error, "faltan": faltan,
                 "base_de_datos": revision["base"], "tablero": revision["tablero"], "modelo": cfg.modelo,
                 "ultimo_error_ia": agente.ultimo_error or None,
-                "notas_de_voz": bool(cfg.groq_clave), "avisos": bool(cfg.avisos_url), "version": 1}
+                "notas_de_voz": bool(cfg.groq_clave), "avisos": bool(cfg.avisos_url),
+                "logistica_y_avisos_automaticos": revision["avisos"], "pagina_logistica": not cfg.logistica_apagada(), "version": 1}
 
     # ---------- Twilio ----------
     async def verificar_twilio(request: Request) -> dict:
@@ -186,17 +309,14 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         return Response(status_code=204)
 
     # ---------- Sesión del panel ----------
-    secreto = hashlib.sha256(f"panel|{cfg.panel_clave}|{cfg.supabase_clave}".encode()).digest()
+    secreto = secreto_de("panel", cfg.panel_clave, cfg.supabase_clave)
     fallos: list[float] = []
 
     def firmar(vence: int) -> str:
-        return f"{vence}.{hmac.new(secreto, str(vence).encode(), hashlib.sha256).hexdigest()}"
+        return firma_de_sesion(secreto, "panel", vence)
 
     def con_sesion(request: Request) -> bool:
-        galleta = request.cookies.get("ortostep_panel", "")
-        vence = galleta.split(".")[0]
-        return (vence.isdigit() and len(cfg.panel_clave) >= 10 and int(vence) > time.time()
-                and hmac.compare_digest(galleta.encode(), firmar(int(vence)).encode()))
+        return len(cfg.panel_clave) >= 10 and sesion_valida(request.cookies.get("ortostep_panel", ""), secreto, "panel")
 
     def exigir_sesion(request: Request) -> None:
         if not con_sesion(request):
@@ -238,6 +358,14 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
             return JSONResponse({"detail": "Escribe un número de horas, por ejemplo 12 (o 0 para que nunca retome solo)."}, 400)
         if "ajustes_promo_2x1_valida" in m:   # schema_v10_2x1_apertura.sql
             return JSONResponse({"detail": "Escribe la fecha como AAAA-MM-DD, por ejemplo 2026-12-31, o déjala vacía para que no haya 2x1."}, 400)
+        if "ajustes_avisos_whatsapp_valido" in m:   # schema_v11_logistica_avisos.sql
+            return JSONResponse({"detail": "Escribe si o no."}, 400)
+        if "ajustes_dominios_rastreo_valido" in m:   # schema_v11_logistica_avisos.sql
+            return JSONResponse({"detail": "Escribe solo el dominio de cada página de paquetería, separados por comas, sin https:// "
+                                           "ni diagonales. Por ejemplo: dhl.com, fedex.com, estafeta.com"}, 400)
+        if "ajustes_plantilla_valida" in m:   # schema_v11_logistica_avisos.sql
+            return JSONResponse({"detail": "Pega el Content SID de la plantilla tal como sale en Twilio: HX y 32 letras o números más, "
+                                           "sin espacios (o déjalo vacío para no mandar ese aviso)."}, 400)
         return JSONResponse({"detail": "No se pudo leer o guardar en la base de datos. Intenta de nuevo."}, 502)
 
     # ---------- Panel: chats ----------
@@ -336,6 +464,12 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         valor = v.valor.strip()
         if clave.startswith("precio_"):
             valor = re.sub(r"[$,\s]", "", valor)
+        if clave == "avisos_whatsapp":   # «Sí», «SI» o «No» también valen
+            valor = {"sí": "si", "si": "si", "no": "no"}.get(valor.lower(), valor)
+        if clave.startswith("plantilla_") and re.fullmatch(r"(?i)hx[0-9a-f]{32}", valor):
+            valor = "HX" + valor[2:].lower()   # el Content SID de Twilio va con HX y el resto en minúsculas
+        if clave == "dominios_rastreo":   # «DHL.com  fedex.com» → «dhl.com, fedex.com»
+            valor = ", ".join(d for d in re.split(r"[,\s]+", valor.lower()) if d)
         filas = await base.cambiar("ajustes", {"clave": f"eq.{clave}"}, {"valor": valor})
         if not filas:
             raise HTTPException(404, "Ese dato no existe.")
@@ -485,6 +619,139 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         if nombre not in tipos:
             raise HTTPException(404, "No existe.")
         return FileResponse(PANEL / nombre, media_type=tipos[nombre])
+
+    # ---------- Página de logística (/logistica/) ----------
+    # La usa quien revisa los pedidos y hace las guías, con SU contraseña (LOGISTICA_PASSWORD) y su propia sesión:
+    # la sesión del panel no sirve aquí ni la de logística en el panel. Solo ve lo que necesita para enviar.
+    secreto_log = secreto_de("logistica", cfg.logistica_clave, cfg.supabase_clave)
+    fallos_log: dict[str, list[float]] = {}
+
+    def con_sesion_log(request: Request) -> bool:
+        return not cfg.logistica_apagada() and sesion_valida(request.cookies.get("ortostep_logistica", ""), secreto_log, "logistica")
+
+    def exigir_logistica(request: Request) -> None:
+        apagada = cfg.logistica_apagada()
+        if apagada:
+            raise HTTPException(503, apagada)
+        if not con_sesion_log(request):
+            raise HTTPException(401, "Entra con la contraseña de logística.")
+        if request.method != "GET" and request.headers.get("x-logistica") != "1":
+            raise HTTPException(403, "Petición no válida.")
+
+    @contextmanager
+    def tablas_v11():
+        """Los errores de logística vienen de la base ya escritos para la persona (P0001): se muestran tal cual."""
+        try:
+            yield
+        except ErrorBase as e:
+            if e.estado == 404:
+                raise HTTPException(503, FALTA_V11) from None
+            if e.codigo == "P0001" and e.mensaje:
+                raise HTTPException(400, e.mensaje[:300]) from None
+            raise
+
+    @app.post("/logistica/api/entrar")
+    async def entrar_logistica(e: Entrada, request: Request):
+        apagada = cfg.logistica_apagada()
+        if apagada:
+            raise HTTPException(503, apagada)
+        t, ip = time.monotonic(), ip_de(request)
+        for k in list(fallos_log):
+            fallos_log[k] = [x for x in fallos_log[k] if t - x < VENTANA_INTENTOS]
+            if not fallos_log[k]:
+                del fallos_log[k]
+        if len(fallos_log.get(ip, ())) >= INTENTOS_POR_IP or sum(map(len, fallos_log.values())) >= INTENTOS_EN_TOTAL:
+            raise HTTPException(429, "Demasiados intentos. Espera 15 minutos.")
+        if not hmac.compare_digest(e.clave.strip().encode(), cfg.logistica_clave.encode()):
+            fallos_log.setdefault(ip, []).append(t)
+            await asyncio.sleep(1)
+            raise HTTPException(401, "Esa contraseña no es.")
+        r = JSONResponse({"ok": True})
+        r.set_cookie("ortostep_logistica", firma_de_sesion(secreto_log, "logistica", int(time.time()) + DIAS_SESION * 86400),
+                     max_age=DIAS_SESION * 86400, httponly=True, samesite="strict", path="/logistica",
+                     secure=request.url.hostname not in ("localhost", "127.0.0.1"))
+        return r
+
+    @app.post("/logistica/api/salir")
+    async def salir_logistica():
+        r = JSONResponse({"ok": True})
+        r.delete_cookie("ortostep_logistica", path="/logistica")
+        return r
+
+    @app.get("/logistica/api/pedidos", dependencies=[Depends(exigir_logistica)])
+    async def logistica_pedidos(pruebas: str = ""):
+        with tablas_v11():
+            return await base.logistica_pedidos(pruebas in ("1", "si", "true"))
+
+    @app.post("/logistica/api/revisar", dependencies=[Depends(exigir_logistica)])
+    async def logistica_revisar(p: Revision):
+        with tablas_v11():
+            return await base.logistica_revisar(p.folio, p.quien, p.nota)
+
+    @app.post("/logistica/api/enviado", dependencies=[Depends(exigir_logistica)])
+    async def logistica_enviado(p: Envio):
+        with tablas_v11():
+            return await base.logistica_enviado(p.folio, p.paqueteria, p.guia, (p.rastreo_url or "").strip() or None, p.quien,
+                                                p.corregir)
+
+    @app.post("/logistica/api/entregado", dependencies=[Depends(exigir_logistica)])
+    async def logistica_entregado(p: Paso):
+        with tablas_v11():
+            return await base.logistica_entregado(p.folio, p.quien)
+
+    @app.get("/logistica")
+    async def logistica_sin_barra():
+        return RedirectResponse("/logistica/")
+
+    @app.get("/logistica/")
+    async def logistica():
+        return FileResponse(LOGISTICA / "index.html", media_type="text/html")
+
+    @app.get("/logistica/{nombre}")
+    async def logistica_estatico(nombre: str):
+        tipos = {"logistica.js": "text/javascript", "logistica.css": "text/css"}
+        if nombre not in tipos:
+            raise HTTPException(404, "No existe.")
+        return FileResponse(LOGISTICA / nombre, media_type=tipos[nombre])
+
+    # ---------- La liga que recibe el cliente: https://ortostep.com.mx/rastreo/<token> ----------
+    # La página (nginx) la manda aquí. Si logística capturó la liga de la paquetería, lleva directo a ella; si no,
+    # muestra la paquetería y la guía. Nunca muestra nombre, teléfono ni dirección.
+    @app.get("/rastreo/{token}")
+    async def rastreo(token: str):
+        wa = re.sub(r"\D", "", cfg.twilio_numero)
+        no_existe = pagina_rastreo(404, "No encontramos este envío",
+                                   ["Revisa que la liga esté completa, tal como te llegó por WhatsApp."], whatsapp=wa)
+        if not TOKEN_RASTREO.fullmatch(token):
+            return no_existe
+        try:
+            d = await base.rastreo_destino(token)
+        except ErrorBase as e:
+            log.warning("no se pudo consultar un rastreo: %s", e)
+            return pagina_rastreo(503, "No pudimos consultar tu envío",
+                                  ["Intenta de nuevo en unos minutos."], whatsapp=wa)
+        if not isinstance(d, dict) or not d.get("folio"):
+            return no_existe
+        url = (d.get("rastreo_url") or "").strip()
+        if LIGA_SEGURA.fullmatch(url) and len(url) <= 500:
+            return RedirectResponse(url, 302)
+        folios = d["folio"] + (f" y {d['folio2']} (2 pares)" if d.get("folio2") else "")
+        if d.get("guia"):
+            paq = d.get("paqueteria") or "la paquetería"
+            entregado = d.get("estado") == "entregado"
+            return pagina_rastreo(200, "Tu pedido ya se entregó" if entregado else "Tu pedido va en camino",
+                                  [f"Para ver dónde va, busca tu número de guía en la página de {paq}."] if not entregado else [],
+                                  [("Pedido", folios), ("Paquetería", paq), ("Número de guía", d["guia"])], whatsapp=wa)
+        if d.get("estado") == "cancelado":
+            return pagina_rastreo(200, "Este pedido no tiene un envío", ["Si tienes dudas, escríbenos."], [("Pedido", folios)], whatsapp=wa)
+        return pagina_rastreo(200, "Tu pedido todavía no sale",
+                              ["Cuando lo enviemos, aquí verás la paquetería y el número de guía."], [("Pedido", folios)], whatsapp=wa)
+
+    @app.get("/rastreo/")
+    @app.get("/rastreo", include_in_schema=False)
+    async def rastreo_sin_liga():
+        return pagina_rastreo(404, "No encontramos este envío", ["Revisa que la liga esté completa, tal como te llegó por WhatsApp."],
+                              whatsapp=re.sub(r"\D", "", cfg.twilio_numero))
 
     return app
 

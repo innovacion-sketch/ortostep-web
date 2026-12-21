@@ -2,7 +2,8 @@
 -- ORTOSTEP · Pagos en línea (Mercado Pago y PayPal)
 -- Ejecuta este archivo completo en Supabase → SQL Editor, después de schema.sql, v3, v4 y v5.
 -- Si vuelves a ejecutar la v3, ejecuta otra vez la v5 y esta: la v3 repone funciones viejas.
--- Si vuelves a ejecutar esta, después ejecuta otra vez la v10 (2x1 de apertura): esta repone pago_ver, panel_pagos y marcar_pagado sin el 2x1.
+-- Si vuelves a ejecutar esta, después ejecuta otra vez la v10 (2x1 de apertura): esta repone pago_ver, panel_pagos y marcar_pagado sin el 2x1,
+-- y al final la v11 (logística y avisos).
 -- Se puede ejecutar varias veces: no borra pagos.
 --
 -- El cobro es OPCIONAL: el pedido y su diseño no esperan al pago (eso lo decide schema_v5).

@@ -4,14 +4,18 @@ un Twilio y un Claude simulados.
 Uso (en la carpeta whatsapp):
     cd ../supabase/pruebas && npm install && cd ../../whatsapp
     .venv/Scripts/python tests/test_integracion.py
-Con --servir deja todo abierto en http://127.0.0.1:8123/panel/ (contraseña: panel-de-prueba) para ver el panel.
+Con --servir deja todo abierto en http://127.0.0.1:8123/panel/ (contraseña: panel-de-prueba) para ver el panel,
+y la página de logística en http://127.0.0.1:8123/logistica/ (contraseña: logistica-de-prueba) con pedidos de ejemplo.
 """
 import asyncio
+import dataclasses
 import json
 import logging
+import re
 import subprocess
 import sys
 import time
+import uuid
 from datetime import date
 from pathlib import Path
 
@@ -31,6 +35,10 @@ from ortostep_whatsapp.twilio_canal import ErrorDeEnvio  # noqa: E402
 
 P_BASE, P_IA, P_APP = 54398, 54397, 8123
 NUMERO, TOKEN, PUBLICA, CLAVE = "+525500001111", "token-de-prueba", "https://wa.ejemplo.mx", "panel-de-prueba"
+CLAVE_LOG = "logistica-de-prueba"
+SID_ENVIADO, SID_ENTREGADO = "HX" + "0123456789abcdef" * 2, "HX" + "fedcba9876543210" * 2
+ENTREGA = {"calle": "Av. Juárez 120, int. 4", "colonia": "Centro", "cp": "06000", "ciudad": "Ciudad de México", "estado": "CDMX",
+           "referencias": "Portón <b>verde</b>"}
 ANA, BETO = "+5215512345678", "+5213312345678"
 
 # ---------- Claude simulado: revisa que la petición esté bien formada y contesta según el último mensaje ----------
@@ -71,12 +79,20 @@ async def responder(request: Request):
 class TwilioFalso:
     def __init__(self):
         self.enviados, self.error = [], None
+        self.plantillas, self.error_plantilla = [], None   # avisos automáticos (plantillas de Twilio)
 
     async def enviar(self, tel, texto):
         if self.error:
             raise ErrorDeEnvio(self.error)
         self.enviados.append((tel, texto))
         return f"SMsale{len(self.enviados)}", "queued"
+
+    async def enviar_plantilla(self, tel, content_sid, variables):
+        if self.error_plantilla:
+            raise self.error_plantilla
+        assert all(isinstance(k, str) and isinstance(v, str) and v and "\n" not in v for k, v in variables.items()), variables
+        self.plantillas.append((tel, content_sid, dict(variables)))
+        return f"SMaviso{len(self.plantillas)}"
 
     async def descargar(self, url, maximo=0):
         return b"\x89PNG", "image/png"
@@ -99,18 +115,28 @@ async def hasta(condicion, que, segundos=8.0):
     raise AssertionError(f"no pasó a tiempo: {que}")
 
 
-def funciones_del_panel(*nombres: str) -> str:
-    """Saca funciones de panel.js para probarlas con node, sin abrir un navegador. «const X =» saca esa constante."""
-    codigo = (AQUI.parent / "ortostep_whatsapp" / "panel" / "panel.js").read_text(encoding="utf-8")
+def funciones_de(pagina: str, *nombres: str) -> str:
+    """Saca funciones de panel.js o logistica.js para probarlas con node, sin abrir un navegador. «const X =» saca esa
+    constante: su línea o, si la línea termina abriendo un {, hasta cerrarlo."""
+    codigo = (AQUI.parent / "ortostep_whatsapp" / pagina / f"{pagina}.js").read_text(encoding="utf-8")
     partes = []
     for nombre in nombres:
         inicio, nivel = codigo.index(nombre if nombre.startswith("const ") else f"function {nombre}("), 0
-        for i in range(codigo.index("{", inicio), len(codigo)):
+        linea = codigo[inicio:codigo.index("\n", inicio)].rstrip()
+        if nombre.startswith("const ") and not linea.endswith("{"):
+            partes.append(linea)
+            continue
+        desde = inicio + len(linea) - 1 if nombre.startswith("const ") else codigo.index("{", inicio)
+        for i in range(desde, len(codigo)):
             nivel += {"{": 1, "}": -1}.get(codigo[i], 0)
             if nivel == 0:
                 partes.append(codigo[inicio:i + 1])
                 break
     return "\n".join(partes)
+
+
+def funciones_del_panel(*nombres: str) -> str:
+    return funciones_de("panel", *nombres)
 
 
 def probar_en_node(js: str):
@@ -124,7 +150,7 @@ async def principal(solo_servir: bool):
     tw = TwilioFalso()
     cfg = Config(supabase_url=f"http://127.0.0.1:{P_BASE}", supabase_clave="sb_secret_prueba", anthropic_clave="x", modelo="claude-haiku-5-5", esfuerzo="medium",
                  twilio_sid="AC" + "0" * 32, twilio_token=TOKEN, twilio_numero=NUMERO, url_publica=PUBLICA, panel_clave=CLAVE,
-                 groq_clave="", avisos_url="", espera=0.3, espera_maxima=1.0, max_respuestas_dia=12)
+                 logistica_clave=CLAVE_LOG, groq_clave="", avisos_url="", espera=0.3, espera_maxima=1.0, max_respuestas_dia=12)
     cliente = anthropic.AsyncAnthropic(api_key="x", base_url=f"http://127.0.0.1:{P_IA}", max_retries=0)
     app = crear_app(cfg, twilio=tw, cliente_ia=cliente)
     s_ia, t_ia = servir(ia, P_IA)
@@ -160,6 +186,60 @@ async def principal(solo_servir: bool):
     async def conv(tel):
         return (await sql(f"select * from wa_conversaciones where telefono = '{tel}'"))[0]
 
+    async def nuevo_pedido(pid, producto, nombre, tel, segundo=None, pagado=True, estado="stl_listo", estado2="stl_listo",
+                           prueba=False, entrega=None, talla="26"):
+        """Un pedido como los de la página, ya pagado y con su diseño terminado (o en el estado que se diga)."""
+        d = {"nombre": nombre, "whatsapp": tel, "entrega": ENTREGA if entrega is None else entrega, "medidas": {"talla_mx": talla}}
+        if segundo:
+            d["segundo_par"] = {"producto": segundo}
+        r = (await sql(f"select crear_pedido('{pid}', '{producto}', '{json.dumps(d, ensure_ascii=False)}', '{{}}') as r"))[0]["r"]
+        await sql(f"update pedidos set pagado = {str(pagado).lower()}, pagado_en = {'now()' if pagado else 'null'}, "
+                  f"de_prueba = {str(prueba).lower()}, estado = '{estado}' where id = '{pid}'")
+        if segundo:
+            await sql(f"update pedidos set estado = '{estado2}' where pedido_principal = '{pid}'")
+        return r["folio"]
+
+    async def ejemplos_de_logistica():
+        """Pedidos de ejemplo en cada pestaña de la página de logística (para --servir)."""
+        cdmx = {"calle": "Calle Pino 45", "colonia": "Del Valle", "cp": "03100", "ciudad": "Ciudad de México", "estado": "CDMX",
+                "referencias": "Entre Amores y Adolfo Prieto, portón negro"}
+        gdl = {"calle": "Av. Vallarta", "colonia": "Americana", "ciudad": "Guadalajara", "estado": "Jalisco"}   # sin número ni CP
+        f = {}
+        for clave, args, kw in (
+                ("revisar1", ("c0000000-0000-0000-0000-000000000001", "clasica", "María Guadalupe Hernández", "5512340001"), {"entrega": cdmx}),
+                ("revisar2", ("c0000000-0000-0000-0000-000000000002", "clasica", "JOSÉ LUIS MARTÍNEZ", "5512340002"), {"segundo": "deportiva"}),
+                ("revisar3", ("c0000000-0000-0000-0000-000000000003", "deportiva", "Rosa Elena Díaz", "3312340003"), {"entrega": gdl, "talla": "24"}),
+                ("guia", ("c0000000-0000-0000-0000-000000000004", "clasica", "Carlos Pérez", "5512340004"), {"entrega": cdmx}),
+                ("camino1", ("c0000000-0000-0000-0000-000000000005", "deportiva", "Ana Sofía Ramírez", "5512340005"), {}),
+                ("camino2", ("c0000000-0000-0000-0000-000000000006", "clasica", "Luis Torres", "8112340006"), {"segundo": "clasica"}),
+                ("camino3", ("c0000000-0000-0000-0000-000000000007", "clasica", "Fernanda Ríos", "5512340007"), {}),
+                ("entregado", ("c0000000-0000-0000-0000-000000000008", "clasica", "Patricia Gómez", "5512340008"), {"entrega": cdmx}),
+                ("diseno1", ("c0000000-0000-0000-0000-000000000009", "clasica", "Beatriz Luna", "5512340009"), {"estado": "ficha_lista"}),
+                ("diseno2", ("c0000000-0000-0000-0000-00000000000a", "clasica", "Jorge Salas", "5512340010"),
+                 {"segundo": "deportiva", "estado2": "disenado"}),
+                ("prueba", ("c0000000-0000-0000-0000-00000000000b", "clasica", "PEDIDO DE PRUEBA", "5500000000"), {"prueba": True})):
+            f[clave] = await nuevo_pedido(str(uuid.uuid4()), *args[1:], **kw)   # folios como los de verdad
+
+        async def paso(q):
+            await sql(q)
+
+        for clave in ("camino1", "camino2", "camino3", "entregado"):
+            await paso(f"select logistica_revisar('{f[clave]}', 'Lupita', null)")
+        await paso(f"select logistica_revisar('{f['guia']}', 'Lupita', 'Confirmé con el cliente el número interior')")
+        await paso(f"select logistica_enviado('{f['camino1']}', 'DHL', 'JD0146000062', "
+                   "'https://www.dhl.com/mx-es/home/rastreo.html?submit=1&tracking-id=JD0146000062', 'Lupita')")
+        await paso(f"select logistica_enviado('{f['camino2']}', 'Estafeta', '8055241528464720099314', null, 'Pepe')")
+        await paso(f"select logistica_enviado('{f['camino3']}', 'Paquetexpress', '141516171819', null, 'Pepe')")
+        await paso(f"select logistica_enviado('{f['entregado']}', 'FedEx', '771234567890', null, 'Lupita')")
+        await paso(f"select logistica_entregado('{f['entregado']}', 'Pepe')")
+        # Que se vea cada estado del aviso: uno se mandó, otro falló, otro espera.
+        await sql("update avisos a set estado = 'enviado', enviado_en = now(), twilio_sid = 'SMejemplo1' from pedidos p "
+                  f"where p.id = a.pedido and p.folio = '{f['camino2']}'")
+        await sql("update avisos a set estado = 'fallido', intentos = 1, error = 'Ese número no tiene WhatsApp.' from pedidos p "
+                  f"where p.id = a.pedido and p.folio = '{f['camino3']}'")
+        await sql("update avisos a set estado = 'enviado', enviado_en = now(), twilio_sid = 'SMejemplo2' from pedidos p "
+                  f"where p.id = a.pedido and p.folio = '{f['entregado']}' and a.tipo = 'pedido_enviado'")
+
     def ok(que):
         print("✓", que)
 
@@ -177,12 +257,16 @@ async def principal(solo_servir: bool):
             await asyncio.sleep(1)
             await escribe(ANA, "Quiero hablar con una persona, por favor")
             await escribe(BETO, "¿Cuánto tarda en llegar?")
+            await ejemplos_de_logistica()
             print(f"Panel en http://127.0.0.1:{P_APP}/panel/ (contraseña: {CLAVE})", flush=True)
+            print(f"Logística en http://127.0.0.1:{P_APP}/logistica/ (contraseña: {CLAVE_LOG})", flush=True)
             await asyncio.Event().wait()
 
         s = (await c.get("/salud")).json()
         assert s["listo"] and not s["faltan"] and s["base_de_datos"] == "ok" and s["tablero"] == "ok", s
-        ok("/salud dice que está listo")
+        assert s["logistica_y_avisos_automaticos"] == "ok" and s["pagina_logistica"] is True, s
+        assert CLAVE_LOG not in json.dumps(s) and CLAVE not in json.dumps(s)
+        ok("/salud dice que está listo (también logística y avisos automáticos)")
 
         r = await twilio_manda({"From": f"whatsapp:{ANA}", "To": f"whatsapp:{NUMERO}", "Body": "hola"}, firma="falsa")
         assert r.status_code == 403 and not await sql("select 1 from wa_mensajes")
@@ -272,15 +356,22 @@ async def principal(solo_servir: bool):
         assert d["pedidos"] == [{"folio": fa, "producto": "2 pares (2x1 de apertura): Plantilla Clásica y Plantilla Deportiva",
                                  "fecha_del_pedido": d["pedidos"][0]["fecha_del_pedido"], "etapa": "esperando_pago",
                                  "segundo": {"folio": fa + "-2", "producto": "Plantilla Deportiva", "etapa": "esperando_pago"}}], d["pedidos"]
-        # Sin la función de la v10, el WhatsApp usa la de la v4: sigue funcionando (el -2 se ve como otro pedido).
-        await sql("alter function pedidos_por_whatsapp_v2(text) rename to pedidos_por_whatsapp_v2_x")
+        # Sin la función de la v11, el WhatsApp usa la de la v10 (igual, sin guía); sin esa, la de la v4: sigue funcionando
+        # (el -2 se ve como otro pedido).
+        await sql("alter function pedidos_por_whatsapp_v3(text) rename to pedidos_por_whatsapp_v3_x")
         try:
-            viejos = (await panel("GET", f"chats/{ANA}")).json()["pedidos"]
+            sin_v11 = (await panel("GET", f"chats/{ANA}")).json()["pedidos"]
+            await sql("alter function pedidos_por_whatsapp_v2(text) rename to pedidos_por_whatsapp_v2_x")
+            try:
+                viejos = (await panel("GET", f"chats/{ANA}")).json()["pedidos"]
+            finally:
+                await sql("alter function pedidos_por_whatsapp_v2_x(text) rename to pedidos_por_whatsapp_v2")
         finally:
-            await sql("alter function pedidos_por_whatsapp_v2_x(text) rename to pedidos_por_whatsapp_v2")
+            await sql("alter function pedidos_por_whatsapp_v3_x(text) rename to pedidos_por_whatsapp_v3")
+        assert sin_v11 == d["pedidos"], sin_v11
         assert sorted((x["folio"], x["producto"]) for x in viejos) == [(fa, "Plantilla Clásica"), (fa + "-2", "Plantilla Deportiva")], viejos
         assert all(set(x) == {"folio", "producto", "fecha_del_pedido", "etapa"} for x in viejos)
-        ok("el chat del panel muestra los 2 pares de un 2x1, y sin el SQL v10 usa la función anterior")
+        ok("el chat del panel muestra los 2 pares de un 2x1, y sin el SQL v11 o v10 usa la función anterior")
         assert (await panel("POST", f"chats/{ANA}/responder", json={"texto": "Hola Ana, soy Luis"})).status_code == 200
         v = await conv(ANA)
         assert tw.enviados[-1] == (ANA, "Hola Ana, soy Luis") and v["modo"] == "humano" and not v["pendiente"]
@@ -615,6 +706,435 @@ async def principal(solo_servir: bool):
         await panel("POST", f"chats/{ANA}/borrar")
         assert not await sql(f"select 1 from wa_mensajes where telefono = '{ANA}'") and await sql("select 1 from pedidos")
         ok("borrar un chat borra sus mensajes y no toca los pedidos")
+
+        # ---------- Logística y avisos automáticos (schema_v11) ----------
+        srv = app.state.servicio
+
+        async def hora_de_avisos(de_dia: bool):
+            """Los avisos solo salen de 9:00 a 20:00 (aviso_de_dia). La prueba fija «es de día» o «es de noche» para no
+            depender de la hora real (la base de la prueba se borra al terminar)."""
+            await sql("create or replace function public.aviso_de_dia(p_cuando timestamptz) returns boolean language sql stable "
+                      f"set search_path = public as $$ select {'true' if de_dia else 'false'} $$")
+
+        await hora_de_avisos(True)
+        log_c = httpx.AsyncClient(base_url=f"http://127.0.0.1:{P_APP}", timeout=20)   # la persona de logística
+        nadie = httpx.AsyncClient(base_url=f"http://127.0.0.1:{P_APP}", timeout=20)   # sin sesión
+        try:
+            async def logistica(metodo, ruta, **kw):
+                return await log_c.request(metodo, "/logistica/api/" + ruta, headers={"X-Logistica": "1"}, **kw)
+
+            async def lista_log(pruebas=False):
+                r = await logistica("GET", "pedidos" + ("?pruebas=1" if pruebas else ""))
+                assert r.status_code == 200, r.text
+                return r.json()
+
+            def en(lista, folio):
+                return [s for s in ("en_diseno", "por_revisar", "listos_para_guia", "en_camino", "entregados") if any(x["folio"] == folio for x in lista[s])]
+
+            def ficha(lista, folio):
+                return next(x for s in ("en_diseno", "por_revisar", "listos_para_guia", "en_camino", "entregados") for x in lista[s] if x["folio"] == folio)
+
+            async def ya_toca(pedido_id, tipo):   # el aviso ya toca mandarlo (sin esperar los 5 o 30 minutos ni el horario de día)
+                await sql(f"update avisos set enviar_desde = now() - interval '1 minute' "
+                          f"where pedido = '{pedido_id}' and tipo = '{tipo}' and estado = 'pendiente'")
+
+            async def aviso_de(pedido_id, tipo):
+                filas = await sql(f"select * from avisos where pedido = '{pedido_id}' and tipo = '{tipo}' order by id")
+                return filas[-1] if filas else None
+
+            async def ultimo_mensaje(tel):
+                filas = await sql(f"select * from wa_mensajes where telefono = '{tel}' order by id desc limit 1")
+                return filas[0] if filas else None
+
+            # La página y sus archivos se sirven; /logistica lleva a /logistica/.
+            r = await nadie.get("/logistica")
+            assert r.status_code in (302, 307) and r.headers["location"] == "/logistica/"
+            r = await nadie.get("/logistica/")
+            assert r.status_code == 200 and "Logística · ORTOSTEP" in r.text and "logistica.js" in r.text
+            assert "script-src 'self'" in r.headers["content-security-policy"] and r.headers["cache-control"] == "no-store"
+            for nombre, tipo in (("logistica.js", "javascript"), ("logistica.css", "css")):
+                r = await nadie.get("/logistica/" + nombre)
+                assert r.status_code == 200 and tipo in r.headers["content-type"], nombre
+            assert (await nadie.get("/logistica/panel.js")).status_code == 404
+            ok("la página de logística se sirve con sus archivos")
+
+            # Sin sesión, con la del panel o sin la cabecera: no.
+            galleta_panel = c.cookies.get("ortostep_panel")
+            assert galleta_panel
+            for metodo, ruta in (("GET", "pedidos"), ("POST", "revisar"), ("POST", "enviado"), ("POST", "entregado")):
+                cuerpo = None if metodo == "GET" else {"folio": "OS-1", "quien": "x"}
+                assert (await nadie.request(metodo, "/logistica/api/" + ruta, headers={"X-Logistica": "1"}, json=cuerpo)).status_code == 401, ruta
+                for galleta in (f"ortostep_logistica={galleta_panel}", f"ortostep_panel={galleta_panel}"):
+                    r = await nadie.request(metodo, "/logistica/api/" + ruta, headers={"X-Logistica": "1", "Cookie": galleta}, json=cuerpo)
+                    assert r.status_code == 401, (ruta, galleta, r.text)
+            r = await nadie.post("/logistica/api/entrar", json={"clave": CLAVE})
+            assert r.status_code == 401 and "set-cookie" not in r.headers   # la contraseña del panel no abre logística
+            ok("logística rechaza a quien no entró, y la sesión o la contraseña del panel no sirven ahí")
+
+            # Contraseñas equivocadas: 10 por dirección cada 15 minutos; otra dirección sigue pudiendo intentar.
+            intruso = {"X-Forwarded-For": "198.51.100.7, 203.0.113.9"}
+            r = await asyncio.gather(*(nadie.post("/logistica/api/entrar", json={"clave": f"mala-{i}"}, headers=intruso) for i in range(10)))
+            assert [x.status_code for x in r] == [401] * 10 and r[0].json()["detail"] == "Esa contraseña no es."
+            r = await nadie.post("/logistica/api/entrar", json={"clave": CLAVE_LOG}, headers=intruso)
+            assert r.status_code == 429 and "15 minutos" in r.json()["detail"] and "set-cookie" not in r.headers
+            assert (await nadie.post("/logistica/api/entrar", json={"clave": "otra"}, headers={"X-Forwarded-For": "203.0.113.10"})).status_code == 401
+            # Con IPv6 no se puede saltar el límite cambiando de dirección: cuenta todo el bloque /64 (el del celular).
+            r = await asyncio.gather(*(nadie.post("/logistica/api/entrar", json={"clave": f"mala6-{i}"},
+                                                  headers={"X-Forwarded-For": f"2806:10ae:7:1234::{i + 1:x}"}) for i in range(10)))
+            assert [x.status_code for x in r] == [401] * 10
+            r = await nadie.post("/logistica/api/entrar", json={"clave": CLAVE_LOG}, headers={"X-Forwarded-For": "2806:10ae:7:1234:abcd::99"})
+            assert r.status_code == 429 and "set-cookie" not in r.headers
+            assert (await nadie.post("/logistica/api/entrar", json={"clave": "otra"}, headers={"X-Forwarded-For": "2806:10ae:7:9999::1"})).status_code == 401
+            r = await log_c.post("/logistica/api/entrar", json={"clave": f"  {CLAVE_LOG} "})
+            g = r.headers["set-cookie"].lower()
+            assert r.status_code == 200 and "ortostep_logistica=" in g and "httponly" in g and "samesite=strict" in g and "path=/logistica" in g, g
+            galleta_log = r.headers["set-cookie"].split("ortostep_logistica=")[1].split(";")[0]
+            log_c.cookies.set("ortostep_logistica", galleta_log, domain="127.0.0.1", path="/logistica")
+            ok("logística limita los intentos por dirección y entra con su propia contraseña y su propia sesión")
+
+            # La sesión de logística no abre el panel, y sin la cabecera X-Logistica no se puede cambiar nada.
+            assert (await nadie.get("/panel/api/chats", headers={"Cookie": f"ortostep_panel={galleta_log}"})).status_code == 401
+            assert (await nadie.get("/panel/api/chats", headers={"Cookie": f"ortostep_logistica={galleta_log}"})).status_code == 401
+            assert (await log_c.post("/logistica/api/revisar", json={"folio": "OS-1", "quien": "x"})).status_code == 403
+            ok("la sesión de logística no abre el panel y otra página no puede usarla")
+
+            # Pedidos: A, 1 par; B, 2x1 con el 2.º par sin autorizar; P, de prueba; N, sin pagar; D, 2x1 completo.
+            ia_, ib, ip_, in_, id_ = (f"{x}1000000-0000-0000-0000-00000000000{n}" for n, x in enumerate("abcde", 1))
+            fla = await nuevo_pedido(ia_, "clasica", "LUCÍA FERNÁNDEZ", "5511112222")
+            flb = await nuevo_pedido(ib, "clasica", "Bruno Díaz", "5522223333", segundo="deportiva", estado2="disenado")
+            flp = await nuevo_pedido(ip_, "deportiva", "PEDIDO DE PRUEBA", "5599990000", prueba=True)
+            fln = await nuevo_pedido(in_, "clasica", "Nadia Sin Pago", "5588887777", pagado=False)
+            fld = await nuevo_pedido(id_, "deportiva", "Diana Ruiz", "5533334444", segundo="deportiva")
+
+            l = await lista_log()
+            assert en(l, fla) == ["por_revisar"] and en(l, flb) == ["en_diseno"] and en(l, fld) == ["por_revisar"], l
+            assert not en(l, flp) and not en(l, fln)
+            assert en(await lista_log(True), flp) == ["por_revisar"] and not en(await lista_log(True), fln)
+            a = ficha(l, fla)
+            assert a["nombre"] == "LUCÍA FERNÁNDEZ" and a["whatsapp"] == "5511112222" and a["direccion"] == ENTREGA and a["talla"] == "26"
+            assert a["pago"] == "pagado" and a["pares"] == 1 and a["segundo"] is None
+            b = ficha(l, flb)
+            assert b["pares"] == 2 and b["segundo"]["folio"] == flb + "-2" and not b["segundo"]["diseno_terminado"]
+            assert l["avisos"] == {"encendidos": False, "plantilla_pedido_enviado": False, "plantilla_pedido_entregado": False}, l["avisos"]
+            ok("logística lista los pedidos por pestaña: sin los de prueba (salvo que se pidan) ni los que no están pagados")
+
+            # Errores claros, tal como los escribe la base.
+            for ruta, cuerpo, dice in (
+                    ("revisar", {"folio": flb, "quien": "Lupita"}, f"Falta terminar el diseño del 2.º par (folio {flb}-2)"),
+                    ("revisar", {"folio": fla, "quien": "  "}, "Escribe tu nombre"),
+                    ("revisar", {"folio": "OS-NO-EXISTE", "quien": "Lupita"}, "No existe el pedido OS-NO-EXISTE"),
+                    ("revisar", {"folio": fln, "quien": "Lupita"}, "no está pagado"),
+                    ("enviado", {"folio": fla, "quien": "Lupita", "paqueteria": "DHL", "guia": "JD0146000062"}, "Primero revisa los datos"),
+                    ("entregado", {"folio": fla, "quien": "Lupita"}, "todavía no está marcado como enviado")):
+                r = await logistica("POST", ruta, json=cuerpo)
+                assert r.status_code == 400 and dice in r.json()["detail"], (ruta, cuerpo, r.text)
+            assert (await logistica("POST", "revisar", json={"quien": "x"})).status_code == 422
+            ok("logística explica cada error (por ejemplo, un 2x1 sin el diseño del 2.º par)")
+
+            r = await logistica("POST", "revisar", json={"folio": fla.lower(), "quien": "Lupita", "nota": "Confirmé el CP"})
+            assert r.status_code == 200 and r.json()["seccion"] == "listos_para_guia" and r.json()["envio_revisado_por"] == "Lupita", r.text
+            for cambio, dice in (({"guia": "JD$01"}, "número de guía"), ({"guia": "GUÍA12345"}, "número de guía"),
+                                 ({"rastreo_url": "http://dhl.com/x"}, "https://"), ({"rastreo_url": "javascript:alert(1)"}, "https://"),
+                                 ({"paqueteria": " "}, "paquetería"), ({"quien": ""}, "Escribe tu nombre"),
+                                 ({"rastreo_url": "https://www.dhl.com.pago-aduana.example/mx"}, "debe ser de la página de la paquetería (dhl.com,"),
+                                 ({"rastreo_url": "https://www.dhl.com@pago.example/"}, "debe ser de la página de la paquetería"),
+                                 ({"paqueteria": "DHL. Paga la aduana en bit.ly/x"}, "solo lleva letras, números, espacios"),
+                                 ({"guia": "JD.0146/000062"}, "El número de guía debe tener de 4 a 40 caracteres")):
+                r = await logistica("POST", "enviado", json={"folio": fla, "quien": "Lupita", "paqueteria": "DHL", "guia": "JD0146000062", **cambio})
+                assert r.status_code == 400 and dice in r.json()["detail"], (cambio, r.text)
+            assert not await sql(f"select 1 from avisos where pedido = '{ia_}'")
+            liga_dhl = "https://www.dhl.com/mx-es/home/rastreo.html?submit=1&tracking-id=JD0146000062"
+            r = await logistica("POST", "enviado", json={"folio": fla, "quien": "Lupita", "paqueteria": "DHL", "guia": " JD0146 000062 ",
+                                                         "rastreo_url": liga_dhl})
+            a = r.json()
+            assert r.status_code == 200 and a["seccion"] == "en_camino" and a["guia"] == "JD0146000062" and a["enviado_por"] == "Lupita", r.text
+            token = a["rastreo_token"]
+            assert re.fullmatch(r"[0-9a-f]{32}", token) and a["liga_rastreo"] == "https://ortostep.com.mx/rastreo/" + token
+            assert a["avisos"]["pedido_enviado"]["estado"] == "pendiente" and a["avisos"]["pedido_enviado"]["guia"] == "JD0146000062"
+            assert en(await lista_log(), fla) == ["en_camino"]
+            ok("revisar y capturar la guía lo pasan a «En camino» con su liga de rastreo y su aviso pendiente")
+
+            # Otra persona toca «Marcar enviado» en el mismo pedido: con la misma guía no cambia nada; con otra, no se deja.
+            r = await logistica("POST", "enviado", json={"folio": fla, "quien": "Pepe", "paqueteria": "DHL", "guia": "JD0146000062"})
+            assert r.status_code == 200 and r.json()["enviado_por"] == "Lupita" and r.json()["rastreo_url"] == liga_dhl, r.text
+            r = await logistica("POST", "enviado", json={"folio": fla, "quien": "Pepe", "paqueteria": "FedEx", "guia": "771234567890"})
+            assert r.status_code == 400 and r.json()["detail"].startswith(f"El pedido {fla} ya lo marcó enviado Lupita el "), r.text
+            assert "con la guía JD0146000062 (DHL)" in r.json()["detail"] and "«Corregir guía»" in r.json()["detail"], r.text
+            assert len(await sql(f"select 1 from avisos where pedido = '{ia_}'")) == 1 and ficha(await lista_log(), fla)["guia"] == "JD0146000062"
+            r = await logistica("POST", "enviado", json={"folio": fld, "quien": "Pepe", "paqueteria": "DHL", "guia": "JD0146000099", "corregir": True})
+            assert r.status_code == 400 and "ya no está en camino" in r.json()["detail"], r.text
+            ok("«Marcar enviado» dos veces no cambia la guía (dice quién la capturó); «Corregir guía» solo sirve en «En camino»")
+
+            # Mientras los avisos estén apagados (o falte la plantilla), no sale nada.
+            await ya_toca(ia_, "pedido_enviado")
+            await srv.mandar_avisos()
+            assert tw.plantillas == [] and (await aviso_de(ia_, "pedido_enviado"))["estado"] == "pendiente"
+            assert (await panel("PUT", "ajustes/avisos_whatsapp", json={"valor": " Sí "})).json()["valor"] == "si"
+            await srv.mandar_avisos()
+            assert tw.plantillas == [] and (await aviso_de(ia_, "pedido_enviado"))["estado"] == "pendiente"
+            ok("con los avisos apagados, o encendidos pero sin plantilla, no se manda nada y el aviso espera")
+
+            # El panel muestra y edita el interruptor y las plantillas (con mensajes claros si están mal escritas).
+            ajustes = {x["clave"]: x for x in (await panel("GET", "ajustes")).json()}
+            assert all(not ajustes[k]["publico"] and ajustes[k]["descripcion"] for k in ("avisos_whatsapp", "plantilla_pedido_enviado", "plantilla_pedido_entregado"))
+            for clave, malo, dice in (("avisos_whatsapp", "tal vez", "Escribe si o no."), ("plantilla_pedido_enviado", "HX123", "Pega el Content SID"),
+                                      ("plantilla_pedido_entregado", "MG" + "a" * 32, "Pega el Content SID")):
+                r = await panel("PUT", f"ajustes/{clave}", json={"valor": malo})
+                assert r.status_code == 400 and r.json()["detail"].startswith(dice), (clave, r.text)
+            r = await panel("PUT", "ajustes/plantilla_pedido_enviado", json={"valor": "  hx" + SID_ENVIADO[2:].upper() + " "})
+            assert r.json()["valor"] == SID_ENVIADO, r.text
+            assert (await panel("PUT", "ajustes/plantilla_pedido_entregado", json={"valor": SID_ENTREGADO})).status_code == 200
+            assert (await panel("PUT", "ajustes/avisos_whatsapp", json={"valor": "NO"})).json()["valor"] == "no"
+            await srv.mandar_avisos()
+            assert tw.plantillas == []
+            assert (await lista_log())["avisos"] == {"encendidos": False, "plantilla_pedido_enviado": True, "plantilla_pedido_entregado": True}
+            assert "HX" not in json.dumps(await lista_log())   # la página nunca ve los Content SID
+            assert (await panel("PUT", "ajustes/avisos_whatsapp", json={"valor": "si"})).status_code == 200
+            ok("el panel edita el interruptor y las plantillas, y no acepta valores mal escritos")
+
+            dominios = ajustes["dominios_rastreo"]
+            assert not dominios["publico"] and "dhl.com" in dominios["valor"] and "estafeta.com" in dominios["valor"] and dominios["descripcion"]
+            r = await panel("PUT", "ajustes/dominios_rastreo", json={"valor": " DHL.com  fedex.com,,estafeta.com\nnueva-paqueteria.mx "})
+            assert r.status_code == 200 and r.json()["valor"] == "dhl.com, fedex.com, estafeta.com, nueva-paqueteria.mx", r.text
+            for malo in ("https://dhl.com", "dhl.com/rastreo", "dhl"):
+                r = await panel("PUT", "ajustes/dominios_rastreo", json={"valor": malo})
+                assert r.status_code == 400 and r.json()["detail"].startswith("Escribe solo el dominio"), (malo, r.text)
+            assert (await panel("PUT", "ajustes/dominios_rastreo", json={"valor": dominios["valor"]})).json()["valor"] == dominios["valor"]
+            ok("el panel edita las páginas de paquetería que se aceptan como liga de rastreo")
+
+            # De noche (fuera de 9:00 a 20:00) no sale nada aunque ya toque y esté encendido.
+            await hora_de_avisos(False)
+            try:
+                await srv.mandar_avisos()
+                assert tw.plantillas == [] and (await aviso_de(ia_, "pedido_enviado"))["estado"] == "pendiente"
+            finally:
+                await hora_de_avisos(True)
+            ok("de noche no sale ningún aviso aunque ya toque: espera a las 9:00")
+
+            # Encendidos: sale la plantilla con sus datos, se crea el chat (no había) y queda escrito como aviso automático.
+            await srv.mandar_avisos()
+            LUCIA = "+5215511112222"
+            assert tw.plantillas == [(LUCIA, SID_ENVIADO, {"1": "Lucía", "2": fla, "3": "DHL", "4": "JD0146000062", "5": token})], tw.plantillas
+            av = await aviso_de(ia_, "pedido_enviado")
+            assert av["estado"] == "enviado" and av["twilio_sid"] == "SMaviso1" and av["intentos"] == 1 and av["enviado_en"], av
+            ch = await conv(LUCIA)
+            assert ch["nombre"] == "Lucía Fernández" and ch["modo"] == "bot" and not ch["pendiente"], ch
+            msj = await ultimo_mensaje(LUCIA)
+            assert msj["autor"] == "sistema" and msj["twilio_sid"] == "SMaviso1" and msj["envio"] == "queued"
+            assert msj["texto"] == (f"Hola Lucía, tu pedido {fla} de ORTOSTEP ya va en camino con DHL. Tu número de guía es JD0146000062. "
+                                    "Puedes seguir tu envío con el botón de abajo. Si tienes alguna duda, responde a este mensaje."
+                                    f"\n\nBotón «Rastrear envío»: https://ortostep.com.mx/rastreo/{token}"), msj["texto"]
+            await srv.mandar_avisos()
+            assert len(tw.plantillas) == 1   # no se repite
+            d = (await panel("GET", f"chats/{LUCIA}")).json()
+            assert d["mensajes"][-1]["autor"] == "sistema" and d["pedidos"][0]["etapa"] == "enviado", d
+            assert ficha(await lista_log(), fla)["avisos"]["pedido_enviado"]["estado"] == "enviado"
+            ok("con los avisos encendidos sale la plantilla con el ContentSid y los datos correctos, una sola vez, y queda en el chat")
+
+            # El cliente pregunta por su pedido: el asistente tiene la paquetería, la guía y la liga, y sabe del aviso.
+            antes = len(tw.enviados)
+            await escribe(LUCIA, "¿cómo va mi pedido?")
+            await hasta(lambda: len(tw.enviados) > antes, "contestar con la guía")
+            await asyncio.sleep(0.3)
+            dicho = "".join(t for _, t in tw.enviados[antes:])
+            assert "JD0146000062" in dicho and "DHL" in dicho and f"https://ortostep.com.mx/rastreo/{token}" in dicho and "LUCÍA" not in dicho, dicho
+            assert "<nota>Se le mandó este aviso automático por WhatsApp: Hola Lucía" in json.dumps(peticiones[-2]["messages"], ensure_ascii=False)
+            ok("al preguntar «¿cómo va mi pedido?», el asistente da la paquetería, la guía y la liga de rastreo")
+
+            # La liga de rastreo: lleva a la paquetería; sin liga, muestra la guía sin datos personales; si no existe, 404.
+            r = await nadie.get(f"/rastreo/{token}")
+            assert r.status_code == 302 and r.headers["location"] == liga_dhl
+            assert "default-src 'none'" in r.headers["content-security-policy"]
+            assert (await nadie.get(f"/rastreo/{token.upper()}")).status_code == 302
+            for malo in ("0" * 32, "no-es-un-codigo", "abc", "f" * 65):
+                r = await nadie.get(f"/rastreo/{malo}")
+                assert r.status_code == 404 and "No encontramos este envío" in r.text and r.headers["content-type"].startswith("text/html"), malo
+            assert (await nadie.get("/rastreo/")).status_code == 404
+            ok("/rastreo/<código> lleva a la página de la paquetería; un código que no existe da una página amable")
+
+            # Twilio avisa después que el aviso no llegó: queda fallido y el chat pasa a una persona (una sola vez).
+            r = await twilio_manda({"MessageSid": "SMaviso1", "MessageStatus": "failed", "ErrorCode": "63003"}, "/webhooks/twilio/estado")
+            assert r.status_code == 204
+            await hasta(lambda: sql("select 1 from avisos where twilio_sid = 'SMaviso1' and estado = 'fallido'"), "marcar el aviso fallido")
+            await hasta(lambda: sql(f"select 1 from wa_conversaciones where telefono = '{LUCIA}' and pendiente"), "pasar el chat a una persona")
+            ch, av = await conv(LUCIA), await aviso_de(ia_, "pedido_enviado")
+            assert ch["modo"] == "humano" and ch["motivo"].startswith(f"No le llegó el aviso automático «va en camino» del pedido {fla}"), ch
+            assert "no tiene WhatsApp" in ch["motivo"] and "no tiene WhatsApp" in av["error"]
+            assert (await sql("select envio from wa_mensajes where twilio_sid = 'SMaviso1'"))[0]["envio"] == "failed"
+            await twilio_manda({"MessageSid": "SMaviso1", "MessageStatus": "undelivered", "ErrorCode": "63003"}, "/webhooks/twilio/estado")
+            await asyncio.sleep(0.5)
+            assert len(await sql(f"select 1 from wa_eventos where telefono = '{LUCIA}'")) == 1   # no se cuenta dos veces
+            assert ficha(await lista_log(), fla)["avisos"]["pedido_enviado"]["estado"] == "fallido"
+            ok("si Twilio avisa que el aviso no llegó, queda fallido en la página de logística y el chat pasa a una persona")
+
+            # Entregado: sale el aviso de gracias con el video.
+            r = await logistica("POST", "entregado", json={"folio": fla, "quien": "Pepe"})
+            assert r.status_code == 200 and r.json()["seccion"] == "entregados" and r.json()["entregado_por"] == "Pepe", r.text
+            assert (await logistica("POST", "entregado", json={"folio": fla, "quien": "Otra"})).json()["entregado_por"] == "Pepe"   # repetirlo no cambia nada
+            await ya_toca(ia_, "pedido_entregado")
+            await srv.mandar_avisos()
+            assert tw.plantillas[-1] == (LUCIA, SID_ENTREGADO, {"1": "Lucía", "2": fla}), tw.plantillas
+            msj = await ultimo_mensaje(LUCIA)
+            assert msj["autor"] == "sistema" and msj["texto"].startswith(f"[Video de usos y cuidados]\nHola Lucía, tu pedido {fla} de ORTOSTEP aparece como entregado.")
+            assert (await aviso_de(ia_, "pedido_entregado"))["estado"] == "enviado" and en(await lista_log(), fla) == ["entregados"]
+            r = await nadie.get(f"/rastreo/{token}")
+            assert r.status_code == 302 and r.headers["location"] == liga_dhl
+            ok("al marcarlo entregado sale el aviso de gracias con el video")
+
+            # 2x1 (D): su chat ya existía con +52 (sin el 1) y lo atiende una persona: el aviso va a ese chat y no cambia quién lo atiende.
+            DIANA = "+525533334444"
+            await sql(f"insert into wa_conversaciones (telefono, nombre, modo, humano_desde) values ('{DIANA}', 'Diana', 'humano', now())")
+            assert (await logistica("POST", "revisar", json={"folio": fld, "quien": "Lupita"})).status_code == 200
+            # La guía de Lucía (otro cliente) seguía copiada: no se acepta.
+            r = await logistica("POST", "enviado", json={"folio": fld, "quien": "Lupita", "paqueteria": "DHL", "guia": "jd0146000062"})
+            assert r.status_code == 400 and r.json()["detail"] == (f"Esa guía ya está en el pedido {fla} (de otro cliente): "
+                                                                     "revisa que copiaste la guía correcta"), r.text
+            r1 = await logistica("POST", "enviado", json={"folio": fld, "quien": "Lupita", "paqueteria": "Estafeta", "guia": "8055241528464720099314"})
+            assert r1.status_code == 200 and r1.json()["rastreo_url"] is None, r1.text
+            # Se equivocaron de guía antes de que saliera el aviso: el de la guía vieja se cancela y sale solo el de la nueva.
+            r = await logistica("POST", "enviado", json={"folio": fld, "quien": "Pepe", "paqueteria": "Estafeta", "guia": "8055241528464720099315"})
+            assert r.status_code == 400 and "ya lo marcó enviado Lupita" in r.json()["detail"], r.text   # sin «Corregir guía», no
+            r = await logistica("POST", "enviado", json={"folio": fld, "quien": "Pepe", "paqueteria": "Estafeta", "guia": "8055241528464720099315",
+                                                         "corregir": True})
+            assert r.status_code == 200 and r.json()["guia"] == "8055241528464720099315" and r.json()["enviado_en"] == r1.json()["enviado_en"], r.text
+            assert r.json()["enviado_por"] == "Pepe" and r.json()["avisos"]["va_en_camino_mandados"] == 0, r.text
+            estados = {x["clave"]: x["estado"] for x in await sql(f"select clave, estado from avisos where pedido = '{id_}'")}
+            assert estados == {"8055241528464720099314": "cancelado", "8055241528464720099315": "pendiente"}, estados
+            await ya_toca(id_, "pedido_enviado")
+            n_antes = len(tw.plantillas)
+            await srv.mandar_avisos()
+            assert tw.plantillas[n_antes:] == [(DIANA, SID_ENVIADO, {"1": "Diana", "2": f"{fld} y {fld}-2 (2 pares)", "3": "Estafeta",
+                                                                     "4": "8055241528464720099315", "5": r.json()["rastreo_token"]})], tw.plantillas
+            assert (await conv(DIANA))["modo"] == "humano" and not await sql("select 1 from wa_conversaciones where telefono = '+5215533334444'")
+            pagina = await nadie.get(f"/rastreo/{r.json()['rastreo_token']}")
+            assert pagina.status_code == 200 and "8055241528464720099315" in pagina.text and "Estafeta" in pagina.text, pagina.text
+            assert f"{fld} y {fld}-2 (2 pares)" in pagina.text and "default-src 'none'" in pagina.headers["content-security-policy"]
+            for privado in ("Diana", "DIANA", "Juárez", "5533334444", "Centro", "verde"):
+                assert privado not in pagina.text, privado
+            ok("en un 2x1 el aviso lleva los 2 folios, va al chat que ya existía (+52) y la guía corregida sustituye a la anterior")
+            ok("sin liga de la paquetería, /rastreo/<código> muestra la paquetería y la guía, sin datos personales")
+
+            # Errores de Twilio al mandar: uno que no se arregla reintentando → fallido y el chat a una persona; otro → se reintenta.
+            ie, iff = "e1000000-0000-0000-0000-000000000006", "f1000000-0000-0000-0000-000000000007"
+            fle, flf = await nuevo_pedido(ie, "clasica", "Elena", "5544445555"), await nuevo_pedido(iff, "clasica", "Fer", "5566667777")
+            for folio, guia in ((fle, "771200000001"), (flf, "771200000002")):
+                assert (await logistica("POST", "revisar", json={"folio": folio, "quien": "Lupita"})).status_code == 200
+                assert (await logistica("POST", "enviado", json={"folio": folio, "quien": "Lupita", "paqueteria": "FedEx", "guia": guia})).status_code == 200
+            tw.error_plantilla = ErrorDeEnvio("Ese número no tiene WhatsApp.", "63003")
+            await ya_toca(ie, "pedido_enviado")
+            await srv.mandar_avisos()
+            av = await aviso_de(ie, "pedido_enviado")
+            assert av["estado"] == "fallido" and av["error"] == "Ese número no tiene WhatsApp." and av["intentos"] == 1, av
+            ch = await conv("+5215544445555")
+            assert ch["pendiente"] and ch["modo"] == "humano" and f"«va en camino» del pedido {fle}" in ch["motivo"], ch
+            msj = await ultimo_mensaje("+5215544445555")
+            assert msj["autor"] == "sistema" and msj["envio"] == "failed" and msj["envio_error"] == "Ese número no tiene WhatsApp." and msj["twilio_sid"] is None
+            tw.error_plantilla = ErrorDeEnvio("Se llegó al límite de mensajes por segundo. Intenta de nuevo.", "63018")
+            await ya_toca(iff, "pedido_enviado")
+            await srv.mandar_avisos()
+            tw.error_plantilla = None
+            av = await aviso_de(iff, "pedido_enviado")
+            assert av["estado"] == "pendiente" and av["intentos"] == 1 and "límite" in av["error"], av
+            assert (await sql(f"select enviar_desde > now() as despues from avisos where id = {av['id']}"))[0]["despues"]
+            assert not await sql("select 1 from wa_conversaciones where telefono = '+5215566667777' and pendiente")
+            assert not await sql("select 1 from wa_mensajes where telefono = '+5215566667777'")
+            ok("si Twilio no acepta el aviso: con un error definitivo queda fallido y pasa a una persona; si no, se reintenta después")
+
+            # Con el interruptor apagado no sale nada aunque ya toque.
+            await panel("PUT", "ajustes/avisos_whatsapp", json={"valor": "no"})
+            await ya_toca(iff, "pedido_enviado")
+            n_antes = len(tw.plantillas)
+            await srv.mandar_avisos()
+            assert len(tw.plantillas) == n_antes and (await aviso_de(iff, "pedido_enviado"))["estado"] == "pendiente"
+            assert (await lista_log())["avisos"]["encendidos"] is False
+            ok("con el interruptor en «no» no se manda ningún aviso")
+
+            # Twilio avisa que el aviso falló ANTES de que el servicio alcanzara a anotar su identificador (pasa cuando
+            # Twilio contesta muy rápido): igual queda fallido, el pase dice el folio y se cuenta una sola vez.
+            ig = "a2000000-0000-0000-0000-000000000008"
+            flg = await nuevo_pedido(ig, "clasica", "Gabriela Prisa", "5577778888")
+            assert (await logistica("POST", "revisar", json={"folio": flg, "quien": "Lupita"})).status_code == 200
+            assert (await logistica("POST", "enviado", json={"folio": flg, "quien": "Lupita", "paqueteria": "DHL", "guia": "JD0146000777"})).status_code == 200
+            av = await aviso_de(ig, "pedido_enviado")
+            await sql(f"update avisos set estado = 'enviando', intentos = 1, tomado_en = now() where id = {av['id']}")   # el servicio lo tomó
+            GABY = "+5215577778888"
+            await srv.base.crear_chat(GABY, "Gabriela Prisa")
+            tarea = asyncio.create_task(srv.actualizar_envio("SMprisa1", "failed", "63003"))   # llega el aviso de Twilio…
+            await asyncio.sleep(0.5)
+            await srv.base.aviso_resultado(int(av["id"]), True, "SMprisa1")                     # …y después el servicio lo anota
+            await srv.base.guardar_saliente(GABY, "sistema", "Hola Gabriela, tu pedido va en camino", "SMprisa1", "queued")
+            await asyncio.wait_for(tarea, 15)
+            av = await aviso_de(ig, "pedido_enviado")
+            assert av["estado"] == "fallido" and "no tiene WhatsApp" in av["error"], av
+            ch = await conv(GABY)
+            assert ch["pendiente"] and ch["modo"] == "humano" and f"«va en camino» del pedido {flg}" in ch["motivo"], ch
+            assert (await sql("select envio from wa_mensajes where twilio_sid = 'SMprisa1'"))[0]["envio"] == "failed"
+            assert len(await sql(f"select 1 from wa_eventos where telefono = '{GABY}'")) == 1
+            ok("si Twilio avisa que el aviso falló antes de que se anotara, igual queda fallido y el pase dice el folio")
+
+            # Si falta el SQL v11, logística lo dice claro; y si falta LOGISTICA_PASSWORD (o es la del panel), la página está apagada.
+            await sql("alter function logistica_pedidos(boolean) rename to logistica_pedidos_x")
+            try:
+                r = await logistica("GET", "pedidos")
+                assert r.status_code == 503 and r.json()["detail"] == "Falta ejecutar schema_v11_logistica_avisos.sql en Supabase.", r.text
+            finally:
+                await sql("alter function logistica_pedidos_x(boolean) rename to logistica_pedidos")
+            for clave_log, dice in (("", "falta LOGISTICA_PASSWORD"), (CLAVE, "distinta de PANEL_PASSWORD"), ("corta", "mínimo 10")):
+                otra = crear_app(dataclasses.replace(cfg, logistica_clave=clave_log), twilio=TwilioFalso(), cliente_ia=cliente)
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=otra), base_url="http://127.0.0.1") as x:
+                    for metodo, ruta in (("POST", "entrar"), ("GET", "pedidos")):
+                        r = await x.request(metodo, "/logistica/api/" + ruta, json={"clave": clave_log} if metodo == "POST" else None,
+                                            headers={"Cookie": f"ortostep_logistica={galleta_log}", "X-Logistica": "1"})
+                        assert r.status_code == 503 and dice in r.json()["detail"], (clave_log, ruta, r.text)
+                    assert (await x.get("/logistica/")).status_code == 200
+                    assert (await x.get("/salud")).json()["pagina_logistica"] is False
+            ok("sin LOGISTICA_PASSWORD (o igual a la del panel) la página de logística está apagada y lo dice; sin la v11, también")
+
+            # La página de logística: la liga propuesta de cada paquetería y el texto que verá el cliente.
+            nombres = ["  maría\tJOSÉ pérez ", "JOSÉ-LUIS", "123 ana", "", "***", "Ma. Guadalupe Hernández", "MA GUADALUPE", "J. Carmen Ruiz",
+                       "Dr. Juan Pérez", "Sra María López", "Lic. José Luis", "Ma. de la Luz", "José Ma.", "Ma.", "Lu", "o'connor smith", "ñandú"]
+            r = probar_en_node("const NOMBRES = " + json.dumps(nombres) + ";\n" +
+                               funciones_de("logistica", "const TITULOS =", "primerNombre") + "\nconsole.log(JSON.stringify(NOMBRES.map(primerNombre)));")
+            en_base = [(await sql("select aviso_primer_nombre('" + n.replace("'", "''") + "') as n"))[0]["n"] for n in nombres]
+            assert r == en_base == ["María", "José-Luis", "Ana", "cliente", "cliente", "Guadalupe", "Guadalupe", "Carmen", "Juan", "María", "José",
+                                    "Luz", "José", "Ma", "Lu", "O'Connor", "Ñandú"], (r, en_base)
+            ok("la página de logística saca el primer nombre igual que la base (sin «Ma.», «J.» ni «Sra»)")
+            # De noche la página no promete «unos minutos después»: dice cuándo sale (los avisos salen de 9:00 a 20:00).
+            r = probar_en_node(funciones_de("logistica", "const MX =", "fecha", "hora", "diaYHora", "siguienteHorario", "cuandoLlega") + """
+                const fuera = ['2030-01-01T13:00:00-06:00', '2030-01-01T09:00:00-06:00', '2030-01-01T20:00:00-06:00', '2030-01-01T20:01:00-06:00',
+                               '2030-01-01T23:30:00-06:00', '2030-01-02T05:00:00Z'].map((t) => siguienteHorario(new Date(t)));
+                const hoy = new Date(Date.now() + 60000).toISOString();
+                console.log(JSON.stringify({ fuera, hoy: diaYHora(hoy).startsWith('hoy a las '), otro: diaYHora('2030-01-05T15:00:00Z'),
+                                             llega: [5, 30].map(cuandoLlega) }));""")
+            assert r["fuera"] == ["", "", "", "mañana a las 9:00", "mañana a las 9:00", "mañana a las 9:00"], r["fuera"]
+            assert r["hoy"] and r["otro"] == "el 5 ene a las 09:00", r
+            assert all(x in ("unos 5 minutos después", "unos 30 minutos después") or x.endswith("(de noche no se mandan: salen de 9:00 a 20:00)")
+                       for x in r["llega"]), r["llega"]
+            ok("de noche la página de logística dice a qué hora sale el WhatsApp (a las 9:00), no «unos minutos después»")
+            r = probar_en_node(funciones_de("logistica", "const LIGAS_DE_RASTREO =", "const GUIA =", "ligaPropuesta", "const TITULOS =", "primerNombre",
+                                            "const PLANTILLAS =", "const llenar =", "faltantes", "const CONOCIDOS =", "direccionLineas",
+                                            "const limpiarNombre =") + """
+                console.log(JSON.stringify({
+                  ligas: [['DHL', 'JD0146000062'], ['FedEx', '7712 34'], ['Redpack', 'ABC1234'], ['Otra', 'ABC1234'], ['UPS', '1Z999AA10123456784'],
+                          ['DHL', 'GUÍA12']].map(([p, g]) => ligaPropuesta(p, g)),
+                  nombres: ['  maría\\tJOSÉ pérez ', 'JOSÉ-LUIS', '123 ana', '', '***'].map(primerNombre),
+                  texto: llenar(PLANTILLAS.pedido_enviado, { 1: 'Ana', 2: 'OS-1', 3: 'DHL', 4: 'JD01', 5: 'x' }),
+                  direccion: direccionLineas({ calle: 'Pino 5', colonia: 'Centro', cp: '06000', ciudad: 'CDMX', estado: 'CDMX', referencias: 'Casa azul',
+                                               interior: '3B', raro: { x: 1 } }),
+                  faltan: [faltantes({ nombre: 'Ana', whatsapp: '5512345678', direccion: { calle: 'Pino 5', colonia: 'Centro', cp: '06000', ciudad: 'X', estado: 'Y' } }),
+                           faltantes({ nombre: ' ', whatsapp: '55123', direccion: { calle: 'Pino', cp: '600' } })]
+                }));""")
+            assert r["ligas"] == ["https://www.dhl.com/mx-es/home/rastreo.html?submit=1&tracking-id=JD0146000062", "", "", "",
+                                  "https://www.ups.com/track?loc=es_MX&tracknum=1Z999AA10123456784&requester=ST/trackdetails", ""], r["ligas"]
+            assert r["nombres"] == ["María", "José-Luis", "Ana", "cliente", "cliente"], r["nombres"]
+            assert r["texto"].startswith("Hola Ana, tu pedido OS-1 de ORTOSTEP ya va en camino con DHL. Tu número de guía es JD01.")
+            assert r["direccion"] == ["Pino 5", "Col. Centro", "CP 06000, CDMX, CDMX", "interior: 3B", "Referencias: Casa azul"], r["direccion"]
+            assert r["faltan"] == [[], ["colonia", "ciudad", "estado", "el código postal no tiene 5 números", "la calle no trae número", "nombre",
+                                        "el teléfono no tiene 10 números"]], r["faltan"]
+            ok("la página de logística propone la liga oficial de rastreo, avisa si falta algo de la dirección y muestra el mensaje como la base")
+        finally:
+            await log_c.aclose()
+            await nadie.aclose()
 
         # ---------- Sin base de datos ----------
         nodo.kill()

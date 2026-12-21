@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from urllib.parse import urlsplit
 
 import httpx
 from twilio.base.exceptions import TwilioRestException
+from twilio.http.http_client import TwilioHttpClient
 from twilio.request_validator import RequestValidator
 from twilio.rest import Client
 
@@ -21,7 +23,20 @@ ERRORES = {
     "63024": "Ese número no es válido en WhatsApp.",
     "63018": "Se llegó al límite de mensajes por segundo. Intenta de nuevo.",
     "20003": "Twilio no aceptó las claves: revisa TWILIO_ACCOUNT_SID y TWILIO_AUTH_TOKEN.",
+    # Avisos automáticos (plantillas de Twilio, schema_v11)
+    "21211": "Ese número de teléfono no es válido.",
+    "21656": "Los datos del aviso automático no son válidos para la plantilla (un dato vacío, con saltos de línea o más de los que espera).",
+    "63028": "La plantilla espera otra cantidad de datos ({{1}}, {{2}}…): revisa que el HX de la pestaña Datos sea el de la plantilla correcta.",
+    "63027": "La plantilla no existe en ese idioma o aún no está aprobada: revisa en Twilio que esté aprobada en español (es_MX) y que el HX de la pestaña Datos sea el correcto.",
+    "63019": "WhatsApp no pudo descargar el archivo del mensaje (por ejemplo, el video): su liga debe abrirse sin contraseña y el archivo debe ser MP4 de hasta 16 MB.",
+    "63043": "La liga del video de la plantilla pide permiso para abrirse: debe ser pública, sin contraseña.",
+    "63032": "WhatsApp no deja mandarle mensajes a este número por una limitación de WhatsApp (el número está en una prueba de ellos).",
+    "63049": "WhatsApp (Meta) no entregó el mensaje porque la plantilla quedó como «Marketing». Las de ORTOSTEP deben ser de categoría «Utility».",
 }
+
+# Errores de un aviso automático que no se arreglan reintentando: el aviso queda como fallido de una vez.
+DEFINITIVOS = {"63003", "63024", "21211", "63032", "63049", "21656", "63028"}
+PLANTILLA_SID = re.compile(r"HX[0-9a-f]{32}")
 
 
 def explicar_error(codigo) -> str:
@@ -30,7 +45,11 @@ def explicar_error(codigo) -> str:
 
 
 class ErrorDeEnvio(Exception):
-    pass
+    """El mensaje de la excepción es la explicación para el panel; codigo, el número de error de Twilio (si lo hubo)."""
+
+    def __init__(self, mensaje: str, codigo: str | int | None = ""):
+        super().__init__(mensaje)
+        self.codigo = str(codigo or "")
 
 
 def firma_valida(cfg: Config, url: str, datos: dict, firma: str) -> bool:
@@ -64,25 +83,45 @@ def leer_entrante(datos: dict) -> dict:
     }
 
 
+# Lo más que se espera a Twilio por mensaje. Sin tope, una llamada que se queda colgada detiene los avisos (van uno
+# por uno) hasta que se reinicia el servicio. Si se acaba el tiempo, no se sabe si Twilio lo aceptó: el aviso se
+# reintenta (puede llegar dos veces) y queda escrito en el registro.
+ESPERA_TWILIO = 20.0
+
+
 class Twilio:
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self.cliente = Client(cfg.twilio_sid, cfg.twilio_token) if cfg.twilio_sid and cfg.twilio_token else None
+        self.cliente = (Client(cfg.twilio_sid, cfg.twilio_token, http_client=TwilioHttpClient(timeout=ESPERA_TWILIO))
+                        if cfg.twilio_sid and cfg.twilio_token else None)
 
-    async def enviar(self, telefono: str, texto: str) -> tuple[str, str]:
-        """Devuelve (identificador, estado). Lanza ErrorDeEnvio con una explicación clara."""
+    async def _crear(self, telefono: str, **contenido):
         if not self.cliente or not self.cfg.twilio_numero:
             raise ErrorDeEnvio("Falta configurar Twilio en el servicio.")
-        kw = {"from_": f"whatsapp:{self.cfg.twilio_numero}", "to": f"whatsapp:{telefono}", "body": texto}
+        kw = {"from_": f"whatsapp:{self.cfg.twilio_numero}", "to": f"whatsapp:{telefono}", **contenido}
         if self.cfg.url_publica:
             kw["status_callback"] = f"{self.cfg.url_publica}/webhooks/twilio/estado"
         try:
-            m = await asyncio.to_thread(self.cliente.messages.create, **kw)
+            return await asyncio.to_thread(self.cliente.messages.create, **kw)
         except TwilioRestException as e:
-            raise ErrorDeEnvio(explicar_error(e.code)) from e
+            raise ErrorDeEnvio(explicar_error(e.code), e.code) from e
         except Exception as e:
             raise ErrorDeEnvio(f"No se pudo conectar con Twilio ({type(e).__name__}).") from e
+
+    async def enviar(self, telefono: str, texto: str) -> tuple[str, str]:
+        """Texto libre (solo dentro de las 24 horas). Devuelve (identificador, estado). Lanza ErrorDeEnvio con una explicación clara."""
+        m = await self._crear(telefono, body=texto)
         return m.sid, str(m.status or "queued")
+
+    async def enviar_plantilla(self, telefono: str, content_sid: str, variables: dict) -> str:
+        """Una plantilla aprobada (sirve aunque pasaran las 24 horas). Devuelve el identificador del mensaje.
+
+        variables: {"1": "Ana", "2": "OS-…"}, ya limpias (avisos.limpiar_variables). Twilio las recibe como texto JSON.
+        """
+        if not PLANTILLA_SID.fullmatch(content_sid or ""):
+            raise ErrorDeEnvio("La plantilla no es válida: en la pestaña Datos va el Content SID de Twilio (HX y 32 letras o números).")
+        m = await self._crear(telefono, content_sid=content_sid, content_variables=json.dumps(variables, ensure_ascii=False))
+        return m.sid
 
     async def descargar(self, url: str, maximo: int = 20_000_000) -> tuple[bytes, str]:
         """Baja un archivo que mandó el cliente. Las claves solo se mandan a Twilio."""

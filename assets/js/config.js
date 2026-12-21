@@ -24,6 +24,14 @@ window.ORTOSTEP_CONFIG = {
      Para abrir uno, bórralo de la lista (por ejemplo: proximamente: []). */
   proximamente: ['sandalia', 'bostoniana'],
 
+  /* 2x1 de apertura (2 pares de Plantilla Clásica o Deportiva con un solo escaneo; se paga el más caro).
+     Quien manda es la base: el ajuste «promo_2x1_hasta» (último día, AAAA-MM-DD) en el panel del WhatsApp,
+     pestaña Datos, o en Supabase, tabla "ajustes". Esta fecha solo se usa si la página no pudo leer los ajustes.
+     Es el FIN (sin incluirlo), con la hora del centro de México (-06:00, sin horario de verano):
+     '2027-01-01T00:00:00-06:00' = vale hasta el 31 de diciembre de 2026 a las 23:59:59.
+     Para apagarla antes, déjala vacía ('') y pon vacío también el ajuste promo_2x1_hasta. */
+  promo2x1Hasta: '2027-01-01T00:00:00-06:00',
+
   /* Pagos en línea: dirección del servicio de la carpeta /pagos, sin diagonal al final
      (por ejemplo 'https://pagos.ortostep.com.mx'). Vacío: no aparece el botón de pagar. */
   pagosUrl: '',

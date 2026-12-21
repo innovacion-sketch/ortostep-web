@@ -27,8 +27,71 @@ ANTEPIE = {"Incomodidad en la parte delantera del pie", "Dolor en la parte delan
 ARCO_BAJO = {"Arco muy bajo", "Pie plano"}
 ARCO_ALTO = {"Arco muy alto", "Pie cavo"}
 # La agrega __main__ cuando el pedido entra a diseño sin pago (supabase/schema_v5_diseno_automatico.sql).
+# Va siempre al final de la lista (append): la del 2x1, si hay, queda primero.
 BANDERA_SIN_PAGO = {"codigo": "sin_pago", "bloquea": False,
                     "mensaje": "Este pedido entró a diseño sin estar pagado: confirma el pago antes de imprimirlo."}
+
+# «2x1 de apertura» (supabase/schema_v10_2x1_apertura.sql). Cada par es su propio pedido: el principal (el
+# que se cobra, folio X) y el hermano (el par 2, $0, folio X-2). Solo cuentan las columnas que escribe
+# crear_pedido; nunca lo que mandó el navegador en `datos`. La vigencia la decidió la base al registrar el
+# pedido: aquí NO se mira la fecha, para que un reproceso (v2) en enero siga diciendo lo mismo.
+PROMO_2X1 = "2x1_apertura"
+PRODUCTOS_2X1 = {"clasica": "Plantilla Clásica", "deportiva": "Plantilla Deportiva"}
+
+
+def _folio_principal_del_hermano(pedido: dict) -> str | None:
+    datos = pedido.get("datos") if isinstance(pedido.get("datos"), dict) else {}
+    f = datos.get("pedido_principal_folio")          # lo escribe crear_pedido en el hermano
+    if isinstance(f, str) and f.strip():
+        return f.strip()
+    folio = pedido.get("folio")
+    if isinstance(folio, str) and folio.endswith("-2") and len(folio) > 2:
+        return folio[:-2]
+    return None
+
+
+def promo_2x1(pedido: dict) -> dict | None:
+    """Qué par del 2x1 de apertura es este pedido, o None si no es parte de un 2x1.
+
+    - Principal: promo='2x1_apertura', producto2 no nulo, pedido_principal nulo y no gratis.
+    - Hermano: pedido_principal no nulo, promo='2x1_apertura' y producto2 nulo.
+    Se ignora (None) si es gratis (con cortesía solo hay 1 par), si algún producto no es Clásica o
+    Deportiva, o si los datos no cuadran. Nunca mira la fecha."""
+    if not isinstance(pedido, dict) or pedido.get("promo") != PROMO_2X1 or pedido.get("gratis"):
+        return None
+    folio = pedido.get("folio") if isinstance(pedido.get("folio"), str) else None
+    producto, producto2, principal = pedido.get("producto"), pedido.get("producto2"), pedido.get("pedido_principal")
+    if producto not in PRODUCTOS_2X1:
+        return None
+    if not principal:
+        # Principal: el que se cobra. Su par 2 es el folio hermano «<folio>-2».
+        if producto2 not in PRODUCTOS_2X1 or not folio:
+            return None
+        otro = {"folio": f"{folio}-2", "producto": producto2}
+        mensaje = (f"2x1 de apertura: este folio es el par 1 de 2 ({PRODUCTOS_2X1[producto]}). "
+                   f"El par 2 ({PRODUCTOS_2X1[producto2]}) es el folio {otro['folio']}. Fabricar 1 par de cada folio.")
+        este_par, codigo, folio_principal = 1, "2x1_par_1_de_2", folio
+    else:
+        # Hermano: el par 2, que no se cobra aparte.
+        if producto2 not in (None, ""):
+            return None
+        folio_principal = _folio_principal_del_hermano(pedido)
+        otro = {"folio": folio_principal, "producto": None}     # el producto del principal no viene en esta fila
+        mensaje = (f"2x1 de apertura: este folio es el par 2 de 2 ({PRODUCTOS_2X1[producto]}) del pedido "
+                   f"{folio_principal or 'principal'}. Se cobra en el pedido principal.")
+        este_par, codigo = 2, "2x1_par_2_de_2"
+    return {
+        "nombre": PROMO_2X1,
+        "este_par": este_par,                 # 1 = principal (se cobra), 2 = hermano ($0)
+        "pares_en_total": 2,
+        "pares_de_este_folio": 1,             # cada folio se diseña y se fabrica como 1 par
+        "producto": producto,
+        "folio": folio,
+        "folio_principal": folio_principal,
+        "otro": otro,
+        "codigo": codigo,
+        "mensaje": mensaje,
+    }
 
 
 def zona_exacta(d: dict) -> str:
@@ -110,7 +173,9 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
     reglas = reglas or cargar_reglas()
     datos = pedido.get("datos") or {}
     metricas = metricas or {}
-    producto = datos.get("producto") or pedido.get("producto")
+    # Manda la columna que validó el servidor: el par 2 de un 2x1 trae `datos` copiados del principal, y
+    # datos.producto lo escribe el navegador. procesar_local no trae columna y usa datos.producto.
+    producto = pedido.get("producto") or datos.get("producto")
     peso = float(datos.get("peso_kg") or 0)
     edad = float(datos.get("edad") or 0)
     act = datos.get("actividad") or {}
@@ -305,6 +370,14 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
         "perimetros": 2, "capa_superior_inferior_mm": 0.6, "altura_capa_mm": 0.2,
     }
 
+    # ---------- 2x1 de apertura ----------
+    # En la POSICIÓN 0 y con código corto: el sistema de plantillas recorta a 20 banderas y su cabecera
+    # muestra pocos caracteres. No bloquea nunca (no pasa por bandera(), que aplica banderas_que_bloquean).
+    promo = promo_2x1(pedido)
+    if promo:
+        banderas.insert(0, {"codigo": promo["codigo"], "mensaje": promo["mensaje"], "bloquea": False})
+        justif.insert(0, promo["mensaje"])
+
     bloquea = any(x["bloquea"] for x in banderas)
     return {
         "version_ficha": VERSION_FICHA,
@@ -312,6 +385,7 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
         "pedido": {
             "id": pedido.get("id"), "folio": pedido.get("folio"), "producto": producto,
             "color": datos.get("color"), "talla_mx": (datos.get("medidas") or {}).get("talla_mx"),
+            "promo": promo,                   # informativo; None si no es parte de un 2x1
         },
         "paciente": {
             "edad": edad or None, "sexo": datos.get("sexo"), "peso_kg": peso or None, "estatura_cm": datos.get("estatura_cm"),

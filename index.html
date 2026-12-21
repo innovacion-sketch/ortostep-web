@@ -22,7 +22,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="preload" as="image" href="assets/img/portada.webp" />
-<link rel="stylesheet" href="assets/css/styles.css?v=20261221" />
+<link rel="stylesheet" href="assets/css/styles.css?v=20261223" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -80,6 +80,11 @@
         </span>
         <h1>Plantillas personalizadas impresas en 3D, <em>sin salir de casa</em></h1>
         <p class="lead">Te escaneas los pies con tu celular, diseñamos tus plantillas con todos tus datos y te las enviamos a tu puerta.</p>
+        <!-- 2x1 de apertura: todo lo que lleva data-promo empieza oculto y app.js lo muestra solo mientras está vigente -->
+        <p class="promo-aviso" data-promo hidden>
+          <strong>2x1 de apertura</strong>
+          <span>2 pares de plantillas por el precio de 1: iguales o una Clásica y una Deportiva, con un solo escaneo. Hasta el <span data-promo-fin>31 de diciembre</span>.</span>
+        </p>
         <div class="hero-actions">
           <button type="button" class="btn btn-teal" data-flow-open data-product="clasica">Empezar mi escaneo
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -153,9 +158,14 @@
         <h2>Elige tu artículo</h2>
         <p>Dos plantillas y dos modelos de calzado. Todos siguen el mismo proceso: se diseñan desde tus datos y se imprimen en 3D solo para ti.</p>
       </div>
+      <p class="promo-aviso promo-aviso-claro" data-promo hidden>
+        <strong>2x1 de apertura</strong>
+        <span>En Plantilla Clásica y Plantilla Deportiva: con un solo escaneo te llevas 2 pares, iguales o uno de cada una, y pagas solo el más caro. Hasta el <span data-promo-fin>31 de diciembre</span>. <a href="#faq-2x1" data-open-faq="faq-2x1">Cómo funciona</a></span>
+      </p>
       <div class="carousel" id="carreteProductos" aria-roledescription="carrusel" aria-label="Productos">
         <div class="car-track" id="carTrack" tabindex="0" aria-label="Lista de productos, desliza para ver más">
           <article class="product-card car-card" id="prod-clasica" aria-label="Plantilla Clásica">
+            <span class="promo-badge" data-promo data-promo-producto="clasica" hidden>2x1</span>
             <img class="car-img" src="assets/img/producto-clasica.webp" alt="Par de plantillas ORTOSTEP impresas en 3D con recubrimiento de microfibra" loading="lazy" width="640" height="400" />
             <div class="product-top">
               <div>
@@ -164,6 +174,7 @@
               </div>
               <p class="price"><span data-precio="clasica">$1,598</span> <small>MXN · el par</small></p>
             </div>
+            <p class="promo-linea" data-promo data-promo-producto="clasica" hidden><strong>2x1 de apertura:</strong> 2 pares por <span data-promo-precio="clasica">$1,598</span>. O combínala con una Deportiva y paga solo la más cara (<span data-promo-precio="mezcla">$1,798</span>).</p>
             <p>Para tu día a día y tu calzado de diario: soporte y comodidad para caminar, trabajar y moverte sin pensar en tus pies.</p>
             <ul>
               <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg> Diseñada desde tu escaneo y tus datos</li>
@@ -173,6 +184,7 @@
             <button type="button" class="btn btn-teal btn-block" data-flow-open data-product="clasica" aria-label="La quiero: Plantilla Clásica">La quiero</button>
           </article>
           <article class="product-card featured car-card" id="prod-deportiva" aria-label="Plantilla Deportiva">
+            <span class="promo-badge" data-promo data-promo-producto="deportiva" hidden>2x1</span>
             <img class="car-img" src="assets/img/producto-deportiva.webp" alt="Par de plantillas deportivas ORTOSTEP impresas en 3D" loading="lazy" width="640" height="400" />
             <div class="product-top">
               <div>
@@ -181,6 +193,7 @@
               </div>
               <p class="price"><span data-precio="deportiva">$1,798</span> <small>MXN · el par</small></p>
             </div>
+            <p class="promo-linea" data-promo data-promo-producto="deportiva" hidden><strong>2x1 de apertura:</strong> 2 pares por <span data-promo-precio="deportiva">$1,798</span>. O combínala con una Clásica y paga solo la más cara (<span data-promo-precio="mezcla">$1,798</span>).</p>
             <p>Para correr y entrenar, con la amortiguación que tu actividad pide y el soporte que tu pisada necesita en cada zancada.</p>
             <ul>
               <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg> Amortiguación pensada para tu deporte</li>
@@ -358,6 +371,14 @@
         <h2>Lo que todos nos preguntan</h2>
       </div>
       <div class="faq-list">
+        <details class="faq-item" id="faq-2x1" data-promo hidden>
+          <summary>¿Cómo funciona el 2x1 de apertura?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
+          <div class="faq-answer">
+            <p>Si pides una Plantilla Clásica o una Plantilla Deportiva, con tu mismo escaneo te hacemos un segundo par para ti. Pueden ser iguales (dos Clásicas o dos Deportivas) o una de cada una, y pagas solo el precio del par más caro: 2 Clásicas por <span data-promo-precio="clasica">$1,598</span>, 2 Deportivas por <span data-promo-precio="deportiva">$1,798</span>, o una Clásica y una Deportiva por <span data-promo-precio="mezcla">$1,798</span>.</p>
+            <p>Eliges tu segundo par al hacer tu pedido, junto al producto. Si es distinto al primero, te hacemos un par de preguntas más sobre cómo lo vas a usar. Si solo quieres un par, también puedes elegirlo.</p>
+            <p>Vale para pedidos registrados hasta el <span data-promo-fin>31 de diciembre</span> a las 23:59, hora del centro de México. No incluye la Sandalia ni la Bostoniana y no se combina con códigos de cortesía. Consulta las <a href="terminos.html#promo-2x1">condiciones del 2x1</a>.</p>
+          </div>
+        </details>
         <details class="faq-item">
           <summary>¿Necesito un celular especial?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
           <div class="faq-answer"><p>No. Funciona con cualquier celular con cámara y un navegador actualizado (Chrome o Safari), sin instalar nada. Solo necesitas una hoja blanca tamaño carta o A4 y, de preferencia, a alguien que te ayude a grabar.</p></div>
@@ -464,6 +485,19 @@
           <label class="radio-pill color-pill"><input type="radio" name="upper-color" value="Beige" /><span><i style="background:#DCC7A3"></i>Beige</span></label>
         </div>
       </div>
+
+      <!-- 2x1 de apertura: el segundo par (app.js lo muestra solo si está vigente y el primero es Clásica o Deportiva) -->
+      <div class="color-picker par2-box" id="par2Box" data-promo hidden>
+        <p class="color-picker-label" id="par2Label"><span class="promo-tag">2x1 de apertura</span> Tu segundo par</p>
+        <p class="par2-texto">Con tu mismo escaneo te hacemos otro par para ti. Pagas solo el par más caro.</p>
+        <div class="radio-row" role="radiogroup" aria-labelledby="par2Label" aria-describedby="par2Nota">
+          <label class="radio-pill"><input type="radio" name="par2" value="clasica" /><span><b>Plantilla Clásica</b><small data-par2-total="clasica">2 pares por $1,598</small></span></label>
+          <label class="radio-pill"><input type="radio" name="par2" value="deportiva" /><span><b>Plantilla Deportiva</b><small data-par2-total="deportiva">2 pares por $1,798</small></span></label>
+          <label class="radio-pill"><input type="radio" name="par2" value="no" /><span><b>Solo quiero 1 par</b><small data-par2-total="no">$1,598</small></span></label>
+        </div>
+        <p class="par2-nota" id="par2Nota" aria-live="polite"></p>
+      </div>
+      <p class="promo-fin" id="promoFin" role="status" hidden></p>
 
       <div class="nav-aviso" id="navAviso" role="note" hidden>
         <strong>Abre esta página en <span id="navNombre">tu navegador</span></strong>
@@ -660,7 +694,7 @@
           </div>
           <div class="product-preview">
             <img id="spImg" src="assets/img/producto-clasica.webp" alt="" width="110" height="76" />
-            <p>Con estas medidas y lo que nos cuentes se diseña tu <strong id="spProduct">Plantilla Clásica</strong>.</p>
+            <p>Con estas medidas y lo que nos cuentes <span id="spVerbo">se diseña tu</span> <strong id="spProduct">Plantilla Clásica</strong>.</p>
           </div>
         </div>
       </section>
@@ -806,6 +840,7 @@
         <p class="eyebrow">Paso 7 · Tu actividad y tu calzado</p>
         <h2 id="h-step7">¿Para qué la vas a usar?</h2>
         <p class="flead">Tu plantilla se diseña para lo que tus pies hacen todo el día y para el calzado donde va a vivir.</p>
+        <p class="par2-igual" id="par2Igual" hidden></p>
         <div class="opt-cards" role="radiogroup" aria-label="Uso principal">
           <label class="opt-card"><input type="radio" name="uso" value="Deporte" /><strong>Deporte</strong><span>Correr, entrenar o tu disciplina</span></label>
           <label class="opt-card"><input type="radio" name="uso" value="Trabajo" /><strong>Trabajo</strong><span>De pie o caminando en tu jornada</span></label>
@@ -869,6 +904,70 @@
             <input id="f-marca-modelo" type="text" placeholder="Ej. Nike Pegasus, Adidas Ultraboost…" />
           </div>
         </div>
+
+        <!-- 2x1 de apertura con pares distintos: preguntas del segundo par (los valores van en datos.segundo_par.actividad) -->
+        <div class="par2-actividad" id="par2Actividad" role="group" aria-labelledby="par2Titulo" hidden>
+          <p class="eyebrow">2x1 de apertura</p>
+          <h3 id="par2Titulo">Tu segundo par: <span id="par2Nombre">Plantilla Deportiva</span></h3>
+          <p class="hint">Como es distinto al primero, cuéntanos cómo lo vas a usar. El ancho de tu pie es el mismo para los dos.</p>
+          <div data-para="deportiva" hidden>
+            <div class="fgrid two">
+              <div class="field">
+                <label for="f-deporte-2">¿Qué deporte practicas con ella?</label>
+                <input id="f-deporte-2" type="text" placeholder="Ej. Correr, fútbol, pádel…" />
+              </div>
+              <div class="field">
+                <label for="f-deporte-frec-2">¿Cuántas veces por semana?</label>
+                <select id="f-deporte-frec-2">
+                  <option value="">Selecciona</option>
+                  <option>1 vez por semana</option>
+                  <option>2 a 3 veces por semana</option>
+                  <option>4 a 5 veces por semana</option>
+                  <option>Diario</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div data-para="clasica" hidden>
+            <p class="label" id="uso2Label">¿Para qué la vas a usar?</p>
+            <div class="opt-cards dos" role="radiogroup" aria-labelledby="uso2Label">
+              <label class="opt-card"><input type="radio" name="uso2" value="Trabajo" /><strong>Trabajo</strong><span>De pie o caminando en tu jornada</span></label>
+              <label class="opt-card"><input type="radio" name="uso2" value="Día a día" /><strong>Día a día</strong><span>Tu calzado de diario</span></label>
+            </div>
+            <div class="cond-fields" id="usoTrabajo2">
+              <div class="fgrid two" style="margin-bottom:18px">
+                <div class="field">
+                  <label for="f-horas-pie-2">¿Cuántas horas pasas de pie al día?</label>
+                  <select id="f-horas-pie-2">
+                    <option value="">Selecciona</option>
+                    <option>Menos de 4 horas</option>
+                    <option>4 a 6 horas</option>
+                    <option>6 a 8 horas</option>
+                    <option>8 a 10 horas</option>
+                    <option>Más de 10 horas</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="fgrid two">
+            <div class="field">
+              <label for="f-calzado-tipo-2">Calzado donde la usarás</label>
+              <select id="f-calzado-tipo-2">
+                <option value="">Selecciona</option>
+                <option>Deportivo</option>
+                <option>Casual</option>
+                <option>Formal / de vestir</option>
+                <option>Trabajo / botas</option>
+                <option>Varios tipos</option>
+              </select>
+            </div>
+            <div class="field full">
+              <label for="f-marca-modelo-2">Marca y modelo de ese calzado <small>(opcional)</small></label>
+              <input id="f-marca-modelo-2" type="text" placeholder="Ej. Nike Pegasus, Flexi, Converse…" />
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- PASO 8 · OBJETIVO, ENVÍO Y CONFIRMACIÓN -->
@@ -912,8 +1011,10 @@
             <button type="button" class="btn btn-teal" id="btnCupon">Aplicar</button>
           </div>
           <p class="cupon-msg" id="cuponMsg" aria-live="polite"></p>
+          <p class="hint" data-promo hidden style="margin:8px 0 0">El 2x1 de apertura se aplica solo: no necesitas código.</p>
           <div class="totals">
             <div class="row"><span id="totProd">Plantilla Clásica</span><span id="totPrecio">$1,598</span></div>
+            <div class="row promo" id="totPar2Row" hidden><span id="totPar2">Plantilla Clásica · 2x1 de apertura</span><span>Gratis</span></div>
             <div class="row" id="totDescRow" hidden><span>Código de cortesía</span><span id="totDesc">−$1,598</span></div>
             <div class="row"><span>Envío</span><span>Gratis</span></div>
             <div class="row total"><span>Total</span><span id="totTotal">$1,598 MXN</span></div>
@@ -971,6 +1072,7 @@
       <div class="box done-card">
         <dl>
           <dt>Folio</dt><dd id="doneFolio">—</dd>
+          <dt id="doneFolio2T" hidden>Folio del 2.º par</dt><dd id="doneFolio2" hidden>—</dd>
           <dt>Producto</dt><dd id="doneProducto">—</dd>
           <dt>Total</dt><dd id="doneTotal">—</dd>
         </dl>
@@ -1088,12 +1190,12 @@
 
 <noscript><p style="position:fixed;bottom:0;left:0;right:0;margin:0;padding:12px;background:#7C1F1F;color:#fff;text-align:center;z-index:300">Para hacer tu pedido necesitas activar JavaScript en tu navegador.</p></noscript>
 
-<script src="assets/js/config.js?v=20261222"></script>
-<script src="assets/js/ajustes.js?v=20261220"></script>
+<script src="assets/js/config.js?v=20261223"></script>
+<script src="assets/js/ajustes.js?v=20261223"></script>
 <script src="assets/js/medicion.js?v=20261220"></script>
 <script src="assets/js/postura.js?v=20261220"></script>
 <script src="assets/js/grabadora.js?v=20261220"></script>
 <script src="assets/js/zonas-dolor.js?v=20261220"></script>
-<script src="assets/js/app.js?v=20261221"></script>
+<script src="assets/js/app.js?v=20261223"></script>
 </body>
 </html>

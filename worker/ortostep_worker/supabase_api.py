@@ -7,8 +7,16 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
 import requests
+
+COLUMNAS_PEDIDO = "id,folio,creado,estado,producto,gratis,pagado,datos,archivos"
+# Columnas del 2x1 de apertura (supabase/schema_v10_2x1_apertura.sql). Si el worker se despliega antes que
+# el SQL, PostgREST responde 400 por la columna que no existe: se sigue con el select de antes y se vuelve a
+# probar cada REINTENTO_COLUMNAS_2X1_S, para no detener los pedidos ni quedarse sin el 2x1 hasta reiniciar.
+COLUMNAS_2X1 = ("producto2", "promo", "pedido_principal")
+REINTENTO_COLUMNAS_2X1_S = 600
 
 
 class Supabase:
@@ -26,21 +34,37 @@ class Supabase:
         if clave.startswith("eyJ"):
             h["Authorization"] = f"Bearer {clave}"
         self.s.headers.update(h)
+        self.sin_columnas_2x1_desde: float | None = None     # time.monotonic() del último 400 por esas columnas
 
     # ---- tablas ----
-    def pedidos_pendientes(self, limite: int = 5) -> list[dict]:
-        r = self.s.get(f"{self.url}/rest/v1/pedidos", params={
-            "select": "id,folio,creado,estado,producto,gratis,pagado,datos,archivos",
-            "estado": "eq.nuevo", "order": "creado.asc", "limit": str(limite)}, timeout=30)
+    def _leer_pedidos(self, filtros: dict) -> list[dict]:
+        url = f"{self.url}/rest/v1/pedidos"
+        ultimo = self.sin_columnas_2x1_desde
+        if ultimo is None or time.monotonic() - ultimo >= REINTENTO_COLUMNAS_2X1_S:
+            r = self.s.get(url, params={"select": COLUMNAS_PEDIDO + "," + ",".join(COLUMNAS_2X1), **filtros}, timeout=30)
+            # Solo un 400 de «columna que no existe» que nombra esas columnas (Postgres 42703, «column
+            # pedidos.promo does not exist»); otro 400 (p. ej. un id mal escrito) es un error de verdad.
+            texto = r.text or ""
+            if (r.status_code == 400 and any(c in texto for c in COLUMNAS_2X1)
+                    and ("42703" in texto or "column" in texto.lower())):
+                if ultimo is None:
+                    print("Aviso: la base aún no tiene las columnas del 2x1 (supabase/schema_v10_2x1_apertura.sql); "
+                          "sigo sin ellas y vuelvo a probar cada", REINTENTO_COLUMNAS_2X1_S // 60, "min.")
+                self.sin_columnas_2x1_desde = time.monotonic()
+            else:
+                r.raise_for_status()
+                self.sin_columnas_2x1_desde = None
+                return r.json()
+        r = self.s.get(url, params={"select": COLUMNAS_PEDIDO, **filtros}, timeout=30)
         r.raise_for_status()
         return r.json()
 
+    def pedidos_pendientes(self, limite: int = 5) -> list[dict]:
+        return self._leer_pedidos({"estado": "eq.nuevo", "order": "creado.asc", "limit": str(limite)})
+
     def pedido(self, id_o_folio: str) -> dict | None:
         campo = "folio" if id_o_folio.upper().startswith("OS-") else "id"
-        r = self.s.get(f"{self.url}/rest/v1/pedidos", params={
-            "select": "id,folio,creado,estado,producto,gratis,pagado,datos,archivos", campo: f"eq.{id_o_folio}"}, timeout=30)
-        r.raise_for_status()
-        filas = r.json()
+        filas = self._leer_pedidos({campo: f"eq.{id_o_folio}"})
         return filas[0] if filas else None
 
     def marcar_pedido(self, pedido_id: str, estado: str) -> None:

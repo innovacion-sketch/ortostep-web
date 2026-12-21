@@ -25,6 +25,24 @@ from .config import Config
 log = logging.getLogger("ortostep")
 
 NOMBRES = {"clasica": "Plantilla Clásica", "deportiva": "Plantilla Deportiva", "sandalia": "Sandalia", "bostoniana": "Bostoniana"}
+PROMOS = {"2x1_apertura": "2x1 de apertura"}
+LARGO = 127   # PayPal no acepta descripciones más largas; en Mercado Pago se usa el mismo título
+
+
+def que_se_cobra(producto: str, producto2: str | None = None) -> str:
+    """Lo que paga el cliente, en palabras. Con producto2 es el 2x1: dos pares por el precio del más caro."""
+    uno = NOMBRES.get(producto, "Plantillas")
+    if not producto2:
+        return uno
+    if producto2 == producto:
+        return f"2 pares de {uno} (2x1)"
+    return f"{PROMOS['2x1_apertura']}: {uno} + {NOMBRES.get(producto2, 'Plantillas')}"
+
+
+def titulo(folio: str, producto: str, producto2: str | None = None) -> str:
+    """El título del cobro, de máximo 127 caracteres. Si hiciera falta recortar, se recorta el nombre y no el folio."""
+    cola = f" ORTOSTEP, pedido {folio}"
+    return (que_se_cobra(producto, producto2)[:max(0, LARGO - len(cola))] + cola)[:LARGO].strip()
 
 
 class ErrorProveedor(Exception):
@@ -126,7 +144,9 @@ class MercadoPago:
     async def cerrar(self) -> None:
         await self.c.aclose()
 
-    async def crear(self, *, folio: str, producto: str, total: int, intento: str, pago: int, regreso: str, cancelar: str) -> Orden:
+    async def crear(self, *, folio: str, producto: str, total: int, intento: str, pago: int, regreso: str, cancelar: str,
+                    producto2: str | None = None) -> Orden:
+        """«total» es el que dio la base (en un 2x1, el del par más caro): aquí no se calcula nada."""
         monto = f"{total}.00"
         config: dict = {
             "statement_descriptor": "ORTOSTEP",
@@ -137,8 +157,8 @@ class MercadoPago:
             config["payment_method"] = {"installments": {"interest_free": {"type": "range", "values": [1, self.cfg.mp_msi]}}}
         d = await _pedir(self.c, "POST", "/v1/orders", headers={"X-Idempotency-Key": intento}, json={
             "type": "online", "processing_mode": "manual", "total_amount": monto, "external_reference": folio,
-            "description": f"Pedido {folio}", "expiration_time": self.PLAZO,
-            "items": [{"title": f"{NOMBRES.get(producto, 'Plantillas')} ORTOSTEP, pedido {folio}", "external_code": producto[:30],
+            "description": f"Pedido {folio}" + (f", {PROMOS['2x1_apertura']} (2 pares)" if producto2 else ""), "expiration_time": self.PLAZO,
+            "items": [{"title": titulo(folio, producto, producto2), "external_code": (producto + (f"+{producto2}" if producto2 else ""))[:30],
                        "unit_price": monto, "quantity": 1}],
             "config": config})
         orden, liga = str((d or {}).get("id") or ""), str((d or {}).get("checkout_url") or "")
@@ -240,12 +260,13 @@ class PayPal:
                 self._token = ""   # el token se venció antes de tiempo: pide otro una sola vez
         return None
 
-    async def crear(self, *, folio: str, producto: str, total: int, intento: str, pago: int, regreso: str, cancelar: str) -> Orden:
+    async def crear(self, *, folio: str, producto: str, total: int, intento: str, pago: int, regreso: str, cancelar: str,
+                    producto2: str | None = None) -> Orden:
         d = await self._api("POST", "/v2/checkout/orders", {"PayPal-Request-Id": intento, "Prefer": "return=representation"}, json={
             "intent": "CAPTURE",
             "purchase_units": [{
                 "custom_id": intento, "invoice_id": f"{folio}-{pago}",
-                "description": f"{NOMBRES.get(producto, 'Plantillas')} ORTOSTEP, pedido {folio}"[:127],
+                "description": titulo(folio, producto, producto2),
                 "amount": {"currency_code": "MXN", "value": f"{total}.00"}}],
             "payment_source": {"paypal": {"experience_context": {
                 "brand_name": "ORTOSTEP", "locale": "es-MX", "user_action": "PAY_NOW", "shipping_preference": "NO_SHIPPING",

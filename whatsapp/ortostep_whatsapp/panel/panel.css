@@ -186,6 +186,7 @@ details .tabla{max-height:320px;overflow:auto;margin-top:6px}
 .pildora.pendiente{background:var(--ambar-bg);color:var(--ambar-ink)}
 .pildora.cancelado{background:var(--rojo-bg);color:var(--rojo)}
 .pildora.cortesia{background:var(--asesor)}
+.pildora.promo{background:var(--teal-dark);color:#fff;font-weight:600}
 .como{margin-top:22px}
 .como h2{font-size:1rem}
 .como ul{margin:8px 0 0;padding-left:20px;color:var(--ink-soft);display:grid;gap:4px}

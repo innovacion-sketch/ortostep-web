@@ -1,6 +1,7 @@
 // Prueba los SQL de ORTOSTEP en PGlite (Postgres en WASM), simulando lo mínimo de Supabase.
 import { PGlite } from '@electric-sql/pglite';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -667,7 +668,13 @@ const HOY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }
 const dia = (d) => { const x = new Date(HOY + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - d); return x.toISOString().slice(0, 10); };
 const tablero = async (n) => (await como('service_role', () => q('select wa_tablero($1) t', [n])))[0].t;
 const igual = (real, esperado, que) => esperar(isDeepStrictEqual(real, esperado), `${que}: ${JSON.stringify(real)}`);
-const prod = (...v) => ['clasica', 'deportiva', 'sandalia', 'bostoniana'].map((producto, i) => ({ producto, pedidos: v[i][0], pagados: v[i][1], ventas_mxn: v[i][2] }));
+// Estas pruebas del tablero se repiten con la v10, que agrega claves: pares (en pedidos y en cada producto), pedidos_2x1,
+// y producto2 y promo en los últimos pedidos. Con conV10 se esperan también esas claves; lo demás debe quedar igual.
+let conV10 = false;
+const prod = (...v) => ['clasica', 'deportiva', 'sandalia', 'bostoniana'].map((producto, i) =>
+  ({ producto, pedidos: v[i][0], pagados: v[i][1], ventas_mxn: v[i][2], ...(conV10 ? { pares: v[i][3] } : {}) }));
+const pedidosV9 = (o, pares) => conV10 ? { ...o, pedidos_2x1: 0, pares } : o;
+const ultimoV9 = (o) => conV10 ? { ...o, producto2: null, promo: null } : o;
 const etapas = (...v) => ['esperando_pago', 'por_entrar_a_diseno', 'en_diseno', 'revision', 'diseno_terminado', 'en_fabricacion', 'enviado', 'entregado', 'cancelado']
   .map((etapa, i) => ({ etapa, pedidos: v[i] }));
 const horas = (o) => Array.from({ length: 24 }, (_, h) => o[h] || 0);
@@ -675,7 +682,7 @@ const wa = (personas, personas_nuevas, recibidos, del_asistente, del_equipo, no_
   ({ personas, personas_nuevas, recibidos, del_asistente, del_equipo, no_entregados, pases, solo_asistente, esperando_ahora: 2, respuesta_equipo_min, pases_sin_respuesta });
 const folio9 = (n) => 'OS-V9-' + String(n).padStart(2, '0');
 const [A, B, C, D, F] = ['+5215511110001', '+5215511110002', '+5215511110003', '+5215511110004', '+5215511110006'];
-await ok('v9: se siembran chats, mensajes, pases y pedidos en distintos días y horas', async () => {
+const sembrarV9 = async () => {
   await q('delete from wa_conversaciones');         // sin chats de antes (se borran también sus mensajes y pases)
   await q('update pedidos set de_prueba = true');   // los pedidos de las pruebas de arriba quedan «de prueba»: ninguno debe contar
   for (const [tel, d, h, pendiente] of [[A, 40, '10:00', false], [B, 6, '00:00', false], [C, 0, '00:00', true], [D, 7, '23:59:59', true], [F, 60, '09:00', false]])
@@ -714,31 +721,34 @@ await ok('v9: se siembran chats, mensajes, pases y pedidos en distintos días y 
       [id, folio9(p.n), p.producto, p.total, p.gratis, !!p.pagado, p.estado, p.whatsapp, p.prueba]);
     for (const [version, estado] of p.disenos) await q(`insert into disenos (pedido, version, estado, ficha) values ($1, $2, $3, '{}')`, [id, version, estado]);
   }
-});
-await ok('v9: tablero de hoy: cuenta desde la medianoche del centro de México, sin el pedido de prueba', async () => {
+};
+await ok('v9: se siembran chats, mensajes, pases y pedidos en distintos días y horas', sembrarV9);
+// v: 'v9' o 'v10' (con la v10 se esperan también sus claves nuevas). pares: los pedidos sin cancelar de cada producto.
+async function tableroV9(v) {
+await ok(`${v}: tablero de hoy: cuenta desde la medianoche del centro de México, sin el pedido de prueba`, async () => {
   igual(await tablero(1), {
     dias: 1, desde: HOY, hasta: HOY,
     whatsapp: wa(1, 1, 1, 1, 0, 1, 1, 0, null, 1),
-    pedidos: { nuevos: 1, pagados: 2, ventas_mxn: 3796, ticket_promedio_mxn: 1898, cortesias: 0, cancelados: 0, desde_whatsapp: 1,
-               por_producto: prod([1, 1, 1798], [0, 1, 1998], [0, 0, 0], [0, 0, 0]), por_etapa: etapas(0, 1, 0, 0, 0, 0, 0, 0, 0) },
+    pedidos: pedidosV9({ nuevos: 1, pagados: 2, ventas_mxn: 3796, ticket_promedio_mxn: 1898, cortesias: 0, cancelados: 0, desde_whatsapp: 1,
+               por_producto: prod([1, 1, 1798, 1], [0, 1, 1998, 0], [0, 0, 0, 0], [0, 0, 0, 0]), por_etapa: etapas(0, 1, 0, 0, 0, 0, 0, 0, 0) }, 1),
     por_dia: [{ dia: HOY, recibidos: 1, respondidos: 1, pedidos: 1 }],
     por_hora: horas({ 0: 1 }),
     motivos: [{ motivo: 'tiene una queja', veces: 1 }],
-    ultimos_pedidos: [{ folio: 'OS-V9-01', fecha: HOY, producto: 'clasica', total_mxn: 1798, pago: 'pagado', etapa: 'por_entrar_a_diseno' }],
+    ultimos_pedidos: [ultimoV9({ folio: 'OS-V9-01', fecha: HOY, producto: 'clasica', total_mxn: 1798, pago: 'pagado', etapa: 'por_entrar_a_diseno' })],
   }, 'hoy');
 });
-await ok('v9: lo de las 23:59:59 cuenta para ayer y lo de las 00:00 para hoy', async () => {
+await ok(`${v}: lo de las 23:59:59 cuenta para ayer y lo de las 00:00 para hoy`, async () => {
   const t = await tablero(2);
   esperar(t.desde === dia(1) && t.whatsapp.recibidos === 2 && t.whatsapp.solo_asistente === 1 && t.pedidos.nuevos === 3, JSON.stringify(t));
   igual(t.por_dia, [{ dia: dia(1), recibidos: 1, respondidos: 1, pedidos: 2 }, { dia: HOY, recibidos: 1, respondidos: 1, pedidos: 1 }], 'por día');
   igual(t.por_hora, horas({ 0: 1, 23: 1 }), 'por hora');
 });
-await ok('v9: tablero de 7 días: mensajes, pases, mediana de respuesta (con decimales), ventas, etapas y últimos pedidos', async () => {
+await ok(`${v}: tablero de 7 días: mensajes, pases, mediana de respuesta (con decimales), ventas, etapas y últimos pedidos`, async () => {
   igual(await tablero(7), {
     dias: 7, desde: dia(6), hasta: HOY,
     whatsapp: wa(4, 2, 5, 2, 4, 2, 5, 1, 15.1, 1),
-    pedidos: { nuevos: 7, pagados: 4, ventas_mxn: 8094, ticket_promedio_mxn: 2024, cortesias: 2, cancelados: 1, desde_whatsapp: 3,
-               por_producto: prod([3, 2, 3298], [2, 1, 1998], [1, 1, 2798], [1, 0, 0]), por_etapa: etapas(1, 2, 1, 1, 1, 0, 0, 0, 1) },
+    pedidos: pedidosV9({ nuevos: 7, pagados: 4, ventas_mxn: 8094, ticket_promedio_mxn: 2024, cortesias: 2, cancelados: 1, desde_whatsapp: 3,
+               por_producto: prod([3, 2, 3298, 2], [2, 1, 1998, 2], [1, 1, 2798, 1], [1, 0, 0, 1]), por_etapa: etapas(1, 2, 1, 1, 1, 0, 0, 0, 1) }, 6),
     por_dia: [[6, 2, 3, 1], [5, 0, 0, 0], [4, 0, 0, 1], [3, 0, 0, 1], [2, 1, 1, 1], [1, 1, 1, 2], [0, 1, 1, 1]]
       .map(([d, recibidos, respondidos, pedidos]) => ({ dia: dia(d), recibidos, respondidos, pedidos })),
     por_hora: horas({ 0: 2, 9: 1, 12: 1, 23: 1 }),
@@ -746,24 +756,24 @@ await ok('v9: tablero de 7 días: mensajes, pases, mediana de respuesta (con dec
     ultimos_pedidos: [[1, 0, 'clasica', 1798, 'pagado', 'por_entrar_a_diseno'], [2, 1, 'deportiva', 1998, 'pagado', 'en_diseno'],
       [11, 1, 'deportiva', 0, 'cortesia', 'por_entrar_a_diseno'], [8, 2, 'clasica', 1798, 'pendiente', 'revision'], [3, 3, 'bostoniana', 0, 'cortesia', 'diseno_terminado'],
       [13, 4, 'sandalia', 2798, 'pendiente', 'esperando_pago'], [4, 6, 'clasica', 1798, 'pagado', 'cancelado']]
-      .map(([n, d, producto, total_mxn, pago, etapa]) => ({ folio: folio9(n), fecha: dia(d), producto, total_mxn, pago, etapa })),
+      .map(([n, d, producto, total_mxn, pago, etapa]) => ultimoV9({ folio: folio9(n), fecha: dia(d), producto, total_mxn, pago, etapa })),
   }, '7 días');
 });
-await ok('v9: tablero de 30 días: el borde de la semana y los cancelados', async () => {
+await ok(`${v}: tablero de 30 días: el borde de la semana y los cancelados`, async () => {
   const t = await tablero(30);
   igual(t.whatsapp, wa(4, 3, 6, 2, 4, 2, 5, 1, 15.1, 1), 'whatsapp');
-  igual(t.pedidos, { nuevos: 9, pagados: 4, ventas_mxn: 8094, ticket_promedio_mxn: 2024, cortesias: 2, cancelados: 2, desde_whatsapp: 3,
-    por_producto: prod([4, 2, 3298], [2, 1, 1998], [2, 1, 2798], [1, 0, 0]), por_etapa: etapas(1, 2, 1, 1, 1, 1, 0, 0, 2) }, 'pedidos');
+  igual(t.pedidos, pedidosV9({ nuevos: 9, pagados: 4, ventas_mxn: 8094, ticket_promedio_mxn: 2024, cortesias: 2, cancelados: 2, desde_whatsapp: 3,
+    por_producto: prod([4, 2, 3298, 2], [2, 1, 1998, 2], [2, 1, 2798, 2], [1, 0, 0, 1]), por_etapa: etapas(1, 2, 1, 1, 1, 1, 0, 0, 2) }, 7), 'pedidos');
   esperar(t.desde === dia(29) && t.por_dia.length === 30 && t.por_dia[0].dia === dia(29) && t.por_dia[29].dia === HOY, 'días');
   igual(t.por_dia[22], { dia: dia(7), recibidos: 1, respondidos: 0, pedidos: 1 }, 'hace 7 días');
   igual(t.por_dia[9], { dia: dia(20), recibidos: 0, respondidos: 0, pedidos: 1 }, 'hace 20 días');
   igual(t.por_hora, horas({ 0: 2, 9: 1, 12: 1, 23: 2 }), 'por hora');
 });
-await ok('v9: tablero de 90 días: mediana impar, solo 8 motivos, y no cuenta a quien escribió después de su pedido', async () => {
+await ok(`${v}: tablero de 90 días: mediana impar, solo 8 motivos, y no cuenta a quien escribió después de su pedido`, async () => {
   const t = await tablero(90);
   igual(t.whatsapp, wa(4, 5, 7, 3, 5, 2, 14, 0, 20.2, 9), 'whatsapp');
-  igual(t.pedidos, { nuevos: 11, pagados: 5, ventas_mxn: 10092, ticket_promedio_mxn: 2018, cortesias: 2, cancelados: 2, desde_whatsapp: 3,
-    por_producto: prod([4, 2, 3298], [3, 2, 3996], [2, 1, 2798], [2, 0, 0]), por_etapa: etapas(1, 2, 1, 1, 1, 1, 1, 1, 2) }, 'pedidos');
+  igual(t.pedidos, pedidosV9({ nuevos: 11, pagados: 5, ventas_mxn: 10092, ticket_promedio_mxn: 2018, cortesias: 2, cancelados: 2, desde_whatsapp: 3,
+    por_producto: prod([4, 2, 3298, 2], [3, 2, 3996, 3], [2, 1, 2798, 2], [2, 0, 0, 2]), por_etapa: etapas(1, 2, 1, 1, 1, 1, 1, 1, 2) }, 9), 'pedidos');
   igual(t.motivos, [['pide factura', 3], ['tiene una queja', 2], ['Sin motivo', 1], ...[1, 2, 3, 4, 5].map((n) => ['zona ' + n, 1])].map(([motivo, veces]) => ({ motivo, veces })), 'motivos');
   igual(t.por_hora, horas({ 0: 2, 9: 1, 10: 1, 12: 1, 23: 2 }), 'por hora');
   const suma = (k) => t.por_dia.reduce((s, x) => s + x[k], 0);
@@ -771,31 +781,33 @@ await ok('v9: tablero de 90 días: mediana impar, solo 8 motivos, y no cuenta a 
   const u = t.ultimos_pedidos, seis = u.find((x) => x.folio === 'OS-V9-06');
   esperar(u.length === 11 && u.at(-1).folio === 'OS-V9-10' && u.at(-1).pago === 'pendiente' && u.at(-1).etapa === 'enviado' && seis.pago === 'cancelado' && seis.fecha === dia(20), JSON.stringify(u));
 });
-await ok('v9: tablero de 366 días: un elemento por día; lo pagado cuenta por la fecha del pago, no la del pedido', async () => {
+await ok(`${v}: tablero de 366 días: un elemento por día; lo pagado cuenta por la fecha del pago, no la del pedido`, async () => {
   const t = await tablero(366);
   esperar(t.dias === 366 && t.desde === dia(365) && t.hasta === HOY && t.por_dia.length === 366 && t.por_dia[0].dia === dia(365) && t.por_dia[365].dia === HOY, 'días');
   esperar(t.pedidos.nuevos === 11 && t.pedidos.pagados === 5 && t.pedidos.ventas_mxn === 10092, JSON.stringify(t.pedidos));
 });
 for (const n of [0, 367, 400, -1, null])
-  await falla(`v9: el tablero no acepta un periodo de ${n} días`, () => tablero(n), 'Periodo no v');
-await ok('v9: últimos pedidos: como máximo 15, del más nuevo al más viejo', async () => {
+  await falla(`${v}: el tablero no acepta un periodo de ${n} días`, () => tablero(n), 'Periodo no v');
+await ok(`${v}: últimos pedidos: como máximo 15, del más nuevo al más viejo`, async () => {
   for (let i = 14; i <= 18; i++)
     await q(`insert into pedidos (id, folio, creado, producto, precio_mxn, total_mxn, datos, archivos)
              values ($1, $2, ${T(5, '12:00')} + make_interval(mins => $3), 'clasica', 1798, 1798, '{}', '{}')`, ['99999999-0000-0000-0000-0000000009' + i, folio9(i), i]);
   const u = (await tablero(90)).ultimos_pedidos.map((x) => x.folio);
   esperar(u.join() === [1, 2, 11, 8, 3, 13, 18, 17, 16, 15, 14, 4, 5, 6, 7].map(folio9).join(), u.join());
 });
-await ok('v9: sin chats ni pedidos, el tablero da ceros (no vacíos)', async () => {
+await ok(`${v}: sin chats ni pedidos, el tablero da ceros (no vacíos)`, async () => {
   await q('delete from wa_conversaciones'); await q('update pedidos set de_prueba = true');
   igual(await tablero(30), {
     dias: 30, desde: dia(29), hasta: HOY,
     whatsapp: { ...wa(0, 0, 0, 0, 0, 0, 0, 0, null, 0), esperando_ahora: 0 },
-    pedidos: { nuevos: 0, pagados: 0, ventas_mxn: 0, ticket_promedio_mxn: null, cortesias: 0, cancelados: 0, desde_whatsapp: 0,
-               por_producto: prod([0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]), por_etapa: etapas(0, 0, 0, 0, 0, 0, 0, 0, 0) },
+    pedidos: pedidosV9({ nuevos: 0, pagados: 0, ventas_mxn: 0, ticket_promedio_mxn: null, cortesias: 0, cancelados: 0, desde_whatsapp: 0,
+               por_producto: prod([0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]), por_etapa: etapas(0, 0, 0, 0, 0, 0, 0, 0, 0) }, 0),
     por_dia: Array.from({ length: 30 }, (_, i) => ({ dia: dia(29 - i), recibidos: 0, respondidos: 0, pedidos: 0 })),
     por_hora: horas({}), motivos: [], ultimos_pedidos: [],
   }, 'vacío');
 });
+}
+await tableroV9('v9');
 
 // Permisos de la v9
 await ok('v9: las tablas nuevas tienen RLS activado', async () => {
@@ -815,6 +827,507 @@ await ok('v9: el servidor (service_role) ve el tablero, los pases y cambia las r
     esperar((await q('select texto from wa_respuestas_rapidas where id = $1', [n[0].id]))[0].texto === 'Envío gratis a todo México.', 'no cambió');
     await q('delete from wa_respuestas_rapidas where id = $1', [n[0].id]);
   });
+});
+
+// ==========================================================
+// v10: 2x1 de apertura («pedido hermano»)
+// ==========================================================
+const V10 = fs.readFileSync(RAIZ + 'schema_v10_2x1_apertura.sql', 'utf8');
+const columnasDe = async (vista) => (await q(`select column_name || ':' || data_type c from information_schema.columns
+  where table_schema = 'public' and table_name = $1 order by ordinal_position`, [vista])).map((x) => x.c).join();
+const colsAntes = { panel_pedidos: await columnasDe('panel_pedidos'), panel_pagos: await columnasDe('panel_pagos') };
+const ponHasta = (v) => q(`update ajustes set valor = $1 where clave = 'promo_2x1_hasta'`, [v]);
+const MANANA = dia(-1), AYER = dia(1);
+let n10 = 0;
+// Cada id empieza distinto: así cada folio sale con sus 5 caracteres (OS-AAMMDD-XXXXX), como en la página.
+const nuevoId = () => { const n = String(++n10).padStart(5, '0'); return `${n}a10-0000-4000-8000-${n.padStart(12, '0')}`; };
+// El id del 2.º par, calculado aquí por separado: md5(id del principal || '-par2') con forma de uuid.
+const idHermano = (id) => createHash('md5').update(id + '-par2').digest('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+// Lo que manda la página (app.js buildDatos), en corto. El 2.º par va en segundo_par.
+const datos10 = (nombre, extra = {}) => ({ nombre, correo: 'x@y.mx', whatsapp: '5510101010', producto: 'clasica', producto_nombre: 'Plantilla Clásica', precio_lista: 1598,
+  medidas: { talla_mx: '26' }, actividad: { uso: 'Trabajo', horas_de_pie: '8', ancho: 'Normal' }, ...extra });
+const par2 = (producto, actividad) => ({ segundo_par: { producto, producto_nombre: { clasica: 'Plantilla Clásica', deportiva: 'Plantilla Deportiva' }[producto] || producto,
+  ...(actividad ? { actividad } : {}) } });
+const pide = async (id, producto, d, codigo = null, archivos = {}) =>
+  (await como('anon', () => q(`select crear_pedido($1, $2, $3::jsonb, $4::jsonb, $5) r`, [id, producto, JSON.stringify(d), JSON.stringify(archivos), codigo])))[0].r;
+const fila = async (id) => (await q('select * from pedidos where id = $1', [id]))[0];
+const hermanos = (id) => q('select * from pedidos where pedido_principal = $1', [id]);
+const errorDe = async (fn) => { try { await fn(); } catch (e) { return e.message; } return ''; };
+const vale = async (t) => (await q('select promo_2x1_vigente($1::timestamptz) v', [t]))[0].v;
+const publicos = async (rol = 'anon') => (await como(rol, () => q('select ajustes_publicos() a')))[0].a;
+
+await ok('schema_v10_2x1_apertura.sql se ejecuta dos veces', async () => {
+  await db.exec(V10);
+  const r = (await db.exec(V10)).at(-1).rows[0];
+  esperar(r.promo_2x1_hasta === '2026-12-31' && typeof r.vale_ahora === 'boolean' && Number(r.pedidos_2x1) === 0 && Number(r.segundos_pares) === 0, JSON.stringify(r));
+  const a = (await q(`select publico, descripcion from ajustes where clave = 'promo_2x1_hasta'`))[0];
+  esperar(a.publico && /AAAA-MM-DD/.test(a.descripcion), JSON.stringify(a));
+});
+await ok('v10: volver a ejecutarla no pisa el último día que editó el dueño', async () => {
+  await ponHasta('2027-01-15'); await db.exec(V10);
+  esperar((await q(`select valor from ajustes where clave = 'promo_2x1_hasta'`))[0].valor === '2027-01-15', 'lo pisó');
+});
+// Las pruebas no dependen de la fecha real: el 2x1 vale hasta mañana. Precios fijos para estas pruebas.
+await ponHasta(MANANA);
+await q(`update ajustes set valor = '1598' where clave = 'precio_clasica'`);
+await q(`update ajustes set valor = '1798' where clave = 'precio_deportiva'`);
+
+await ok('v10: Clásica + Deportiva: se cobra solo el par más caro y el 2.º par es otro pedido (-2) de $0', async () => {
+  const id = nuevoId(), arch = { video_pie: id + '/pie.webm', foto: id + '/foto.jpg' };
+  const d = datos10('MIXTO UNO', par2('deportiva', { uso: 'Deporte', deporte: 'Correr', frecuencia: '3 veces' }));
+  const r = await pide(id, 'clasica', d, null, arch);
+  igual(r, { folio: r.folio, gratis: false, total: 1798, pares: 2, promo: '2x1_apertura', folio2: r.folio + '-2' }, 'respuesta');
+  const p = await fila(id);
+  esperar(p.producto === 'clasica' && p.producto2 === 'deportiva' && p.promo === '2x1_apertura' && p.precio_mxn === 1798 && p.total_mxn === 1798
+    && !p.gratis && p.pedido_principal === null && p.folio === r.folio && /^OS-\d{6}-[0-9A-F]{5}$/.test(p.folio), JSON.stringify(p));
+  igual(p.datos, d, 'datos del principal'); igual(p.archivos, arch, 'archivos del principal');
+  const h = await hermanos(id);
+  esperar(h.length === 1, 'hermanos: ' + h.length);
+  const x = h[0];
+  esperar(x.id === idHermano(id) && x.folio === r.folio + '-2' && x.producto === 'deportiva' && x.producto2 === null && x.promo === '2x1_apertura'
+    && x.pedido_principal === id, JSON.stringify(x));
+  esperar(x.precio_mxn === 0 && x.total_mxn === 0 && !x.gratis && !x.pagado && x.pagado_en === null && x.estado === p.estado && x.estado === 'nuevo'
+    && x.nombre === 'MIXTO UNO' && x.correo === p.correo && x.whatsapp === p.whatsapp && !x.de_prueba && x.cupon === null, JSON.stringify(x));
+  igual(x.archivos, arch, 'archivos del 2.º par');
+  const { segundo_par, ...resto } = d;
+  igual(x.datos, { ...resto, producto: 'deportiva', producto_nombre: 'Plantilla Deportiva', precio_lista: 1798, par: 2,
+    actividad: { uso: 'Deporte', deporte: 'Correr', frecuencia: '3 veces' }, pedido_principal_folio: r.folio, promo: '2x1_apertura' }, 'datos del 2.º par');
+});
+await ok('v10: Deportiva + Clásica: no se reacomodan; el 2.º par sin preguntas propias usa las del primero', async () => {
+  const id = nuevoId(), d = datos10('MIXTO DOS', { producto: 'sandalia', ...par2('clasica') });   // datos.producto lo pone el servidor
+  const r = await pide(id, 'deportiva', d);
+  esperar(r.total === 1798 && r.pares === 2 && r.folio2 === r.folio + '-2', JSON.stringify(r));
+  const p = await fila(id), x = (await hermanos(id))[0];
+  esperar(p.producto === 'deportiva' && p.producto2 === 'clasica' && p.datos.producto === 'deportiva' && x.producto === 'clasica' && x.datos.producto === 'clasica'
+    && x.datos.producto_nombre === 'Plantilla Clásica' && x.datos.precio_lista === 1598, JSON.stringify([p.datos.producto, x.datos]));
+  igual(x.datos.actividad, d.actividad, 'actividad del 2.º par');
+});
+await ok('v10: pares iguales: Clásica + Clásica cobra una Clásica y Deportiva + Deportiva una Deportiva; cada par lleva su folio', async () => {
+  for (const [p1, total] of [['clasica', 1598], ['deportiva', 1798]]) {
+    const id = nuevoId(), r = await pide(id, p1, datos10('IGUALES ' + p1, par2(p1)));
+    igual(r, { folio: r.folio, gratis: false, total, pares: 2, promo: '2x1_apertura', folio2: r.folio + '-2' }, p1);
+    const p = await fila(id), x = (await hermanos(id))[0];
+    esperar(p.producto === p1 && p.producto2 === p1 && p.total_mxn === total && x.producto === p1 && x.total_mxn === 0 && x.folio === p.folio + '-2', JSON.stringify([p, x]));
+  }
+});
+await ok('v10: el precio sale de los ajustes vigentes: si cambian, se cobra el par más caro con los precios nuevos', async () => {
+  const total = async (a, b) => (await pide(nuevoId(), a, datos10('PRECIO', par2(b)))).total;
+  await q(`update ajustes set valor = '2100' where clave = 'precio_deportiva'`);
+  esperar(await total('clasica', 'deportiva') === 2100 && await total('deportiva', 'clasica') === 2100 && await total('clasica', 'clasica') === 1598, 'deportiva más cara');
+  await q(`update ajustes set valor = '2200' where clave = 'precio_clasica'`);
+  esperar(await total('clasica', 'deportiva') === 2200 && await total('deportiva', 'clasica') === 2200 && await total('deportiva', 'deportiva') === 2100, 'clásica más cara');
+  await q(`update ajustes set valor = '1598' where clave = 'precio_clasica'`); await q(`update ajustes set valor = '1798' where clave = 'precio_deportiva'`);
+});
+await ok('v10: precio_de usa los precios de respaldo nuevos si falta el ajuste', async () => {
+  await q(`delete from ajustes where clave like 'precio\\_%'`);
+  const r = (await q(`select precio_de('clasica') c, precio_de('deportiva') d, precio_de('sandalia') s, precio_de('bostoniana') b, precio_de('bota') x`))[0];
+  igual(r, { c: 1598, d: 1798, s: 2498, b: 2858, x: null }, 'respaldo');
+  await db.exec(V4);   // vuelve a crear los precios que faltan
+  await q(`update ajustes set valor = '1598' where clave = 'precio_clasica'`); await q(`update ajustes set valor = '1798' where clave = 'precio_deportiva'`);
+  await db.exec(V7); await db.exec(V9); await db.exec(V10);   // como dice la cabecera de la v4
+});
+await ok('v10: reintentar con el mismo id devuelve lo registrado y no crea otro 2.º par', async () => {
+  const id = nuevoId(), d = datos10('REINTENTO', par2('deportiva'));
+  const r = await pide(id, 'clasica', d), cuantos = async () => (await q('select count(*)::int n from pedidos'))[0].n, antes = await cuantos();
+  for (const [p1, dd] of [['clasica', d], ['clasica', datos10('REINTENTO')], ['deportiva', datos10('OTRO', par2('clasica'))]]) igual(await pide(id, p1, dd), r, 'reintento');
+  esperar(await cuantos() === antes && (await hermanos(id)).length === 1 && (await fila(id)).producto === 'clasica', 'duplicó o cambió');
+});
+await ok('v10: sin 2.º par (como la página de hoy) todo sigue igual: 1 par y su precio', async () => {
+  for (const extra of [{}, { segundo_par: null }, { segundo_par: { producto: '' } }, { segundo_par: {} }, { segundo_par: 'deportiva' }, { segundo_par: ['deportiva'] }]) {
+    const id = nuevoId(), r = await pide(id, 'deportiva', datos10('UN PAR', extra));
+    igual(r, { folio: r.folio, gratis: false, total: 1798, pares: 1, promo: null, folio2: null }, JSON.stringify(extra));
+    const p = await fila(id);
+    esperar(p.producto2 === null && p.promo === null && p.total_mxn === 1798 && p.precio_mxn === 1798 && !(await hermanos(id)).length, JSON.stringify(p));
+  }
+  const r = (await q(`select crear_pedido($1, 'clasica', $2::jsonb, '{}'::jsonb) r`, [nuevoId(), datos('CUATRO ARGUMENTOS')]))[0].r;   // como el WhatsApp en sus pruebas
+  esperar(r.pares === 1 && r.total === 1598 && r.folio2 === null, JSON.stringify(r));
+});
+const rechazados = [];
+for (const [p1, p2] of [['clasica', 'sandalia'], ['clasica', 'bostoniana'], ['deportiva', 'bota'], ['clasica', 'Clasica'], ['sandalia', 'clasica'], ['bostoniana', 'deportiva']]) {
+  const id = nuevoId(); rechazados.push(id);
+  await falla(`v10: no hay 2x1 con ${p1} + ${p2}`, () => pide(id, p1, datos10('NO 2X1', par2(p2))), 'solo para Plantilla Clásica y Plantilla Deportiva');
+}
+{ const id = nuevoId(); rechazados.push(id); await falla('v10: un producto que no existe no crea pedido, aunque traiga 2.º par', () => pide(id, 'bota', datos10('BOTA', par2('clasica'))), 'Producto no v'); }
+await ok('v10: los rechazados no dejaron nada registrado', async () => {
+  for (const id of rechazados) esperar(!(await fila(id)) && !(await fila(idHermano(id))), 'quedó ' + id);
+});
+
+// --- Vigencia ---
+await ok('v10: vale hasta las 23:59:59 del último día, hora del centro de México (UTC-6), y nada después', async () => {
+  await ponHasta('2026-12-31');
+  for (const t of ['2026-12-31 23:59:59-06', '2026-12-31 23:59:59.999-06', '2026-12-01 00:00:00-06', '2027-01-01 05:59:59+00'])
+    esperar(await vale(t) === true, 'no valía el ' + t);
+  for (const t of ['2027-01-01 00:00:00-06', '2026-12-31 23:59:59-07', '2027-01-01 06:00:00+00', '2027-03-01 12:00:00-06'])
+    esperar(await vale(t) === false, 'valía el ' + t);
+  esperar((await q('select promo_2x1_vigente(null) v'))[0].v === false, 'sin momento');
+  await ponHasta(MANANA);
+  esperar((await q('select promo_2x1_vigente() v'))[0].v === true && (await publicos()).promo_2x1 === 'si', 'hasta mañana no vale hoy');
+});
+await ok('v10: con el último día en ayer: PROMO_2X1_TERMINO sin registrar nada; al reenviar sin el 2.º par queda de 1', async () => {
+  await ponHasta(AYER);
+  esperar(!(await q('select promo_2x1_vigente() v'))[0].v && (await publicos()).promo_2x1 === 'no', 'sigue valiendo');
+  const id = nuevoId(), d = datos10('LLEGO TARDE', par2('clasica'));
+  const msg = await errorDe(() => pide(id, 'deportiva', d));
+  esperar(msg.startsWith('PROMO_2X1_TERMINO'), msg);
+  esperar(!(await fila(id)) && !(await fila(idHermano(id))), 'registró algo');
+  const { segundo_par, ...sin } = d;
+  const r = await pide(id, 'deportiva', sin);
+  igual(r, { folio: r.folio, gratis: false, total: 1798, pares: 1, promo: null, folio2: null }, 'reenvío');
+  esperar(!(await hermanos(id)).length && (await fila(id)).producto2 === null, '2.º par');
+  // Con un código que sí sirve no hace falta el 2x1: queda 1 par gratis, sin error. Con uno gastado, el aviso es el mismo.
+  await cortesia('TARDEFELIZ515', 1);
+  const g = nuevoId(), rg = await pide(g, 'clasica', datos10('TARDE GRATIS', par2('deportiva')), 'TARDEFELIZ515');
+  esperar(rg.gratis && rg.total === 0 && rg.pares === 1 && !(await hermanos(g)).length, JSON.stringify(rg));
+  esperar((await errorDe(() => pide(nuevoId(), 'clasica', datos10('TARDE', par2('deportiva')), 'TARDEFELIZ515'))).startsWith('PROMO_2X1_TERMINO'), 'código gastado');
+  esperar((await cupon('TARDEFELIZ515')).usos === 1, 'gastó otro uso');
+  await ponHasta(MANANA);
+});
+await ok('v10: vacío o sin el ajuste: no hay 2x1, y los pedidos de 1 par siguen entrando', async () => {
+  for (const quita of [() => ponHasta(''), () => q(`delete from ajustes where clave = 'promo_2x1_hasta'`)]) {
+    await quita();
+    esperar(!(await vale('2026-12-01 00:00-06')) && (await publicos()).promo_2x1 === 'no', 'vale');
+    esperar((await errorDe(() => pide(nuevoId(), 'clasica', datos10('APAGADO', par2('clasica'))))).startsWith('PROMO_2X1_TERMINO'), 'aceptó el 2x1');
+    esperar((await pide(nuevoId(), 'clasica', datos10('APAGADO'))).pares === 1, '1 par');
+  }
+  await db.exec(V10);
+  esperar((await q(`select valor from ajustes where clave = 'promo_2x1_hasta'`))[0].valor === '2026-12-31', 'no volvió a crear el ajuste');
+  await ponHasta(MANANA);
+});
+for (const x of ['31/12/2026', '2026-13-01', '2026-12-32', '2026-00-10', '2026-02-30', '2026-04-31', '2026-12-31 ', ' 2026-12-31', '2026-1-5', '26-12-31', 'mañana', '1999-12-31'])
+  await falla(`v10: el último día no acepta «${x}»`, () => ponHasta(x), 'ajustes_promo_2x1_valida');
+await ok('v10: un 29 de febrero se guarda; si el año no es bisiesto cuenta como apagado y no tumba los pedidos', async () => {
+  await ponHasta('2028-02-29'); esperar(await vale('2028-02-29 23:59:59-06') && !(await vale('2028-03-01 00:00:00-06')), 'bisiesto');
+  await ponHasta('2026-02-29'); esperar(!(await vale('2026-01-01 00:00:00-06')) && (await publicos()).promo_2x1 === 'no', 'no bisiesto');
+  esperar((await errorDe(() => pide(nuevoId(), 'clasica', datos10('FEB', par2('clasica'))))).startsWith('PROMO_2X1_TERMINO'), '2x1');
+  esperar((await pide(nuevoId(), 'clasica', datos10('FEB'))).pares === 1, '1 par');
+  await ponHasta(MANANA);
+});
+await ok('v10: la página (anon) lee promo_2x1 y el último día, y sigue sin ver los datos privados', async () => {
+  for (const rol of ['anon', 'authenticated']) {
+    const a = await publicos(rol);
+    esperar(a.promo_2x1 === 'si' && a.promo_2x1_hasta === MANANA && a.precio_clasica === '1598' && a.tiempo_diseno, JSON.stringify(a));
+    for (const k of ['metodos_pago', 'diseno_automatico', 'pagos_url', 'horas_reactivar_bot', 'enlace_pagina', 'facturacion']) esperar(!(k in a), 'salió ' + k);
+  }
+});
+
+// --- Cortesía ---
+await ok('v10: con código de cortesía no hay 2x1: 1 par gratis, sin -2, y el 2.º par que pidió queda anotado', async () => {
+  await cortesia('PASOFELIZ918', 5);
+  const id = nuevoId(), d = datos10('CORTESIA CON 2X1', par2('deportiva', { uso: 'Deporte' }));
+  const r = await pide(id, 'clasica', d, 'paso feliz 918');
+  igual(r, { folio: r.folio, gratis: true, total: 0, pares: 1, promo: null, folio2: null }, 'respuesta');
+  const p = await fila(id);
+  esperar(p.gratis && p.total_mxn === 0 && p.precio_mxn === 1598 && p.producto === 'clasica' && p.producto2 === null && p.promo === null && p.cupon === 'PASOFELIZ918', JSON.stringify(p));
+  const { segundo_par, ...resto } = d;
+  igual(p.datos, { ...resto, segundo_par_descartado: segundo_par }, 'datos');
+  esperar(!(await hermanos(id)).length && !(await fila(idHermano(id))) && (await cupon('PASOFELIZ918')).usos === 1, 'usos o -2');
+});
+await ok('v10: un código que ya no sirve no quita el 2x1', async () => {
+  await cortesia('UNSOLOPASO707', 1); await pide(nuevoId(), 'clasica', datos10('PRIMERO'), 'UNSOLOPASO707');
+  const r = await pide(nuevoId(), 'clasica', datos10('SEGUNDO', par2('deportiva')), 'UNSOLOPASO707');
+  esperar(!r.gratis && r.total === 1798 && r.pares === 2, JSON.stringify(r));
+  esperar((await cupon('UNSOLOPASO707')).usos === 1, 'usos');
+});
+{
+  const id = nuevoId(); await pide(id, 'clasica', datos10('REGLAS', par2('deportiva'))); const h = idHermano(id);
+  for (const [que, sql, por] of [
+    ['regalar un 2x1 sin quitarle el 2.º par', `update pedidos set gratis = true, total_mxn = 0 where id = '${id}'`, 'pedidos_cortesia_un_par'],
+    ['un 2.º par de Sandalia', `update pedidos set producto2 = 'sandalia' where id = '${id}'`, 'pedidos_producto2_valido'],
+    ['un 2.º par sin promoción', `update pedidos set promo = null where id = '${id}'`, 'pedidos_producto2_con_promo'],
+    ['otra promoción', `update pedidos set promo = '3x2' where id = '${id}'`, 'pedidos_promo_valida'],
+    ['cobrar el -2', `update pedidos set total_mxn = 100 where id = '${h}'`, 'pedidos_hermano_coherente'],
+    ['que el -2 lleve otro par', `update pedidos set producto2 = 'clasica' where id = '${h}'`, 'pedidos_hermano_coherente'],
+    ['un segundo -2 para el mismo pedido', `insert into pedidos (id, folio, producto, precio_mxn, total_mxn, promo, pedido_principal, datos, archivos)
+       values (gen_random_uuid(), 'OS-OTRO-2', 'clasica', 0, 0, '2x1_apertura', '${id}', '{}', '{}')`, 'pedidos_un_hermano']])
+    await falla(`v10: la tabla no deja ${que}`, () => q(sql), por);
+}
+await ok('v10: el código agregado al reintentar vuelve el 2x1 de 1 par gratis y cancela el -2', async () => {
+  const id = nuevoId(), d = datos10('AGREGA CODIGO', par2('deportiva'));
+  const a = await pide(id, 'clasica', d); esperar(a.pares === 2 && a.total === 1798, JSON.stringify(a));
+  const usos = (await cupon('PASOFELIZ918')).usos;
+  const r = await pide(id, 'clasica', d, 'PASOFELIZ918');
+  igual(r, { folio: a.folio, gratis: true, total: 0, pares: 1, promo: null, folio2: null }, 'respuesta');
+  const p = await fila(id), x = await fila(idHermano(id));
+  esperar(p.gratis && p.total_mxn === 0 && p.precio_mxn === 1598 && p.producto === 'clasica' && p.producto2 === null && p.promo === null && p.cupon === 'PASOFELIZ918', JSON.stringify(p));
+  const { segundo_par, ...resto } = d;
+  igual(p.datos, { ...resto, segundo_par_descartado: segundo_par }, 'datos');
+  esperar(x.estado === 'cancelado' && x.folio === a.folio + '-2' && x.total_mxn === 0 && !x.gratis, JSON.stringify(x));
+  esperar((await cupon('PASOFELIZ918')).usos === usos + 1, 'usos');
+  igual(await pide(id, 'clasica', d, 'PASOFELIZ918'), r, 'otro reintento'); esperar((await cupon('PASOFELIZ918')).usos === usos + 1, 'gastó otro uso');
+});
+await ok('v10: con un cobro en camino o ya pagado, el código al reintentar no toca el 2x1; al 2.º par nunca se le aplica', async () => {
+  const usos = (await cupon('PASOFELIZ918')).usos;
+  const a = nuevoId(), ra = await pide(a, 'clasica', datos10('CON COBRO', par2('deportiva')));
+  const c = await abrir(a); await liga(c.intento, 'ORD-2X1-COBRO');
+  igual(await pide(a, 'clasica', datos10('CON COBRO'), 'PASOFELIZ918'), ra, 'con cobro');
+  const b = nuevoId(), rb = await pide(b, 'deportiva', datos10('PAGADO', par2('deportiva')));
+  await q('update pedidos set pagado = true where id = $1', [b]);
+  igual(await pide(b, 'deportiva', datos10('PAGADO'), 'PASOFELIZ918'), rb, 'pagado');
+  const rh = await pide(idHermano(a), 'deportiva', datos10('EL -2'), 'PASOFELIZ918');
+  igual(rh, { folio: ra.folio + '-2', gratis: false, total: 0, pares: 1, promo: null, folio2: null }, 'el -2');
+  esperar((await cupon('PASOFELIZ918')).usos === usos && (await fila(idHermano(a))).estado === 'nuevo' && !(await fila(idHermano(a))).gratis, 'gastó un uso o lo tocó');
+});
+
+// --- El 2.º par sigue al principal ---
+await ok('v10: pagar, despagar y cancelar el principal se refleja en el -2, sin pisar sus otros estados', async () => {
+  const id = nuevoId(), a = await pide(id, 'clasica', datos10('SIGUE AL PRINCIPAL', par2('clasica'))), h = idHermano(id);
+  await q(`select marcar_pagado($1, 'transferencia', 'SPEI-9')`, [a.folio]);
+  let p = await fila(id), x = await fila(h);
+  esperar(x.pagado && +x.pagado_en === +p.pagado_en && x.pago_metodo === 'transferencia' && x.pago_referencia === 'SPEI-9', JSON.stringify(x));
+  await q(`update pedidos set estado = 'ficha_lista' where id = $1`, [h]);         // su propio flujo de diseño (sin terminar)
+  await q(`update pedidos set estado = 'en_produccion' where id = $1`, [id]);
+  esperar((await fila(h)).estado === 'ficha_lista', 'pisó el estado del -2');
+  await q('update pedidos set pagado = false, pagado_en = null where id = $1', [id]);
+  x = await fila(h); esperar(!x.pagado && x.pagado_en === null && x.estado === 'ficha_lista', JSON.stringify(x));
+  await q('update pedidos set de_prueba = true where id = $1', [id]); esperar((await fila(h)).de_prueba, 'de prueba');
+  await q('update pedidos set de_prueba = false where id = $1', [id]);
+  await q(`update pedidos set pagado = true, estado = 'cancelado' where id = $1`, [h]);   // el -2 no manda sobre el principal
+  p = await fila(id); esperar(!p.pagado && p.estado === 'en_produccion', 'el -2 cambió al principal');
+  await q(`update pedidos set estado = 'nuevo' where id = $1`, [h]);
+  await q(`update pedidos set estado = 'cancelado' where id = $1`, [id]);
+  x = await fila(h); esperar(x.estado === 'cancelado' && !x.pagado, JSON.stringify(x));
+});
+await ok('v10: quitarle a mano el 2.º par al principal cancela el -2', async () => {
+  const id = nuevoId(); await pide(id, 'deportiva', datos10('QUITA A MANO', par2('clasica')));
+  await q(`update pedidos set producto2 = null, promo = null, precio_mxn = precio_de(producto), total_mxn = precio_de(producto) where id = $1`, [id]);
+  esperar((await fila(idHermano(id))).estado === 'cancelado' && (await fila(id)).total_mxn === 1798, 'no se canceló');
+});
+await ok('v10: reactivar un 2x1 cancelado regresa su -2 a «nuevo» (el worker rehace su ficha); con el 2.º par quitado, no', async () => {
+  // El camino del aviso de la v6: el cliente paga un pedido cancelado, el dueño lo reactiva y confirma el pago.
+  const id = nuevoId(), a = await pide(id, 'deportiva', datos10('REACTIVA', { whatsapp: '5577003344', ...par2('clasica') })), h = idHermano(id);
+  const c = await abrir(id); await liga(c.intento, 'ORD-REACT-1');
+  await q(`update pedidos set estado = 'cancelado' where id = $1`, [id]);
+  esperar((await fila(h)).estado === 'cancelado', 'no se canceló el -2');
+  const ap = await aplicar('ORD-REACT-1', 'pagado', a.folio);
+  esperar(ap.resultado === 'revisar' && /reactiva el pedido/.test(JSON.stringify(ap)), JSON.stringify(ap));
+  await q(`update pedidos set estado = 'nuevo' where id = $1`, [id]);
+  await q(`select marcar_pagado($1, 'mercadopago', 'ORD-REACT-1')`, [a.folio]);
+  const p = await fila(id), x = await fila(h);
+  esperar(p.estado === 'nuevo' && p.pagado && x.estado === 'nuevo' && x.pagado && x.pago_referencia === 'ORD-REACT-1', JSON.stringify(x));
+  const v2 = (await como('service_role', () => q('select pedidos_por_whatsapp_v2($1) r', ['+5215577003344'])))[0].r;
+  esperar(v2[0].folio === a.folio && v2[0].etapa === 'por_entrar_a_diseno' && v2[0].segundo.etapa === 'por_entrar_a_diseno', JSON.stringify(v2[0]));
+  // Reactivarlo a otro estado también lo regresa; un -2 que ya no estaba cancelado no se toca.
+  await q(`update pedidos set estado = 'cancelado' where id = $1`, [id]);
+  await q(`update pedidos set estado = 'ficha_lista' where id = $1`, [id]); esperar((await fila(h)).estado === 'nuevo', 'a ficha_lista');
+  await q(`update pedidos set estado = 'cancelado' where id = $1`, [id]); await q(`update pedidos set estado = 'ficha_lista' where id = $1`, [h]);
+  await q(`update pedidos set estado = 'nuevo' where id = $1`, [id]); esperar((await fila(h)).estado === 'ficha_lista', 'pisó un -2 activo');
+  // Si al principal le quitaron el 2.º par (1 solo par), reactivarlo no regresa el -2.
+  const id2 = nuevoId(); await pide(id2, 'clasica', datos10('REACTIVA 1 PAR', par2('deportiva')));
+  await q(`update pedidos set estado = 'cancelado' where id = $1`, [id2]);
+  await q(`update pedidos set producto2 = null, promo = null, precio_mxn = precio_de(producto), total_mxn = precio_de(producto) where id = $1`, [id2]);
+  await q(`update pedidos set estado = 'nuevo' where id = $1`, [id2]);
+  esperar((await fila(idHermano(id2))).estado === 'cancelado', 'regresó un -2 que ya no va');
+});
+await ok('v10: con su diseño terminado, el -2 va con el principal a fabricación, envío y entrega (nunca hacia atrás)', async () => {
+  const tel = '5577005566', id = nuevoId(), a = await pide(id, 'clasica', datos10('LOGISTICA', { whatsapp: tel, ...par2('clasica') })), h = idHermano(id);
+  await q('update pedidos set pagado = true, pagado_en = now() where id = $1', [id]);
+  for (const e2 of ['stl_listo', 'disenado']) {
+    await q(`update pedidos set estado = 'stl_listo' where id = $1`, [id]); await q(`update pedidos set estado = $2 where id = $1`, [h, e2]);
+    await q(`update pedidos set estado = 'en_produccion' where id = $1`, [id]);
+    esperar((await fila(h)).estado === 'en_produccion', `${e2} → ${(await fila(h)).estado}`);
+  }
+  await q(`update pedidos set estado = 'enviado' where id = $1`, [id]); esperar((await fila(h)).estado === 'enviado', 'enviado');
+  const v2 = (await como('service_role', () => q('select pedidos_por_whatsapp_v2($1) r', ['+521' + tel])))[0].r;
+  esperar(v2[0].folio === a.folio && v2[0].etapa === 'enviado' && v2[0].segundo.etapa === 'enviado', JSON.stringify(v2[0]));
+  await q(`update pedidos set estado = 'entregado' where id = $1`, [id]); esperar((await fila(h)).estado === 'entregado', 'entregado');
+  await q(`update pedidos set estado = 'enviado' where id = $1`, [id]); esperar((await fila(h)).estado === 'entregado', 'regresó el -2');
+  // Directo de stl_listo a enviado (sin marcar la fabricación) también.
+  const id3 = nuevoId(); await pide(id3, 'deportiva', datos10('LOGISTICA DIRECTA', par2('clasica')));
+  await q(`update pedidos set estado = 'stl_listo' where id = $1`, [idHermano(id3)]);
+  await q(`update pedidos set estado = 'enviado' where id = $1`, [id3]); esperar((await fila(idHermano(id3))).estado === 'enviado', 'directo a enviado');
+});
+await ok('v10: si el diseño del -2 no ha terminado (o está cancelado), el principal sale solo y el -2 sigue su camino', async () => {
+  for (const e2 of ['nuevo', 'ficha_lista', 'requiere_revision', 'error_ficha', 'cancelado']) {
+    const id = nuevoId(); await pide(id, 'clasica', datos10('SALE SOLO', par2('deportiva'))); const h = idHermano(id);
+    await q(`update pedidos set estado = $2 where id = $1`, [h, e2]);
+    for (const e of ['en_produccion', 'enviado', 'entregado']) {
+      await q(`update pedidos set estado = $2 where id = $1`, [id, e]);
+      esperar((await fila(h)).estado === e2, `${e2} con el principal en ${e}: ${(await fila(h)).estado}`);
+    }
+  }
+  // Un pedido al que le quitaron el 2.º par no arrastra a su -2 (cancelado).
+  const id = nuevoId(); await pide(id, 'clasica', datos10('SIN 2X1 YA', par2('clasica')));
+  await q(`update pedidos set estado = 'stl_listo' where id = $1`, [idHermano(id)]);
+  await q(`update pedidos set producto2 = null, promo = null where id = $1`, [id]);
+  await q(`update pedidos set estado = 'enviado' where id = $1`, [id]); esperar((await fila(idHermano(id))).estado === 'cancelado', 'movió un -2 cancelado');
+});
+await ok('v10: marcar_pagado con el folio (o el id) del -2 paga el principal, que es el que se cobra', async () => {
+  const id = nuevoId(), a = await pide(id, 'clasica', datos10('PAGA CON EL -2', par2('deportiva'))), h = idHermano(id);
+  const f = (await q(`select marcar_pagado($1, 'transferencia', 'SPEI-1') r`, [' ' + a.folio2.toLowerCase() + ' ']))[0].r;
+  esperar(f === a.folio, 'contestó ' + f);
+  const p = await fila(id), x = await fila(h);
+  esperar(p.pagado && p.pago_metodo === 'transferencia' && p.pago_referencia === 'SPEI-1' && x.pagado && x.pago_referencia === 'SPEI-1' && +x.pagado_en === +p.pagado_en,
+    JSON.stringify([p.pagado, x.pagado]));
+  const v = await ver(id), pp = await panel6(a.folio);
+  esperar(v.situacion === 'pagado' && pp.pago === 'pagado (transferencia)' && pp.liga_de_pago === null, JSON.stringify([v.situacion, pp]));
+  esperar((await abrir(id)).situacion === 'pagado' && !(await q('select 1 from pagos where pedido = $1', [id])).length, 'abrió otro cobro');
+  const id2 = nuevoId(), b = await pide(id2, 'deportiva', datos10('PAGA CON ID -2', par2('deportiva')));
+  esperar((await q('select marcar_pagado($1) r', [idHermano(id2).toUpperCase()]))[0].r === b.folio && (await fila(id2)).pagado && (await fila(idHermano(id2))).pagado, 'con el id');
+  const uno = await pide(nuevoId(), 'clasica', datos10('PAGA UNO'));
+  esperar((await q('select marcar_pagado($1) r', [uno.folio]))[0].r === uno.folio, 'pedido de 1 par');
+});
+await falla('v10: marcar_pagado de un folio que no existe sigue avisando', () => q(`select marcar_pagado('OS-NO-EXISTE-2')`), 'No existe el pedido');
+
+// --- Cobro ---
+await ok('v10: se cobra el principal por el par más caro; el -2 va incluido y nunca abre cobro', async () => {
+  const id = nuevoId(), a = await pide(id, 'clasica', datos10('COBRO 2X1', par2('deportiva'))), h = idHermano(id);
+  const v = await ver(id);
+  esperar(v.total === 1798 && v.producto === 'clasica' && v.producto2 === 'deportiva' && v.promo === '2x1_apertura' && v.pedido_principal_folio === null
+    && v.situacion === 'por_pagar' && v.folio === a.folio, JSON.stringify(v));
+  const vh = await ver(h);
+  esperar(vh.situacion === 'gratis' && vh.total === 0 && vh.producto === 'deportiva' && vh.producto2 === null && vh.promo === '2x1_apertura'
+    && vh.pedido_principal_folio === a.folio, JSON.stringify(vh));
+  for (const prov of ['mercadopago', 'paypal']) esperar((await abrir(h, prov)).situacion === 'gratis', 'abrió cobro del -2 con ' + prov);
+  esperar(!(await q('select 1 from pagos where pedido = $1', [h])).length, 'quedó un cobro del -2');
+  const c = await abrir(id); esperar(c.situacion === 'abierto' && c.total === 1798 && c.producto2 === 'deportiva', JSON.stringify(c));
+  await liga(c.intento, 'ORD-2X1-A');
+  esperar((await aplicar('ORD-2X1-A', 'pagado', a.folio, 1598, 1598)).resultado === 'revisar' && !(await fila(id)).pagado && !(await fila(h)).pagado, 'aceptó el precio de un par');
+  const id2 = nuevoId(), b = await pide(id2, 'deportiva', datos10('COBRO 2X1 BIEN', par2('clasica'))), h2 = idHermano(id2);
+  const c2 = await abrir(id2); await liga(c2.intento, 'ORD-2X1-B');
+  esperar((await aplicar('ORD-2X1-B', 'pagado', b.folio)).resultado === 'pagado', 'no se pagó');
+  const p = await fila(id2), x = await fila(h2);
+  esperar(p.pagado && x.pagado && x.pago_metodo === 'mercadopago · visa' && x.pago_referencia === 'ORD-2X1-B' && +x.pagado_en === +p.pagado_en, JSON.stringify(x));
+  esperar((await ver(h2)).situacion === 'gratis' && (await panel6(b.folio)).pago.startsWith('pagado') && !(await panel6(b.folio + '-2')), 'panel de pagos');
+  await aplicar('ORD-2X1-B', 'devuelto', b.folio);
+  esperar(!(await fila(id2)).pagado && !(await fila(h2)).pagado, 'la devolución no llegó al -2');
+});
+await ok('v10: los paneles conservan sus columnas; panel_pedidos dice cuál es el 2.º par y panel_pagos no muestra los -2', async () => {
+  esperar(await columnasDe('panel_pedidos') === colsAntes.panel_pedidos && await columnasDe('panel_pagos') === colsAntes.panel_pagos, 'cambiaron las columnas');
+  const id = nuevoId(), a = await pide(id, 'deportiva', datos10('PANEL 2X1', par2('clasica'))), uno = await pide(nuevoId(), 'clasica', datos10('PANEL UNO'));
+  const pp = Object.fromEntries((await como('service_role', () => q('select folio, producto, total_mxn from panel_pedidos where folio in ($1, $2, $3)',
+    [a.folio, a.folio + '-2', uno.folio]))).map((x) => [x.folio, x]));
+  igual(pp, { [a.folio]: { folio: a.folio, producto: `deportiva · 2x1: el 2.º par (clasica) es ${a.folio}-2`, total_mxn: 1798 },
+    [a.folio + '-2']: { folio: a.folio + '-2', producto: `clasica · 2.º par de ${a.folio}`, total_mxn: 0 }, [uno.folio]: { folio: uno.folio, producto: 'clasica', total_mxn: 1598 } }, 'panel_pedidos');
+  esperar((await panel6(a.folio)).total_mxn === 1798 && !(await panel6(a.folio + '-2')) && (await panel6(uno.folio)), 'panel_pagos');
+  // En panel_pagos el 2x1 dice sus dos pares: el total es el del par más caro, no un cobro de más.
+  esperar((await panel6(a.folio)).producto === 'deportiva + clasica (2x1)' && (await panel6(uno.folio)).producto === 'clasica', (await panel6(a.folio)).producto);
+});
+
+// --- «¿Cómo va mi pedido?» con pares ---
+await ok('v10: pedidos_por_whatsapp_v2 da solo los pedidos principales, cada uno con su 2.º par', async () => {
+  const tel = '5577001122', d = (n, extra = {}) => datos10(n, { whatsapp: tel, ...extra });
+  const uno = nuevoId(), dos = nuevoId(), tres = nuevoId();
+  const a = await pide(uno, 'clasica', d('WA UNO'));
+  const b = await pide(dos, 'deportiva', d('WA DOS', par2('clasica')));
+  await q('update pedidos set pagado = true, pagado_en = now() where id = $1', [dos]);
+  await q(`insert into disenos (pedido, version, estado, ficha) values ($1, 1, 'en_cola_diseno', '{}')`, [idHermano(dos)]);
+  await cortesia('WAREGALO321', 1);
+  const c = await pide(tres, 'clasica', d('WA TRES', par2('deportiva')), 'WAREGALO321');
+  const v2 = async (t) => (await como('service_role', () => q('select pedidos_por_whatsapp_v2($1) r', [t])))[0].r;
+  const r = await v2('+521' + tel);
+  igual(r, [
+    { folio: c.folio, producto: 'clasica', fecha: HOY, total_mxn: 0, pagado: true, etapa: 'por_entrar_a_diseno', producto2: null, promo: null, gratis: true, segundo: null },
+    { folio: b.folio, producto: 'deportiva', fecha: HOY, total_mxn: 1798, pagado: true, etapa: 'por_entrar_a_diseno', producto2: 'clasica', promo: '2x1_apertura', gratis: false,
+      segundo: { folio: b.folio + '-2', producto: 'clasica', etapa: 'en_diseno' } },
+    { folio: a.folio, producto: 'clasica', fecha: HOY, total_mxn: 1598, pagado: false, etapa: 'esperando_pago', producto2: null, promo: null, gratis: false, segundo: null }], 'pedidos');
+  // Lo que comparte con la vieja es igual; la vieja (que no cambió) además trae el -2 como si fuera otro pedido.
+  const viejos = await como('service_role', () => q('select * from pedidos_por_whatsapp($1)', ['+52' + tel]));
+  const fecha = (f) => typeof f === 'string' ? f : f.toISOString().slice(0, 10);
+  igual(viejos.filter((x) => !x.folio.endsWith('-2')).map((x) => ({ ...x, fecha: fecha(x.fecha) })),
+    r.map(({ folio, producto, fecha, total_mxn, pagado, etapa }) => ({ folio, producto, fecha, total_mxn, pagado, etapa })), 'igual que la vieja');
+  esperar(viejos.some((x) => x.folio === b.folio + '-2'), 'la vieja cambió');
+  igual(await v2('+52' + tel), r, '+52');
+  for (const t of ['+1' + tel, '', null, tel, '+5215500000000']) igual(await v2(t), [], 'mostró pedidos a ' + t);
+  for (let i = 0; i < 4; i++) await pide(nuevoId(), 'clasica', d('WA MAS ' + i, par2('clasica')));
+  const cinco = await v2('+521' + tel);
+  esperar(cinco.length === 5 && cinco.at(-1).folio === c.folio && cinco.slice(0, 4).every((x) => x.producto2 === 'clasica' && x.segundo.folio === x.folio + '-2')
+    && cinco.every((x) => !x.folio.endsWith('-2')), JSON.stringify(cinco.map((x) => x.folio)));
+});
+
+// --- Volver a ejecutar otros SQL ---
+await ok('v10: volver a ejecutar la v5 y la v6 no falla (las vistas tienen las mismas columnas); la v10 otra vez lo deja como estaba', async () => {
+  await db.exec(V5); await db.exec(V6);
+  const id = nuevoId(), a = await pide(id, 'clasica', datos10('V6 ENCIMA', par2('clasica')));
+  esperar(a.pares === 2 && !('producto2' in (await ver(id))) && (await panel6(a.folio + '-2')), 'la v6 no repuso lo suyo');
+  esperar((await q('select marcar_pagado($1) r', [a.folio + '-2']))[0].r === a.folio + '-2' && !(await fila(id)).pagado, 'la v6 no repuso marcar_pagado');
+  await q('update pedidos set pagado = false, pagado_en = null where id = $1', [idHermano(id)]);
+  await db.exec(V10);
+  esperar((await ver(id)).producto2 === 'clasica' && !(await panel6(a.folio + '-2')), 'la v10 no lo regresó');
+  esperar((await q('select marcar_pagado($1) r', [a.folio + '-2']))[0].r === a.folio && (await fila(id)).pagado, 'la v10 no regresó marcar_pagado');
+});
+await ok('v10: un solo crear_pedido (5 parámetros), también después de volver a ejecutar la v7 y luego la v10', async () => {
+  const firma = async () => (await q(`select count(*)::int n, min(pronargs)::int a, min(array_to_string(proargnames, ',')) nombres
+                                        from pg_proc where proname = 'crear_pedido' and pronamespace = 'public'::regnamespace`))[0];
+  const bien = (f) => f.n === 1 && f.a === 5 && f.nombres === 'p_id,p_producto,p_datos,p_archivos,p_cupon';
+  esperar(bien(await firma()), JSON.stringify(await firma()));
+  const dos = nuevoId(); await pide(dos, 'clasica', datos10('ANTES DE LA V7', par2('deportiva')));
+  await db.exec(V7);
+  esperar(bien(await firma()), 'con la v7: ' + JSON.stringify(await firma()));
+  // Con la v7 encima, un 2x1 se registra de 1 par sin caerse...
+  const id = nuevoId(), r = await pide(id, 'clasica', datos10('V7 ENCIMA', par2('deportiva')));
+  esperar(r.total === 1598 && !('pares' in r) && !(await hermanos(id)).length && (await fila(id)).producto2 === null, JSON.stringify(r));
+  // ...y su reintento con código no puede regalar un 2x1 de 2 pares: la tabla lo frena y el código no se gasta.
+  const usos = (await cupon('PASOFELIZ918')).usos;
+  esperar(/pedidos_cortesia_un_par/.test(await errorDe(() => pide(dos, 'clasica', datos10('ANTES DE LA V7'), 'PASOFELIZ918'))) && (await cupon('PASOFELIZ918')).usos === usos, 'la v7 regaló 2 pares');
+  await db.exec(V10);
+  esperar(bien(await firma()), 'con la v10 otra vez');
+  const r2 = await pide(nuevoId(), 'clasica', datos10('V10 OTRA VEZ', par2('deportiva')));
+  esperar(r2.pares === 2 && r2.total === 1798, JSON.stringify(r2));
+});
+await ok('v10: volver a ejecutar la v9 quita lo nuevo del tablero; con la v10 otra vez, vuelve', async () => {
+  await db.exec(V9); const a = (await tablero(7)).pedidos;
+  esperar(!('pares' in a) && !('pedidos_2x1' in a), 'la v9 no repuso su tablero');
+  await db.exec(V10); const b = (await tablero(7)).pedidos;
+  esperar('pares' in b && 'pedidos_2x1' in b && 'pares' in b.por_producto[0], JSON.stringify(b));
+});
+await ok('v10: ejecutar otra vez todo en orden (schema.sql … v9) y al final la v10 deja el 2x1 completo', async () => {
+  for (const f of ['schema.sql', 'schema_v3_integracion.sql', 'schema_v4_whatsapp.sql', 'schema_v5_diseno_automatico.sql', 'schema_v6_pagos.sql',
+    'schema_v7_cortesia.sql', 'schema_v8_textos.sql', 'schema_v9_tablero.sql', 'schema_v10_2x1_apertura.sql'])
+    await db.exec(fs.readFileSync(RAIZ + f, 'utf8'));
+  esperar((await q(`select valor from ajustes where clave = 'promo_2x1_hasta'`))[0].valor === MANANA && (await publicos()).promo_2x1 === 'si', 'perdió el ajuste');
+  const id = nuevoId(), r = await pide(id, 'deportiva', datos10('TODO OTRA VEZ', par2('clasica')));
+  esperar(r.pares === 2 && r.total === 1798 && (await ver(id)).producto2 === 'clasica' && 'pares' in (await tablero(1)).pedidos, JSON.stringify(r));
+  await q(`select marcar_pagado($1)`, [r.folio]); esperar((await fila(idHermano(id))).pagado, 'perdió el disparador');
+  esperar((await como('service_role', () => q('select pedidos_por_whatsapp_v2($1) r', ['+5215510101010'])))[0].r.length > 0, 'pedidos_por_whatsapp_v2');
+});
+
+// --- Permisos ---
+for (const rol of ['anon', 'authenticated'])
+  for (const [que, sql] of [['saber si vale el 2x1', 'select promo_2x1_vigente()'], ['revisar otra fecha del 2x1', `select promo_2x1_vigente('2026-12-01')`],
+    ['ver los pedidos de un número', `select pedidos_por_whatsapp_v2('+5215510101010')`], ['ver el tablero', 'select wa_tablero(7)'],
+    ['ver un cobro', `select pago_ver('${ids.a}', false)`], ['pedir un precio', `select precio_de('clasica')`], ['ver el panel de pedidos', 'select * from panel_pedidos'],
+    ['ver el panel de pagos', 'select * from panel_pagos'], ['marcar un pedido como pagado', `select marcar_pagado('OS-X')`]])
+    await falla(`v10: ${rol === 'anon' ? 'la página (anon)' : 'un usuario con sesión (authenticated)'} no puede ${que}`, () => como(rol, () => q(sql)), 'permission denied');
+await ok('v10: la página (anon) sí puede crear pedidos y leer los datos públicos; el disparador no se puede llamar', async () => {
+  const puede = async (rol, f) => (await q(`select has_function_privilege($1, $2, 'execute') v`, [rol, f]))[0].v;
+  for (const rol of ['anon', 'authenticated']) {
+    esperar(await puede(rol, 'public.crear_pedido(uuid, text, jsonb, jsonb, text)') && await puede(rol, 'public.ajustes_publicos()'), rol + ': sin permiso');
+    esperar(!(await puede(rol, 'public.pedido_hermano_al_dia()')) && !(await puede(rol, 'public.promo_2x1_vigente(timestamptz)')), rol + ': con permiso de más');
+  }
+  for (const f of ['public.promo_2x1_vigente(timestamptz)', 'public.pedidos_por_whatsapp_v2(text)', 'public.wa_tablero(integer)', 'public.pago_ver(uuid, boolean)', 'public.crear_pedido(uuid, text, jsonb, jsonb, text)',
+    'public.marcar_pagado(text, text, text)'])
+    esperar(await puede('service_role', f), 'el servidor no puede ' + f);
+});
+
+// --- Tablero ---
+// Los datos y números del tablero de la v9, con la v10: lo mismo de antes y además sus claves nuevas.
+conV10 = true;
+await q(`delete from pedidos where folio like 'OS-V9-%'`);
+await ok('v10: se siembran otra vez los datos del tablero de la v9', sembrarV9);
+await tableroV9('v10 (datos de la v9)');
+await ok('v10: el tablero cuenta un 2x1 como 1 pedido y sus 2 pares; ventas y etapas, solo del principal', async () => {
+  await q('update pedidos set de_prueba = true');
+  await cortesia('TABLERODOSX1', 5);
+  const crea = async (n, p1, p2, codigo = null) => {
+    const id = nuevoId(); return { id, ...(await pide(id, p1, datos10('TAB ' + n, { whatsapp: '55770000' + n + '0', ...(p2 ? par2(p2) : {}) }), codigo)) };
+  };
+  const x1 = await crea(1, 'clasica', 'deportiva'), x2 = await crea(2, 'deportiva', 'deportiva'), x3 = await crea(3, 'clasica', 'clasica'),
+        x4 = await crea(4, 'clasica'), x5 = await crea(5, 'clasica', 'deportiva', 'TABLERODOSX1'), x6 = await crea(6, 'deportiva', 'clasica');
+  await pide(x6.id, 'deportiva', datos10('TAB 6'), 'TABLERODOSX1');      // agregó el código al reintentar: 1 par y su -2 cancelado
+  for (const x of [x1, x4]) await q('update pedidos set pagado = true, pagado_en = now() where id = $1', [x.id]);
+  await q(`update pedidos set estado = 'cancelado' where id = $1`, [x3.id]);
+  const t = await tablero(1);
+  // Por producto, pedidos, pagados y ventas cuentan en el par que se cobra: x1 (Clásica + Deportiva) es venta de la Deportiva.
+  igual(t.pedidos, { nuevos: 6, pagados: 2, ventas_mxn: 3396, ticket_promedio_mxn: 1698, cortesias: 2, cancelados: 1, desde_whatsapp: 0, pedidos_2x1: 3, pares: 7,
+    por_producto: [{ producto: 'clasica', pedidos: 3, pagados: 1, ventas_mxn: 1598, pares: 3 }, { producto: 'deportiva', pedidos: 3, pagados: 1, ventas_mxn: 1798, pares: 4 },
+                   { producto: 'sandalia', pedidos: 0, pagados: 0, ventas_mxn: 0, pares: 0 }, { producto: 'bostoniana', pedidos: 0, pagados: 0, ventas_mxn: 0, pares: 0 }],
+    por_etapa: etapas(1, 4, 0, 0, 0, 0, 0, 0, 1) }, 'pedidos');
+  esperar(t.por_dia.at(-1).pedidos === 6, 'por día: ' + JSON.stringify(t.por_dia.at(-1)));
+  const renglon = (x, producto, total_mxn, pago, etapa, producto2 = null) =>
+    ({ folio: x.folio, fecha: HOY, producto, total_mxn, pago, etapa, producto2, promo: producto2 && '2x1_apertura' });
+  igual(t.ultimos_pedidos, [renglon(x6, 'deportiva', 0, 'cortesia', 'por_entrar_a_diseno'), renglon(x5, 'clasica', 0, 'cortesia', 'por_entrar_a_diseno'),
+    renglon(x4, 'clasica', 1598, 'pagado', 'por_entrar_a_diseno'), renglon(x3, 'clasica', 1598, 'cancelado', 'cancelado', 'clasica'),
+    renglon(x2, 'deportiva', 1798, 'pendiente', 'esperando_pago', 'deportiva'), renglon(x1, 'clasica', 1798, 'pagado', 'por_entrar_a_diseno', 'deportiva')], 'últimos pedidos');
 });
 
 console.log(`\n${pasos} correctas, ${fallos} con fallo`);

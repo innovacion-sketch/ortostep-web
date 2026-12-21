@@ -5,7 +5,7 @@ from html import escape
 from urllib.parse import quote, urlsplit
 
 from .config import Config
-from .proveedores import NOMBRES
+from .proveedores import NOMBRES, PROMOS
 
 CSS = """
 :root{--navy:#2B2D42;--teal:#0E7C7B;--teal-dark:#0A6564;--teal-texto:#0E7C7B;--bg:#F4F9F9;--ink:#23253A;--soft:#4B4E63;--line:#DCE9E9;--card:#fff;--barra:#fff;
@@ -66,8 +66,19 @@ class Pagina:
 
     @staticmethod
     def _datos(v: dict) -> str:
-        return (f'<dl><dt>Folio</dt><dd>{escape(v["folio"])}</dd><dt>Producto</dt><dd>{escape(NOMBRES.get(v["producto"], v["producto"]))}</dd>'
-                f'<dt>Total</dt><dd class="total">{pesos(v["total"])}</dd></dl>')
+        nombre = lambda p: escape(NOMBRES.get(p, str(p or "")))  # noqa: E731
+        promo = escape(PROMOS.get(v.get("promo") or "", PROMOS["2x1_apertura"]))
+        principal = v.get("pedido_principal_folio")
+        filas = f'<dt>Folio</dt><dd>{escape(str(v.get("folio") or ""))}</dd>'
+        if v.get("producto2"):        # 2x1: dos pares, un solo cobro por el más caro
+            filas += f'<dt>Productos</dt><dd>{nombre(v.get("producto"))} + {nombre(v["producto2"])}</dd><dt>Promoción</dt><dd>{promo}</dd>'
+        else:
+            filas += f'<dt>Producto</dt><dd>{nombre(v.get("producto"))}</dd>'
+        if principal:                 # el 2.º par de un 2x1: no tiene total propio
+            filas += f'<dt>Promoción</dt><dd>{promo} (2.º par)</dd><dt>Se paga en</dt><dd>el pedido {escape(str(principal))}</dd>'
+        else:
+            filas += f'<dt>Total</dt><dd class="total">{pesos(v["total"])}</dd>'
+        return f"<dl>{filas}</dl>"
 
     def _botones(self, pedido: str, folio: str) -> str:
         b, aqui = "", f"/pagar/{pedido}"
@@ -85,8 +96,19 @@ class Pagina:
         return self._hoja(titulo, f'{PALOMA if paloma else ""}<h1>{escape(titulo)}</h1><p>{escape(texto)}</p>{self._datos(v) if v else ""}{boton}', refrescar, cada)
 
     # ---------- páginas ----------
+    def segundo_par(self, v: dict) -> str:
+        """El folio …-2 de un 2x1. Nunca lleva botones de pago: ese par se paga en el pedido principal."""
+        folio, principal = str(v.get("folio") or ""), str(v["pedido_principal_folio"])
+        return self._fin("Este es el 2.º par de tu pedido",
+                         f"El folio {folio} es el 2.º par de tu pedido {principal} (2x1 de apertura) y no se paga aparte: "
+                         f"el pago del pedido {principal} cubre los dos pares. Si ya lo pagaste, no tienes que hacer nada más; "
+                         "si no, usa la liga de pago de ese pedido o escríbenos y te la mandamos.",
+                         v, ayuda=f"Hola, tengo una duda sobre el pago de mi pedido {principal} (2x1 de apertura).")
+
     def pedido(self, pedido: str, v: dict, volvio: int = 0, via: str = "", aviso: str = "") -> str:
         s, folio = v["situacion"], v.get("folio", "")
+        if v.get("pedido_principal_folio"):
+            return self.segundo_par(v)
         if s == "pagado":
             return self._fin("Recibimos tu pago", "Gracias. Tu pedido ya está pagado y te escribiremos por WhatsApp en cada etapa.", v, paloma=True)
         if s == "gratis":

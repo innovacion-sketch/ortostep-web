@@ -8,10 +8,14 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from datetime import time as hora
+from zoneinfo import ZoneInfo
 
 from .base import Base, ErrorBase
 
 SIN_DEFINIR = "(sin definir)"
+MEXICO = ZoneInfo("America/Mexico_City")
 
 REGLAS = """\
 Eres el asistente virtual de ORTOSTEP, una marca mexicana de plantillas y calzado con plantilla personalizada, impresos en 3D. Atiendes por WhatsApp a clientes y a personas interesadas.
@@ -19,6 +23,7 @@ Eres el asistente virtual de ORTOSTEP, una marca mexicana de plantillas y calzad
 # De dónde sale lo que dices
 - Contesta solo con lo que está en <datos_del_negocio>, en <preguntas_frecuentes> y en lo que devuelvan tus herramientas.
 - Da los precios, tiempos y condiciones tal como aparecen ahí. No ofrezcas descuentos, promociones, meses sin intereses, apartados ni fechas exactas de entrega.
+- La única promoción de la que puedes hablar es la que venga en <promocion> en este turno: dila tal como viene, sin agregarle condiciones, y solo mientras venga. Si en este turno no viene <promocion>, no hay promociones, aunque antes en la conversación se haya hablado de una.
 - Si la respuesta no está ahí, o el dato dice "(sin definir)", dilo con honestidad y usa pasar_a_persona. No la completes con suposiciones, aunque parezcan obvias.
 
 # Cuándo usar pasar_a_persona
@@ -84,6 +89,9 @@ ETAPAS = {
     "revision": "El equipo está revisando su pedido. No digas por qué ni supongas el motivo: usa pasar_a_persona para que una persona le explique si debe repetir algo.",
 }
 PRODUCTOS = {"clasica": "Plantilla Clásica", "deportiva": "Plantilla Deportiva", "sandalia": "Sandalia", "bostoniana": "Bostoniana"}
+PROMOS = {"2x1_apertura": "2x1 de apertura"}
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+AVISO_DE_FIN = timedelta(days=31)   # cuánto tiempo, después de terminar, se le recuerda al asistente que ya no hay 2x1
 
 
 def mostrar_valor(clave: str, valor: str) -> str:
@@ -96,6 +104,72 @@ def mostrar_valor(clave: str, valor: str) -> str:
 def rellenar(texto: str, ajustes: dict[str, str]) -> str:
     """Cambia {tiempo_envio}, {precio_clasica}… por su valor actual."""
     return re.sub(r"\{([a-z_]+)\}", lambda m: mostrar_valor(m[1], ajustes.get(m[1], "")), texto)
+
+
+# ---------- 2x1 de apertura ----------
+# Se decide en cada turno con el ajuste promo_2x1_hasta (el mismo que usan la base y la página): se apaga sola.
+def fecha_en_texto(d: date) -> str:
+    """2026-12-31 → «31 de diciembre de 2026», sin depender del idioma del servidor."""
+    return f"{d.day} de {MESES[d.month - 1]} de {d.year}"
+
+
+def ultimo_dia_2x1(ajustes: dict[str, str]) -> date | None:
+    """El día de promo_2x1_hasta (AAAA-MM-DD). None si falta, está vacío o no es una fecha real: sin 2x1."""
+    valor = (ajustes.get("promo_2x1_hasta") or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", valor):
+        return None
+    try:
+        return date.fromisoformat(valor)
+    except ValueError:
+        return None
+
+
+def _precio(ajustes: dict[str, str], clave: str) -> int | None:
+    v = (ajustes.get(clave) or "").strip()
+    return int(v) if v.isdigit() and int(v) > 0 else None
+
+
+def _pesos(n: int | None) -> str:
+    return f"${n:,} MXN" if n else SIN_DEFINIR
+
+
+def promocion_2x1(ajustes: dict[str, str], ahora: datetime) -> str | None:
+    """Lo que el asistente debe saber del 2x1 en este momento, o None si no debe hablar de él.
+
+    Vale hasta el último día a las 23:59:59, hora del centro de México (cuenta la hora en que se registra el pedido).
+    Durante el mes siguiente avisa que ya terminó, para que no lo repita por haberlo dicho antes en el chat.
+    """
+    dia = ultimo_dia_2x1(ajustes)
+    if dia is None:
+        return None
+    if ahora.tzinfo is None:   # una hora sin zona se toma como hora del centro de México
+        ahora = ahora.replace(tzinfo=MEXICO)
+    try:
+        fin = datetime.combine(dia + timedelta(days=1), hora(0), tzinfo=MEXICO)
+    except OverflowError:
+        return None
+    hasta = f"{fecha_en_texto(dia)} a las 11:59 de la noche, hora del centro de México"
+    if ahora >= fin:
+        if ahora - fin >= AVISO_DE_FIN:
+            return None
+        return (f"El 2x1 de apertura terminó el {hasta}. Ya no lo ofrezcas, aunque se haya dicho antes en esta conversación: "
+                "los pedidos nuevos llevan 1 par a su precio normal. Los pedidos que se registraron hasta esa fecha lo conservan.")
+    clasica, deportiva = _precio(ajustes, "precio_clasica"), _precio(ajustes, "precio_deportiva")
+    mezcla = max(clasica, deportiva) if clasica and deportiva else None
+    return (f"2x1 de apertura (vale ahora):\n"
+            f"- Para los pedidos que se registren en la página hasta el {hasta}. Cuenta la hora en que el pedido queda "
+            "registrado al enviarlo, no la del pago.\n"
+            "- La misma persona, con un solo escaneo, recibe 2 pares de plantillas y paga un solo precio: el del par más caro.\n"
+            "- Los 2 pares pueden ser iguales o 1 de cada una. Precio del 2x1: "
+            f"2 pares de Plantilla Clásica, {_pesos(clasica)}; 2 pares de Plantilla Deportiva, {_pesos(deportiva)}; "
+            f"1 par de cada una, {_pesos(mezcla)}.\n"
+            "- Solo entran la Plantilla Clásica y la Plantilla Deportiva. La Sandalia y la Bostoniana no entran.\n"
+            "- Con un código de cortesía no hay 2x1: el pedido lleva 1 solo par.\n"
+            "- Los 2 pares son para la misma persona; no sirve para dos personas distintas.\n"
+            "- Se elige en la página al hacer el pedido. Ahí mismo puede pedir 1 solo par si lo prefiere.\n"
+            "- En su pedido, el 2.º par lleva el mismo folio con -2 al final.\n"
+            "Menciónalo cuando pregunte por precios, productos o cómo pedir. Si pregunta algo del 2x1 que no está aquí "
+            "(por ejemplo, si los 2 pares llegan juntos), dilo con honestidad y usa pasar_a_persona.")
 
 
 def claves_desconocidas(texto: str, ajustes: dict[str, str]) -> list[str]:
@@ -130,9 +204,41 @@ def armar_sistema(ajustes: dict[str, str], respuestas: list[dict]) -> str:
             "<preguntas_frecuentes>" + "\n".join(preguntas) + "\n</preguntas_frecuentes>")
 
 
+def _que_decir(etapa: str) -> str:
+    return ETAPAS.get(etapa, "No hay detalle de esta etapa: usa pasar_a_persona.")
+
+
 def describir_pedidos(pedidos: list[dict]) -> list[dict]:
-    return [{"folio": p["folio"], "producto": PRODUCTOS.get(p["producto"], p["producto"]), "fecha_del_pedido": str(p["fecha"]),
-             "etapa": p["etapa"], "que_decir": ETAPAS.get(p["etapa"], "No hay detalle de esta etapa: usa pasar_a_persona.")} for p in pedidos]
+    """Los pedidos como los entiende el asistente. Acepta lo que devuelve pedidos_por_whatsapp (v4) y
+    pedidos_por_whatsapp_v2 (v10, con producto2, promo, gratis y el 2.º par en «segundo»)."""
+    salida = []
+    for p in pedidos:
+        d = {"folio": p["folio"], "producto": PRODUCTOS.get(p["producto"], p["producto"]), "fecha_del_pedido": str(p["fecha"]),
+             "etapa": p["etapa"], "que_decir": _que_decir(p["etapa"])}
+        p2 = p.get("producto2")
+        if p2 and not p.get("gratis"):   # con cortesía es 1 solo par, aunque algo diga otra cosa
+            uno, dos = d["producto"], PRODUCTOS.get(p2, p2)
+            d["producto"] = (f"2 pares ({PROMOS.get(p.get('promo'), '2x1 de apertura')}): "
+                             + (f"los dos de {uno}" if p2 == p["producto"] else f"{uno} y {dos}"))
+            d["pares"] = 2
+            s = p.get("segundo")
+            if isinstance(s, dict) and s.get("folio"):
+                e2 = s.get("etapa") or ""
+                d["segundo"] = {"folio": s["folio"], "producto": PRODUCTOS.get(s.get("producto") or p2, s.get("producto") or p2),
+                                "etapa": e2, "que_decir": _que_decir(e2)}
+                if e2 == p["etapa"]:
+                    d["que_decir"] = "Los 2 pares van en la misma etapa. " + d["que_decir"]
+                elif p["etapa"] in ("enviado", "entregado") and e2 not in ("enviado", "entregado", "cancelado"):
+                    # El -2 sigue solo al principal cuando su diseño ya terminó (schema_v10). Si el 1.er par salió y el
+                    # 2.º no, algo no cuadra o se mandaron por separado: que lo confirme una persona.
+                    d["que_decir"] = (f"1.er par ({uno}, folio {p['folio']}): {d['que_decir']} "
+                                      f"Del 2.º par ({d['segundo']['producto']}, folio {s['folio']}) no tienes el dato al día: "
+                                      "no digas en qué va ni si ya salió; usa pasar_a_persona para que el equipo se lo confirme.")
+                else:
+                    d["que_decir"] = (f"Cada par va por su lado. 1.er par ({uno}, folio {p['folio']}): {d['que_decir']} "
+                                      f"2.º par ({d['segundo']['producto']}, folio {s['folio']}): {d['segundo']['que_decir']}")
+        salida.append(d)
+    return salida
 
 
 @dataclass

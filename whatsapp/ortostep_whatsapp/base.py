@@ -106,4 +106,10 @@ class Base:
         await self.marcar_atendidos(tel)
 
     async def pedidos_de(self, tel: str) -> list[dict]:
+        """Los pedidos del número, con el 2.º par de cada 2x1 (schema_v10). Si falta ese SQL, usa la función de la v4."""
+        try:
+            return await self.rpc("pedidos_por_whatsapp_v2", reintentar=True, p_telefono=tel) or []
+        except ErrorBase as e:
+            if e.estado != 404:
+                raise
         return await self.rpc("pedidos_por_whatsapp", reintentar=True, p_telefono=tel)

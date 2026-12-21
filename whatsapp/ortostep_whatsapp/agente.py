@@ -7,14 +7,12 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import anthropic
 
-from .conocimiento import Saber, describir_pedidos
+from .conocimiento import MEXICO, Saber, describir_pedidos, promocion_2x1
 
 log = logging.getLogger("ortostep.agente")
-MEXICO = ZoneInfo("America/Mexico_City")
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 MAX_VUELTAS = 4
 
@@ -119,14 +117,23 @@ def partir(texto: str, limite: int = 1500) -> list[str]:
     return [p for p in [*partes, texto] if p]
 
 
-def nota_del_momento(saber: Saber, pendiente: str | None) -> str:
-    """Lo que cambia en cada turno va aparte, para no invalidar el caché del texto largo."""
-    t = datetime.now(MEXICO)
+def nota_del_momento(saber: Saber, pendiente: str | None, ahora: datetime | None = None) -> str:
+    """Lo que cambia en cada turno va aparte, para no invalidar el caché del texto largo.
+
+    La promoción va aquí y no en saber.sistema: ese texto se guarda en caché (y, si la base falla, se sigue usando),
+    y la promoción tiene que apagarse justo a su hora. `ahora` sirve para las pruebas; si no viene, es la hora actual.
+    """
+    if ahora is not None and ahora.tzinfo is None:
+        ahora = ahora.replace(tzinfo=MEXICO)
+    t = (ahora or datetime.now(MEXICO)).astimezone(MEXICO)
     nota = f"Ahora es {DIAS[t.weekday()]} {t:%d/%m/%Y}, {t:%H:%M} (hora del centro de México)."
     if pendiente is not None:
         nota += (" Este cliente ya está esperando a una persona del equipo"
                  + (f" por este motivo: {pendiente}." if pendiente else ".")
                  + " Ayúdale con lo que puedas, sin decir que ya lo atendieron. Usa pasar_a_persona solo si pide algo nuevo que no puedas resolver.")
+    promo = promocion_2x1(saber.ajustes, t)
+    if promo:
+        nota += f"\n\n<promocion>\n{promo}\n</promocion>"
     return nota
 
 

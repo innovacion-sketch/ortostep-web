@@ -12,8 +12,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from .ficha import zona_exacta
+from .ficha import promo_2x1, zona_exacta
 
+# NO subir: el sistema de plantillas rechaza cualquier versión distinta de 1 («versión de ficha no admitida»).
+# Lo nuevo (como el bloque «promo») va como campo informativo, que ese sistema ignora.
 VERSION = 1
 HORMAS = {"clasica": "CLASICA", "deportiva": "DEPORTIVA"}
 # Decisión del usuario (2026-11-24): Sandalia y Bostoniana se diseñan como plantilla CLASICA
@@ -42,7 +44,8 @@ def _contorno_desde_talon(contorno: list | None) -> list | None:
 
 def para_diseno(pedido: dict, ficha: dict) -> dict:
     datos = pedido.get("datos") or {}
-    prod = datos.get("producto") or pedido.get("producto")
+    # Manda la columna del servidor (igual que en la ficha): de aquí salen la horma y la densidad.
+    prod = pedido.get("producto") or datos.get("producto")
     talla = (datos.get("medidas") or {}).get("talla_mx")
     try:
         talla_cm = float(talla) if talla not in (None, "", "Otra") else None
@@ -119,8 +122,19 @@ def para_diseno(pedido: dict, ficha: dict) -> dict:
             "justificacion": sugerida.get("justificacion", []),
         },
         "archivos": pedido.get("archivos") or {},
+        # Informativo: el sistema de plantillas no lo lee, pero queda en la ficha original que guarda
+        # (pedido/para_diseno.json y el zip). Lo que ve la diseñadora va en «banderas» y en la justificación.
+        "promo": _promo(pedido),
     }
     return out
+
+
+def _promo(pedido: dict) -> dict | None:
+    """Bloque «promo» de para_diseno.json: None si el pedido no es parte de un 2x1."""
+    p = promo_2x1(pedido)
+    if not p:
+        return None
+    return {k: p[k] for k in ("nombre", "este_par", "pares_en_total", "pares_de_este_folio", "folio_principal", "otro", "mensaje")}
 
 
 def _sin_contorno(d: dict | None) -> dict | None:

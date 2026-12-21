@@ -43,6 +43,24 @@ Los videos se borran de la computadora al terminar cada pedido, porque son datos
 | `requiere_revision` | Tiene banderas: el ortesista debe revisarlo antes de diseñar |
 | `error_ficha` | Falló 5 veces seguidas. El motivo está en los Logs. Para reintentar: `update pedidos set estado = 'nuevo' where folio = 'OS-…';` |
 
+## 2x1 de apertura
+
+`supabase/schema_v10_2x1_apertura.sql` agrega el 2x1: un solo escaneo y **dos pares** (Clásica y/o Deportiva; Sandalia y Bostoniana nunca entran). Cada par es su **propio pedido**, con su propia ficha, su propio caso en el sistema de plantillas y sus propios STL:
+
+- **Folio `X`** (el principal, el que se cobra): bandera `2x1_par_1_de_2`, «… el par 2 (Plantilla …) es el folio X-2. Fabricar 1 par de cada folio.»
+- **Folio `X-2`** (el hermano, el par 2, $0): bandera `2x1_par_2_de_2`, «… del pedido X. Se cobra en el pedido principal.» Usa los mismos videos y medidas que `X`; el producto y la actividad son los de su par.
+- Aunque los dos pares sean iguales, son dos folios: se diseña y se fabrica 1 par de cada uno.
+
+La bandera va **primero** (el sistema de plantillas muestra pocas en la cabecera), no detiene el pedido y se repite al inicio de la justificación. `sin_pago` sigue al final. `reporte.html` lo dice debajo del título y `para_diseno.json` trae el bloque informativo `promo` (el formato sigue en `version: 1`).
+
+- El producto lo decide la **columna** `pedidos.producto` (la que validó el servidor), no `datos.producto`.
+- El worker **no mira la fecha**: la vigencia (hasta el 31 de diciembre de 2026, hora del centro) la decide la base al registrar el pedido. Un reproceso en enero sigue diciendo 2x1.
+- Con código de cortesía (pedido en $0) no hay 2x1, y el worker ignora la promo de un pedido `gratis` aunque la fila dijera otra cosa.
+- **Para reprocesar un 2x1, pon en `nuevo` los dos folios**: `update pedidos set estado = 'nuevo' where folio in ('OS-…', 'OS-…-2');` Cada uno lleva su propia versión.
+- **Fabricación, envío y entrega**: cambia solo el principal (`en_produccion`, `enviado`, `entregado`). El `-2` lo sigue solo si su diseño ya terminó (`stl_listo` o `disenado` en adelante), porque van juntos. Si su diseño no ha terminado, se queda como va. Si mandas los pares por separado, cambia el `-2` a mano: `update pedidos set estado = 'enviado' where folio = 'OS-…-2';`
+- Si cancelas un 2x1 y luego reactivas el principal, su `-2` vuelve solo a `nuevo` y el worker rehace su ficha.
+- Si el worker corre antes de ejecutar la v10, Supabase responde que faltan las columnas: sigue trabajando sin ellas (avisa en los Logs) y vuelve a probar cada 10 minutos.
+
 ## Ajustar las reglas
 
 Copia `ortostep_worker/reglas_default.json` como **`reglas.json`** en esta carpeta y cambia solo lo que quieras: alturas de arco, copa de talón, posteos, posición de la almohadilla, relleno por peso, bloqueos. Casi todos los valores son **puntos de partida de opinión experta**, no umbrales clínicos validados; el ortesista debe calibrarlos.
@@ -121,6 +139,7 @@ Se suben a Supabase Storage en `disenos/{id_pedido}/v1/`. El sistema de diseño 
 - `pies.derecho|izquierdo`: `largo_mm`, `ancho_mm`, `ancho_talon_mm` (estimado), `mtp1_pct`, `mtp5_pct` (posición de la 1.ª y 5.ª cabeza metatarsal como fracción del largo, desde el talón), `contorno_mm` (puntos `[x, y]` en mm; `y` desde el talón, `x` positivo hacia el lado interno), `fuente`, `confianza`.
 - `marcha`: métricas por video (`marcha-lateral`, `marcha`, `sentadilla`) con su calidad y notas.
 - `banderas`: lista `{codigo, mensaje, bloquea}`. `requiere_revision` es verdadero si alguna bloquea.
+- `pedido.promo`: `null`, o en un 2x1 qué par es este folio (`este_par` 1 o 2), el folio principal y el otro folio. En `para_diseno.json` va igual en el bloque `promo`.
 - `diseno_sugerido.por_pie`: parámetros de diseño por pie; `diseno_sugerido.impresion`: material y relleno.
 
 Ejemplo completo: `tests/salida_ejemplo/ficha.json` y `tests/salida_ejemplo/reporte.html`.

@@ -23,7 +23,7 @@
 
   /* Este programa necesita la página con la que se publicó. Si el celular mostró su copia anterior de la página,
      se pide la nueva y se recarga una sola vez; seguir a medias borraría el avance guardado. */
-  if (!$('dolorDibujo')) {
+  if (!$('dolorDibujo') || !$('par2Box')) {
     var yaSeRecargo = true;
     try { yaSeRecargo = sessionStorage.getItem('ortostep-mezcla') === '1'; sessionStorage.setItem('ortostep-mezcla', '1'); } catch (e) { /* sin memoria no se arriesga un ciclo */ }
     if (!yaSeRecargo && window.fetch) fetch(location.pathname, { cache: 'reload' }).then(function () { location.reload(); }, function () { /* sin conexión */ });
@@ -223,13 +223,16 @@
     bostoniana: { name: 'Bostoniana',          price: 2858, img: 'assets/img/producto-bostoniana.webp' }
   };
   // Precios editados en Supabase (assets/js/ajustes.js). Los de arriba son el respaldo si no hay conexión.
+  // De ahí también sale si el 2x1 de apertura sigue vigente (ver «2x1 de apertura» más abajo).
   (window.ORTOSTEP_AJUSTES || Promise.resolve({})).then(function (a) {
+    a = a || {};
     Object.keys(PRODUCTS).forEach(function (k) {
       var v = Number(a['precio_' + k]);
       if (v > 0) PRODUCTS[k].price = v;
     });
-    $('fpPrice').textContent = priceText(S.product);
-    paintTotals();
+    leerPromoServidor(a);
+    pintarPromo(); // nombre y precio de la cabecera, 2.º par, totales y resumen
+    programarFinPromo();
   });
   function priceText(p) { return money(PRODUCTS[p].price) + ' MXN · el par'; }
   function esCalzado(p) { return p === 'sandalia' || p === 'bostoniana'; }
@@ -256,6 +259,181 @@
       b.textContent = PRODUCTS[k].name + ' · Próximamente';
     });
   });
+
+  /* ---------- 2x1 de apertura ----------
+     La misma persona, con un solo escaneo, se lleva 2 pares de Plantilla Clásica y/o Deportiva y paga el más caro.
+     - Quien decide si está vigente es la base: ajustes_publicos() trae promo_2x1 = 'si' | 'no' (con la hora del
+       servidor) y promo_2x1_hasta (último día, AAAA-MM-DD). Si la página no pudo leer los ajustes, usa config.js → promo2x1Hasta.
+     - crear_pedido lo revisa otra vez al registrar: si ya terminó responde PROMO_2X1_TERMINO y no registra nada.
+     - La Sandalia y la Bostoniana nunca entran (la lista es fija). Con código de cortesía es 1 par.
+     - Todo lo de la promo en index.html lleva data-promo y empieza oculto: sin este programa no se ve.
+     - El 2.º par se elige con los radios name="par2" (se guardan con el avance); el que de verdad va en el pedido
+       sale siempre de par2(), nunca del radio solo. */
+  var PROMO = ['clasica', 'deportiva'].filter(sePuedePedir);
+  var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  var promoServidor = null;   // true / false según ajustes_publicos().promo_2x1; null si no se pudieron leer los ajustes
+  var promoFinServidor = NaN; // fin según ajustes_publicos().promo_2x1_hasta (ms, sin incluirlo)
+  var promoFinConfig = Date.parse(C.promo2x1Hasta || ''); // NaN si está vacío: apagada
+  var promoRelojOk = false;   // el servidor dijo 'si' cuando el reloj del celular iba antes del fin: con ese reloj se apaga sola
+  var promoLista = false;     // ya se leyeron (o fallaron) los ajustes
+  var par2Prometido = '';     // el 2.º par que la persona ya vio en su pedido; si lo pierde porque la promo terminó, se le avisa
+  var avisoFinPromo = false, timerPromo = 0;
+  var avisoPendiente = false; // se quitó el 2.º par por el fin y todavía no se le pidió revisar al enviar
+  // 'AAAA-MM-DD' (último día) → fin en ms, sin incluirlo: el día siguiente a las 00:00 del centro de México (UTC-6, sin horario de verano).
+  function finDeFecha(f) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(f == null ? '' : f).trim());
+    if (!m) return NaN;
+    var y = +m[1], mes = +m[2] - 1, d = +m[3], dia = new Date(Date.UTC(y, mes, d));
+    if (dia.getUTCFullYear() !== y || dia.getUTCMonth() !== mes || dia.getUTCDate() !== d) return NaN;
+    return Date.UTC(y, mes, d + 1, 6, 0, 0);
+  }
+  // Fin (ms) → «31 de diciembre»: el último día que vale, en la hora del centro.
+  function fechaFin(fin) {
+    if (!isFinite(fin)) return '';
+    var d = new Date(fin - 1 - 6 * 3600000);
+    return d.getUTCDate() + ' de ' + MESES[d.getUTCMonth()];
+  }
+  function promoFin() { return isFinite(promoFinServidor) ? promoFinServidor : promoFinConfig; }
+  // e = { hay, servidor, fin, relojOk }. Si el servidor dijo que sí, manda él; solo se apaga en vivo con un reloj que iba bien.
+  function vigenteCon(e, ahora) {
+    if (!e.hay || e.servidor === false) return false;
+    if (e.servidor === true) return !(e.relojOk && isFinite(e.fin) && ahora >= e.fin);
+    return isFinite(e.fin) && ahora < e.fin;
+  }
+  function promoVigente() {
+    return vigenteCon({ hay: PROMO.length > 0, servidor: promoServidor, fin: promoFin(), relojOk: promoRelojOk }, Date.now());
+  }
+  function leerPromoServidor(a) {
+    if (a.promo_2x1 === 'si' || a.promo_2x1 === 'no') promoServidor = a.promo_2x1 === 'si';
+    // Llegaron los ajustes pero sin promo_2x1: la base todavía no tiene la v10 y no registraría el 2.º par.
+    else if (Object.keys(a).length) promoServidor = false;
+    promoFinServidor = finDeFecha(a.promo_2x1_hasta);
+    promoRelojOk = promoServidor === true && isFinite(promoFin()) && Date.now() < promoFin();
+    promoLista = true;
+  }
+  // Se apaga sola a la hora exacta aunque la página siga abierta. setTimeout no aguanta más de ~24.8 días:
+  // si falta más, se revisa al cargar, al volver a la pestaña y al enviar.
+  function programarFinPromo() {
+    clearTimeout(timerPromo);
+    var falta = promoFin() - Date.now();
+    if (promoVigente() && falta > 0 && falta < 2147000000) timerPromo = setTimeout(function () { pintarPromo(); }, falta + 1000);
+  }
+  function cortesiaValida() { return !!(S.cupon && S.cupon.valid === true); }
+  function promoAplica() { return promoVigente() && PROMO.indexOf(S.product) >= 0 && !cortesiaValida(); }
+  function par2Marcado() { return checkedVal('par2'); }
+  // Un envío anterior quedó en duda (se perdió la respuesta) y llevaba 2.º par: ese par, si el producto no cambió.
+  var dudosoVisto = null, dudosoPares = null;
+  function par2DelDudoso() {
+    if (S.dudoso !== dudosoVisto) {
+      dudosoVisto = S.dudoso; dudosoPares = null;
+      try {
+        var h = JSON.parse(S.dudoso), sp = h[2] && h[2].segundo_par;
+        if (sp && PROMO.indexOf(sp.producto) >= 0) dudosoPares = { p1: h[0], p2: sp.producto };
+      } catch (e) { /* sin envío en duda */ }
+    }
+    return dudosoPares && dudosoPares.p1 === S.product ? dudosoPares.p2 : '';
+  }
+  // El 2.º par que va en el pedido: '' si la promo no aplica o eligió «Solo quiero 1 par». Si el 2x1 terminó después de
+  // un envío en duda que lo llevaba, se conserva ese 2.º par: el servidor contesta lo que registró entonces, o
+  // PROMO_2X1_TERMINO si aquel envío no llegó (y ahí se quita y se avisa).
+  function par2() {
+    var v = par2Marcado();
+    if (promoAplica() && PROMO.indexOf(v) >= 0) return v;
+    return !promoVigente() && !cortesiaValida() ? par2DelDudoso() : '';
+  }
+  // Con código de cortesía el pedido es de 1 par, pero al enviar va también el 2.º par que tenía elegido: si al registrar
+  // el código ya no sirve (se agotó o venció mientras subían los videos), el servidor hace el 2x1 en lugar de cobrar 1 par
+  // a precio completo. Si el código sí se usa, el servidor no hace el 2x1 (lo anota en segundo_par_descartado).
+  function par2ConCortesia() {
+    var v = par2Marcado();
+    if (!cortesiaValida() || !promoVigente() || PROMO.indexOf(S.product) < 0 || PROMO.indexOf(v) < 0) return '';
+    return v === S.product || !erroresPar2(v).length ? v : ''; // una mezcla sin sus respuestas no se manda
+  }
+  // 0 con cortesía; con 2.º par, el precio del más caro; si no, el del primero.
+  function totalCon(precio1, precio2, gratis) { return gratis ? 0 : Math.max(precio1, precio2 || 0); }
+  function totalPedido(p2) {
+    if (p2 === undefined) p2 = par2();
+    return totalCon(PRODUCTS[S.product].price, p2 ? PRODUCTS[p2].price : 0, cortesiaValida());
+  }
+  // «2 pares de Plantilla Clásica» o «Plantilla Clásica + Plantilla Deportiva» (el primero es el que eligió primero).
+  function nombrePares(p1, p2) { return p2 === p1 ? '2 pares de ' + PRODUCTS[p1].name : PRODUCTS[p1].name + ' + ' + PRODUCTS[p2].name; }
+  function pintarPromo() {
+    var vig = promoVigente(), enPromo = PROMO.indexOf(S.product) >= 0, gratis = cortesiaValida(), avisoNuevo = false;
+    var p1 = PRODUCTS[S.product], fin = fechaFin(promoFin());
+    // Portada, Productos, tarjetas, pregunta frecuente y la nota junto al código
+    qsa('[data-promo]').forEach(function (el) {
+      var k = el.getAttribute('data-promo-producto');
+      el.hidden = !vig || (!!k && PROMO.indexOf(k) < 0);
+    });
+    if (fin) qsa('[data-promo-fin]').forEach(function (el) { el.textContent = fin; });
+    qsa('[data-promo-precio]').forEach(function (el) {
+      var k = el.getAttribute('data-promo-precio');
+      el.textContent = money(k === 'mezcla' ? Math.max(PRODUCTS.clasica.price, PRODUCTS.deportiva.price) : PRODUCTS[k].price);
+    });
+    if (WA) qsa('[data-wa-link]').forEach(function (a) {
+      a.href = waLink('Hola, quiero información de las plantillas personalizadas ORTOSTEP' + (vig ? ' y del 2x1 de apertura.' : '.'));
+    });
+
+    // Bloque del 2.º par, junto al producto. Con cortesía queda deshabilitado sin borrar la elección.
+    var box = $('par2Box'), radios = qsa('input[name="par2"]', flow);
+    box.hidden = !(vig && enPromo);
+    box.classList.toggle('is-off', gratis);
+    radios.forEach(function (r) {
+      if (r.value !== 'no') r.closest('label').hidden = PROMO.indexOf(r.value) < 0;
+      r.disabled = gratis;
+    });
+    var marcado = par2Marcado();
+    if (marcado && marcado !== 'no' && PROMO.indexOf(marcado) < 0) radios.forEach(function (r) { r.checked = false; });
+    if (vig && enPromo && !gratis && !par2Marcado() && !S.sending) { // de entrada, igual al primero: no sube el precio
+      var igual = flow.querySelector('input[name="par2"][value="' + S.product + '"]');
+      if (igual) igual.checked = true;
+    }
+    var p2 = par2(), mix = !!p2 && p2 !== S.product;
+    qsa('[data-par2-total]', box).forEach(function (el) {
+      var k = el.getAttribute('data-par2-total');
+      el.textContent = k === 'no' ? money(p1.price) : PRODUCTS[k] ? '2 pares por ' + money(Math.max(p1.price, PRODUCTS[k].price)) : '';
+    });
+    $('par2Nota').textContent = gratis ? 'Con código de cortesía es 1 par: el 2x1 no se combina. Si quitas el código, vuelves a elegir tu segundo par.'
+      : p2 ? 'Pagas ' + money(totalPedido(p2)) + ' MXN por los 2 pares.' + (fin ? ' Válido en pedidos registrados hasta el ' + fin + '.' : '')
+      : 'Pedido de 1 par por ' + money(p1.price) + ' MXN.';
+
+    // Si la persona ya tenía su 2.º par y la promo terminó (en vivo, al volver o lo dijo el servidor), se quita y se le avisa.
+    // Solo cuenta lo que vio (flujo abierto) o lo de un pedido empezado: la elección automática de quien solo vio la portada no.
+    if (p2) { if (!flow.hidden || (promoLista && hasProgress())) par2Prometido = p2; }
+    else if (par2Prometido && !S.sending) {
+      if (vig) par2Prometido = ''; // lo quitó ella (1 par, cortesía u otro producto)
+      else if (promoLista) {
+        radios.forEach(function (r) { r.checked = false; });
+        par2Prometido = ''; avisoFinPromo = true; avisoNuevo = true;
+        avisoPendiente = true; // al tocar «Enviar» se le pide revisar una vez, aunque el aviso de arriba ya no se vea
+        saveSoon();
+      }
+    }
+    if (vig) avisoFinPromo = avisoPendiente = false;
+    var porDudoso = !vig && !!p2; // solo con un envío en duda que llevaba 2.º par (par2DelDudoso)
+    if (porDudoso) avisoFinPromo = avisoPendiente = false;
+    $('promoFin').hidden = !avisoFinPromo && !porDudoso;
+    if (porDudoso) $('promoFin').textContent = 'El 2x1 de apertura ya terminó. Tu envío anterior llevaba tus 2 pares y no supimos si quedó registrado: al enviar otra vez te confirmamos cómo quedó.';
+    else if (avisoFinPromo) $('promoFin').textContent = 'El 2x1 de apertura ya terminó: tu pedido queda con 1 par (' + p1.name + ') por ' + money(totalPedido('')) + ' MXN.';
+
+    // Cabecera, vista previa del paso 2 y paso 7
+    $('fpName').textContent = p2 ? nombrePares(S.product, p2) : p1.name;
+    $('fpPrice').textContent = p2 ? money(totalPedido(p2)) + ' MXN por los 2 pares · 2x1 de apertura' : priceText(S.product);
+    $('spVerbo').textContent = !p2 ? 'se diseña tu' : mix ? 'se diseñan tus 2 pares:' : 'se diseñan tus';
+    $('spProduct').textContent = !p2 ? p1.name : mix ? p1.name + ' y ' + PRODUCTS[p2].name : nombrePares(S.product, p2);
+    $('h-step7').textContent = mix ? '¿Para qué vas a usar tu ' + p1.name + '?' : p2 ? '¿Para qué las vas a usar?' : '¿Para qué la vas a usar?';
+    $('par2Igual').hidden = !p2 || mix;
+    $('par2Igual').textContent = p2 && !mix ? 'Tus 2 pares de ' + p1.name + ' se diseñan con estas mismas respuestas.' : '';
+    $('par2Actividad').hidden = !mix;
+    if (mix) $('par2Nombre').textContent = PRODUCTS[p2].name;
+    qsa('[data-para]', $('par2Actividad')).forEach(function (el) { el.hidden = el.getAttribute('data-para') !== p2; });
+    syncUso();
+
+    paintTotals();
+    if (S.step === 8) buildSummary();
+    pintarPasos();
+    return avisoNuevo;
+  }
   var STEP_NAMES = ['Tus datos', 'Tu escaneo', 'Tus fotos', 'Tu marcha en video', 'Zonas de presión', 'Datos para tu comodidad', 'Tu actividad y tu calzado', 'Tu objetivo y envío'];
   /* Zonas de presión o incomodidad (en los datos se llaman «dolor»). zona = nombre general con el que trabaja el programa de extracción (worker/…/ficha.py);
      nombre = la parte exacta, la que ven el cliente y la diseñadora. El dibujo y la forma de cada zona
@@ -438,6 +616,7 @@
         fields: f.fields, radios: f.radios, salud: f.salud, consent: f.consent,
         pain: S.pain, dolor: S.dolor, prueba: S.prueba, files: filesParaGuardar(), cupon: S.cupon,
         orderId: S.orderId, uploaded: S.uploaded, dudoso: S.dudoso,
+        par2: par2(), // el 2.º par que ve en su pedido (el radio va en radios); si la promo termina antes de volver, se le avisa
         auto: { largo: $('f-largo').dataset.auto || '', talla: $('f-talla').dataset.auto || '' }
       }));
     } catch (e) { /* almacenamiento no disponible */ }
@@ -458,6 +637,12 @@
     if (!saved || saved.v !== 1) return Promise.resolve(false);
     miGuardado = saved.updated || 0;
     Object.keys(saved.fields || {}).forEach(function (id) { var el = $(id); if (el) el.value = saved.fields[id]; });
+    // 2x1: el 2.º par que tenía. Los avances de antes no lo traen: se quita el que se marcó al cargar y,
+    // al terminar, setProduct lo marca igual al primero (sin cambiar el precio ni pedir nada nuevo en el paso 7).
+    qsa('input[name="par2"]', flow).forEach(function (r) { r.checked = false; });
+    // Solo de un pedido empezado: al cargar la página se guarda también el de quien solo vio la portada.
+    var empezado = (saved.step || 1) > 1 || !!(saved.fields && saved.fields['f-nombre']) || Object.keys(saved.files || {}).length > 0;
+    par2Prometido = empezado && typeof saved.par2 === 'string' ? saved.par2 : '';
     Object.keys(saved.radios || {}).forEach(function (name) {
       var el = flow.querySelector('input[name="' + name + '"][value="' + String(saved.radios[name]).replace(/"/g, '\\"') + '"]');
       if (el) el.checked = true;
@@ -516,18 +701,47 @@
   /* ---------- Abrir / cerrar ---------- */
   function setProduct(p) {
     if (!sePuedePedir(p)) p = primeroQueSePuede(); // un avance guardado o un botón viejo no abren uno que no se vende
+    var antes = S.product, m2 = par2Marcado();
     S.product = p;
-    $('fpName').textContent = PRODUCTS[p].name;
-    $('fpPrice').textContent = priceText(p);
-    $('spProduct').textContent = PRODUCTS[p].name;
+    // 2x1: si tenía dos pares iguales, siguen iguales con el producto nuevo.
+    if (antes !== p && m2 === antes && PROMO.indexOf(p) >= 0) {
+      var igual = flow.querySelector('input[name="par2"][value="' + p + '"]');
+      if (igual) igual.checked = true;
+    } else if (antes !== p && m2 === p && PROMO.indexOf(antes) >= 0 && PROMO.indexOf(p) >= 0 && promoVigente()) {
+      // Tenía 1 de cada uno y el 1.er par pasa a ser el del 2.º: se intercambian (sigue la mezcla), con sus respuestas.
+      // (También con cortesía: la elección se conserva para cuando quite el código.)
+      intercambiarPares(antes, p);
+    }
     $('spImg').src = PRODUCTS[p].img;
     $('colorPicker').hidden = !esCalzado(p);
     $('calzadoField').hidden = esCalzado(p);
     qsa('.prod-switch button', flow).forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-prod') === p ? 'true' : 'false');
     });
-    if (S.step === 8) buildSummary();
+    pintarPromo(); // nombre y precio de la cabecera, 2.º par, vista previa, paso 7, totales y resumen
     saveSoon();
+  }
+  // 2x1 de 1 Clásica y 1 Deportiva: el 1.er par (viejo1) pasa a ser el 2.º y el 2.º (viejo2) el 1.º. Las respuestas del
+  // paso 7 se mueven con su par, para que cada uno se diseñe con lo que se contestó para él. La Clásica como 2.º par
+  // es de trabajo o de diario, y la Deportiva de deporte: lo que no cabe ahí se vuelve a preguntar.
+  function intercambiarPares(viejo1, viejo2) {
+    function fijar(id, v) { var el = $(id); if (el) el.value = v || ''; }
+    function marcar(name, v) { qsa('input[name="' + name + '"]', flow).forEach(function (r) { r.checked = !!v && r.value === v; }); }
+    var uno = { uso: checkedVal('uso'), deporte: val('f-deporte'), frec: val('f-deporte-frec'), horas: val('f-horas-pie'),
+      calzado: val('f-calzado-tipo'), marca: val('f-marca-modelo') };
+    var dos = viejo2 === 'deportiva'
+      ? { uso: 'Deporte', deporte: val('f-deporte-2'), frec: val('f-deporte-frec-2'), horas: '' }
+      : { uso: checkedVal('uso2'), deporte: '', frec: '', horas: val('f-horas-pie-2') };
+    dos.calzado = val('f-calzado-tipo-2'); dos.marca = val('f-marca-modelo-2');
+    marcar('uso', dos.uso); fijar('f-deporte', dos.deporte); fijar('f-deporte-frec', dos.frec); fijar('f-horas-pie', dos.horas);
+    fijar('f-calzado-tipo', dos.calzado); fijar('f-marca-modelo', dos.marca);
+    if (viejo1 === 'deportiva') {
+      fijar('f-deporte-2', uno.uso === 'Deporte' ? uno.deporte : ''); fijar('f-deporte-frec-2', uno.uso === 'Deporte' ? uno.frec : '');
+    } else {
+      marcar('uso2', uno.uso === 'Trabajo' || uno.uso === 'Día a día' ? uno.uso : ''); fijar('f-horas-pie-2', uno.uso === 'Trabajo' ? uno.horas : '');
+    }
+    fijar('f-calzado-tipo-2', uno.calzado); fijar('f-marca-modelo-2', uno.marca);
+    marcar('par2', viejo1);
   }
   function hasProgress() {
     return S.step > 1 || !!val('f-nombre') || Object.keys(FILES).length > 0;
@@ -576,6 +790,9 @@
   $('flowClose').addEventListener('click', function () { closeFlow(); });
   qsa('.prod-switch button', flow).forEach(function (b) {
     b.addEventListener('click', function () { setProduct(b.getAttribute('data-prod')); });
+  });
+  qsa('input[name="par2"]', flow).forEach(function (r) {
+    r.addEventListener('change', function () { pintarPromo(); }); // el guardado lo hace el «change» del flujo
   });
   $('resetFlow').addEventListener('click', function () {
     if (!window.confirm('¿Borrar todo tu avance y empezar de nuevo? Se eliminarán tus respuestas, videos y fotos guardados en este celular.')) return;
@@ -842,8 +1059,8 @@
     if (S.step < 8) goTo(S.step + 1);
   });
   // errs: textos, o { texto, paso } para los que se corrigen en otra sección (llevan un botón para ir).
-  function showAlert(errs) {
-    alertBox.innerHTML = '<strong>Para continuar, completa:</strong><ul>' +
+  function showAlert(errs, titulo) {
+    alertBox.innerHTML = '<strong>' + esc(titulo || 'Para continuar, completa:') + '</strong><ul>' +
       errs.map(function (e) {
         return '<li>' + esc(e.texto || e) + (e.paso ? ' <button type="button" data-goto="' + e.paso + '">Ir a la sección ' + e.paso + '</button>' : '') + '</li>';
       }).join('') + '</ul>';
@@ -925,12 +1142,35 @@
       if (uso === 'Trabajo' && !val('f-horas-pie')) errs.push('Cuántas horas pasas de pie al día');
       if (!esCalzado(S.product) && !val('f-calzado-tipo')) errs.push('El calzado donde las usarás');
       if (!checkedVal('ancho')) errs.push('El ancho de tu pie (puedes elegir «No sé»)');
+      errs = errs.concat(erroresPar2());
     }
+    return errs;
+  }
+  // 2x1 con pares distintos: lo que falta del 2.º par (con dos pares iguales se usan las mismas respuestas).
+  function erroresPar2(p2) {
+    if (p2 === undefined) p2 = par2();
+    var errs = [];
+    if (!p2 || p2 === S.product) return errs;
+    var n = PRODUCTS[p2].name;
+    if (p2 === 'deportiva') {
+      if (!val('f-deporte-2')) errs.push('Qué deporte practicas con tu segundo par (' + n + ')');
+      if (!val('f-deporte-frec-2')) errs.push('Cuántas veces por semana usarás tu segundo par (' + n + ')');
+    } else {
+      var uso2 = checkedVal('uso2');
+      if (!uso2) errs.push('Para qué vas a usar tu segundo par (' + n + ')');
+      if (uso2 === 'Trabajo' && !val('f-horas-pie-2')) errs.push('Cuántas horas pasas de pie al día, para tu segundo par (' + n + ')');
+    }
+    if (!val('f-calzado-tipo-2')) errs.push('El calzado donde usarás tu segundo par (' + n + ')');
     return errs;
   }
   var avisoCodigo = false;
   function validateFinal() {
     var errs = [];
+    // El 2x1 pudo terminar con la página abierta (en vivo, al despertar el celular o aquí mismo). Si se quitó el 2.º par,
+    // se frena una vez para que lo revise: el aviso de arriba no se ve desde el botón de enviar.
+    pintarPromo();
+    if (avisoPendiente) { avisoPendiente = false; errs.push('Revisar tu pedido: el 2x1 de apertura terminó y queda con 1 par por ' + money(totalPedido()) + ' MXN (mira el aviso de arriba). Si estás de acuerdo, toca enviar otra vez.'); }
+    if (promoAplica() && !par2Marcado()) errs.push('Elegir tu segundo par del 2x1 (arriba, junto al producto) o «Solo quiero 1 par»');
     if (esCalzado(S.product) && !checkedVal('upper-color')) errs.push('El color de tu ' + PRODUCTS[S.product].name.toLowerCase() + ' (arriba, junto al producto)');
     if (val('f-objetivo').length < 5) errs.push('Tu objetivo, en tus palabras');
     if (val('f-dir-calle').length < 5) errs.push('Tu calle y número');
@@ -1728,8 +1968,9 @@
     var u = checkedVal('uso');
     $('usoDeporte').classList.toggle('show', u === 'Deporte');
     $('usoTrabajo').classList.toggle('show', u === 'Trabajo');
+    $('usoTrabajo2').classList.toggle('show', checkedVal('uso2') === 'Trabajo'); // 2.º par del 2x1, si es Clásica
   }
-  qsa('input[name="uso"]', flow).forEach(function (r) { r.addEventListener('change', syncUso); });
+  qsa('input[name="uso"], input[name="uso2"]', flow).forEach(function (r) { r.addEventListener('change', syncUso); });
 
   /* ---------- Códigos de promoción ---------- */
   function sbHeaders(extra) {
@@ -1744,7 +1985,7 @@
       method: 'POST', headers: sbHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body)
     }).then(function (r) {
       return r.text().then(function (t) {
-        if (!r.ok) throw new Error('Servidor ' + r.status + ': ' + t.slice(0, 200));
+        if (!r.ok) { var e = new Error('Servidor ' + r.status + ': ' + t.slice(0, 200)); e.cuerpo = t; throw e; }
         return t ? JSON.parse(t) : null;
       });
     });
@@ -1759,18 +2000,25 @@
     else if (c.valid === true) { msg.classList.add('ok'); msg.textContent = 'Código válido: tu pedido es de cortesía y no tienes que pagar nada. Se aplica al enviarlo.'; }
     else if (c.valid === false) { msg.classList.add('err'); msg.textContent = 'Ese código no es válido, ya se usó o venció. Revísalo e inténtalo de nuevo.'; }
     else { msg.classList.add('ok'); msg.textContent = 'Anotamos tu código ' + c.code + '. Lo validamos al confirmar tu pedido por WhatsApp.'; }
-    paintTotals();
+    pintarPromo(); // con cortesía es 1 par: el 2x1 se deshabilita (sin borrar la elección) y cambian los totales
   }
   function paintTotals() {
-    var p = PRODUCTS[S.product], free = S.cupon && S.cupon.valid === true;
-    $('totProd').textContent = p.name;
-    $('totPrecio').textContent = money(p.price);
+    var p = PRODUCTS[S.product], free = cortesiaValida(), p2 = par2();
+    var enPromo = promoVigente() && PROMO.indexOf(S.product) >= 0;
+    // 2x1: se cobra el par más caro y el otro va como «Gratis».
+    var cobra = p, regalo = null;
+    if (p2) { if (PRODUCTS[p2].price > p.price) { cobra = PRODUCTS[p2]; regalo = p; } else regalo = PRODUCTS[p2]; }
+    $('totProd').textContent = cobra.name;
+    $('totPrecio').textContent = money(cobra.price);
+    $('totPar2Row').hidden = !regalo;
+    if (regalo) $('totPar2').textContent = regalo.name + ' · 2x1 de apertura';
     $('totDescRow').hidden = !free;
     $('totDesc').textContent = '−' + money(p.price);
-    $('totTotal').textContent = free ? '$0 MXN' : money(p.price) + ' MXN';
+    $('totTotal').textContent = money(totalPedido(p2)) + ' MXN';
     $('pagoHint').textContent = free
-      ? 'Tu código cubre todo el pedido: no tienes que pagar nada.'
-      : (S.cupon && S.cupon.valid == null ? 'Si tu código es válido, tu pedido sale gratis. ' : '') + (PAGOS
+      ? 'Tu código cubre todo el pedido: no tienes que pagar nada.' + (enPromo ? ' Con código de cortesía es 1 par: el 2x1 no se combina.' : '')
+      : (p2 ? '2x1 de apertura: 2 pares por ' + money(totalPedido(p2)) + ' MXN. ' : '') +
+        (S.cupon && S.cupon.valid == null ? 'Si tu código es válido, tu pedido sale gratis' + (enPromo ? ' (con código es 1 par: el 2x1 no se combina)' : '') + '. ' : '') + (PAGOS
           ? 'Al enviar tu pedido puedes pagar en línea o por transferencia.'
           : 'Al enviar tu pedido, avísanos por WhatsApp con tu folio y te mandamos las opciones de pago.');
   }
@@ -1783,6 +2031,18 @@
     var code = codigoEscrito();
     var btn = this;
     if (!code) { S.cupon = null; paintCupon(); return; }
+    // «2x1» no es un código: la promo se aplica sola. No se pregunta al servidor (diría «no es válido»).
+    // Solo el texto completo: un código de cortesía que empiece con 2X1 (por ejemplo 2X1AMIGOS) sí se revisa.
+    if (/^(PROMO)?2X1(DE)?(APERTURA)?$/.test(code) || /^\s*2\s*×\s*1\s*$/.test(val('f-cupon'))) {
+      $('f-cupon').value = ''; S.cupon = null; paintCupon(); save();
+      var aviso = $('cuponMsg'), vig = promoVigente();
+      aviso.className = 'cupon-msg' + (vig ? ' ok' : '');
+      aviso.textContent = !vig ? 'El 2x1 de apertura ya terminó.'
+        : PROMO.indexOf(S.product) >= 0 ? 'El 2x1 de apertura se aplica solo, sin código: tu segundo par lo eliges arriba, junto al producto.'
+        : 'El 2x1 de apertura se aplica solo, sin código, en Plantilla Clásica y Plantilla Deportiva.';
+      if (avisoCodigo) { avisoCodigo = false; hideAlert(); }
+      return;
+    }
     if (!ONLINE) { S.cupon = { code: code, valid: null }; paintCupon(); save(); return; }
     btn.disabled = true; btn.textContent = 'Revisando…';
     rpc('validar_cupon', { p_codigo: code }).then(function (ok) {
@@ -1826,9 +2086,17 @@
     if (S.prueba === 'completa') return 'completa, ' + countAccepted(PRUEBA_KEYS.completa) + ' de 2 videos';
     return 'falta elegir';
   }
+  // Uso y calzado en una línea, para el resumen y el texto del modo WhatsApp.
+  function textoActividad(a) {
+    return 'Uso: ' + (a.uso || '—') + (a.deporte ? ' · ' + a.deporte + (a.frecuencia ? ', ' + a.frecuencia.toLowerCase() : '') : '') +
+      (a.horas_de_pie ? ' · ' + a.horas_de_pie.toLowerCase() + ' de pie' : '') + (a.calzado ? ' · Calzado ' + a.calzado.toLowerCase() : '') +
+      (a.marca_modelo ? ' · Usa ' + a.marca_modelo : '');
+  }
   function buildSummary() {
-    var it = [], p = PRODUCTS[S.product];
-    it.push(li(true, '<strong>' + esc(p.name) + '</strong> · ' + esc(priceText(S.product))));
+    var it = [], p = PRODUCTS[S.product], p2 = par2();
+    it.push(li(true, !p2 ? '<strong>' + esc(p.name) + '</strong> · ' + esc(priceText(S.product))
+      : (p2 === S.product ? '<strong>' + esc(nombrePares(S.product, p2)) + '</strong> (2x1 de apertura)'
+        : '<strong>2 pares (2x1 de apertura): ' + esc(nombrePares(S.product, p2)) + '</strong>') + ' · pagas ' + esc(money(totalPedido(p2))) + ' MXN'));
     if (esCalzado(S.product)) { var col = checkedVal('upper-color'); it.push(li(!!col, 'Color: ' + esc(col || 'sin elegir (elígelo arriba)'))); }
     it.push(li(validate(1).length === 0, 'Datos: ' + esc(val('f-nombre') || '—') + (val('f-edad') ? ', ' + esc(val('f-edad')) + ' años' : '') + (val('f-peso') ? ' · ' + esc(val('f-peso')) + ' kg' : '') + (val('f-estatura') ? ' · ' + esc(val('f-estatura')) + ' cm' : ''), 1));
     it.push(li(validate(2).length === 0, 'Pies: ' + esc(textoMedidas()) + ' · ' + countAccepted(['scan-derecho', 'scan-izquierdo']) + ' de 2 videos · Talla ' + esc(val('f-talla') || '—') + ' · Arco: ' + esc(checkedVal('arco') || '—'), 2));
@@ -1838,8 +2106,9 @@
     it.push(li(validate(5).length === 0, 'Zonas de presión: ' + esc(S.dolor === 'no' ? 'sin incomodidad' : (pz || 'sin zonas marcadas')), 5));
     var salud = gatherHealth();
     it.push(li(validate(6).length === 0, 'Datos para tu comodidad: ' + esc(salud.length ? saludTexto(salud) : 'sin responder'), 6));
-    var uso = checkedVal('uso');
-    it.push(li(validate(7).length === 0, 'Uso: ' + esc(uso || '—') + (!esCalzado(S.product) && val('f-calzado-tipo') ? ' · Calzado ' + esc(val('f-calzado-tipo').toLowerCase()) : '') + (checkedVal('ancho') ? ' · Ancho ' + esc(checkedVal('ancho').toLowerCase()) : ''), 7));
+    var uso = checkedVal('uso'), e7 = validate(7).length, e2 = erroresPar2().length;
+    it.push(li(e7 === e2, 'Uso: ' + esc(uso || '—') + (!esCalzado(S.product) && val('f-calzado-tipo') ? ' · Calzado ' + esc(val('f-calzado-tipo').toLowerCase()) : '') + (checkedVal('ancho') ? ' · Ancho ' + esc(checkedVal('ancho').toLowerCase()) : '') + (p2 === S.product ? ' (para tus 2 pares)' : ''), 7));
+    if (p2 && p2 !== S.product) it.push(li(e2 === 0, 'Tu segundo par (' + esc(PRODUCTS[p2].name) + '): ' + esc(textoActividad(actividadPar2(p2))), 7));
     $('resumenExpediente').innerHTML = it.join('');
     paintTotals();
     $('btnEnviarText').textContent = ONLINE ? 'Enviar mis datos y confirmar pedido' : 'Continuar para enviar por WhatsApp';
@@ -1852,9 +2121,32 @@
   });
 
   /* ---------- Datos del pedido ---------- */
-  function buildDatos() {
+  // Lo que lee el worker en datos.actividad (worker/…/ficha.py): es la del 1.er par.
+  function actividadPar1() {
     var uso = checkedVal('uso');
     return {
+      uso: uso, deporte: uso === 'Deporte' ? val('f-deporte') : null, frecuencia: uso === 'Deporte' ? val('f-deporte-frec') : null,
+      horas_de_pie: uso === 'Trabajo' ? val('f-horas-pie') : null,
+      calzado: esCalzado(S.product) ? null : val('f-calzado-tipo'), ancho: checkedVal('ancho'), marca_modelo: val('f-marca-modelo')
+    };
+  }
+  // 2.º par del 2x1: con dos pares iguales, las mismas respuestas; si es distinto, las preguntas extra del paso 7 (el ancho es el mismo pie).
+  function actividadPar2(p2) {
+    var a = actividadPar1();
+    if (p2 === S.product) return a;
+    if (p2 === 'deportiva') {
+      return { uso: 'Deporte', deporte: val('f-deporte-2'), frecuencia: val('f-deporte-frec-2'), horas_de_pie: null,
+        calzado: val('f-calzado-tipo-2'), ancho: a.ancho, marca_modelo: val('f-marca-modelo-2') };
+    }
+    var uso2 = checkedVal('uso2');
+    return { uso: uso2, deporte: null, frecuencia: null, horas_de_pie: uso2 === 'Trabajo' ? val('f-horas-pie-2') : null,
+      calzado: val('f-calzado-tipo-2'), ancho: a.ancho, marca_modelo: val('f-marca-modelo-2') };
+  }
+  // p2: el 2.º par que se manda (por omisión, el de ahora). Al enviar se fija al tocar «Enviar»: si la promo
+  // termina mientras suben los videos, decide el servidor (responde PROMO_2X1_TERMINO).
+  function buildDatos(p2) {
+    if (p2 === undefined) p2 = par2();
+    var d = {
       producto: S.product, producto_nombre: PRODUCTS[S.product].name, precio_lista: PRODUCTS[S.product].price,
       color: esCalzado(S.product) ? checkedVal('upper-color') : null,
       nombre: val('f-nombre'), edad: +val('f-edad'), sexo: val('f-sexo'), peso_kg: +val('f-peso'), estatura_cm: +val('f-estatura'),
@@ -1873,11 +2165,7 @@
         var d = S.pain[k]; return { zona: ZONES[k].zona, detalle: nombreDe(k), pie: piesDe(k), desde: d.desde, intensidad: d.nivel, cuando: d.cuando };
       }),
       salud: gatherHealth(), salud_nota: val('f-salud-otro'),
-      actividad: {
-        uso: uso, deporte: uso === 'Deporte' ? val('f-deporte') : null, frecuencia: uso === 'Deporte' ? val('f-deporte-frec') : null,
-        horas_de_pie: uso === 'Trabajo' ? val('f-horas-pie') : null,
-        calzado: esCalzado(S.product) ? null : val('f-calzado-tipo'), ancho: checkedVal('ancho'), marca_modelo: val('f-marca-modelo')
-      },
+      actividad: actividadPar1(),
       objetivo: val('f-objetivo'),
       entrega: { calle: val('f-dir-calle'), colonia: val('f-dir-colonia'), cp: val('f-dir-cp'), ciudad: val('f-dir-ciudad'), estado: val('f-dir-estado'), referencias: val('f-dir-ref') },
       cupon: S.cupon ? S.cupon.code : null,
@@ -1887,11 +2175,17 @@
       consentimiento: { aceptado: true, fecha: new Date().toISOString() },
       navegador: navigator.userAgent
     };
+    // Contrato con crear_pedido (schema_v10_2x1_apertura.sql): solo va si aplica el 2x1. El servidor revisa la
+    // vigencia y la cortesía, cobra el más caro y crea el pedido del 2.º par con su propio folio.
+    if (p2) d.segundo_par = { producto: p2, producto_nombre: PRODUCTS[p2].name, actividad: actividadPar2(p2) };
+    return d;
   }
   function buildText() {
-    var d = buildDatos(), L = [];
+    var d = buildDatos(), L = [], dos = d.segundo_par;
     L.push('PEDIDO ORTOSTEP');
-    L.push('Producto: ' + d.producto_nombre + ' (' + money(d.precio_lista) + ' MXN)' + (d.color ? ' · Color: ' + d.color : ''));
+    if (dos) L.push('Producto: 2 pares, 2x1 de apertura · 1.er par: ' + d.producto_nombre + ' · 2.º par: ' + dos.producto_nombre);
+    else L.push('Producto: ' + d.producto_nombre + ' (' + money(d.precio_lista) + ' MXN)' + (d.color ? ' · Color: ' + d.color : ''));
+    L.push('Total: ' + money(totalPedido(dos ? dos.producto : '')) + ' MXN' + (dos ? ' por los 2 pares (el precio del más caro)' : '') + (d.cupon ? ' (si mi código es válido: $0, 1 par)' : ''));
     if (d.cupon) L.push('Código de promoción: ' + d.cupon);
     L.push('');
     L.push('DATOS');
@@ -1919,6 +2213,12 @@
     var a = d.actividad;
     L.push('Uso: ' + a.uso + (a.deporte ? ' · ' + a.deporte + (a.frecuencia ? ', ' + a.frecuencia : '') : '') + (a.horas_de_pie ? ' · ' + a.horas_de_pie + ' de pie' : ''));
     L.push((a.calzado ? 'Calzado: ' + a.calzado + ' · ' : '') + 'Ancho: ' + a.ancho + (a.marca_modelo ? ' · Usa: ' + a.marca_modelo : ''));
+    if (dos && dos.producto === d.producto) L.push('2.º par (' + dos.producto_nombre + '): igual al primero, con las mismas respuestas.');
+    else if (dos) {
+      var a2 = dos.actividad;
+      L.push('2.º par (' + dos.producto_nombre + '): uso ' + a2.uso + (a2.deporte ? ' · ' + a2.deporte + (a2.frecuencia ? ', ' + a2.frecuencia : '') : '') + (a2.horas_de_pie ? ' · ' + a2.horas_de_pie + ' de pie' : '') +
+        ' · Calzado: ' + a2.calzado + (a2.marca_modelo ? ' · Usa: ' + a2.marca_modelo : ''));
+    }
     L.push('');
     L.push('OBJETIVO');
     L.push(d.objetivo);
@@ -1991,6 +2291,11 @@
     if (S.sending) return;
     if (!S.orderId) S.orderId = uuid();
     save();
+    // 2.º par del 2x1 que se manda. Si la promo terminó en el celular durante un intento anterior, se manda el que
+    // ya tenía (o el del envío en duda) y decide el servidor: si de verdad terminó, contesta PROMO_2X1_TERMINO sin
+    // registrar nada. Con cortesía también va el que tenía elegido (ver par2ConCortesia).
+    var p2Envio = par2() || (!promoVigente() ? par2DelDudoso() : '') || par2ConCortesia() ||
+      (!promoVigente() && !cortesiaValida() && PROMO.indexOf(par2Prometido) >= 0 ? par2Prometido : '');
     S.sending = true;
     $('flowClose').style.visibility = 'hidden'; // a medio envío no se sale
     window.addEventListener('beforeunload', avisarSalida);
@@ -2021,7 +2326,7 @@
     });
     chain.then(function () {
       $('sendStatus').textContent = 'Registrando tu pedido…';
-      var subidos = {}, datos = buildDatos();
+      var subidos = {}, datos = buildDatos(p2Envio);
       keys.forEach(function (k) {
         if (!S.uploaded[k]) throw new Error('Falta subir: ' + RULES[k].label.toLowerCase());
         subidos[k] = S.uploaded[k];
@@ -2038,21 +2343,32 @@
       $('flowClose').style.visibility = '';
       window.removeEventListener('beforeunload', avisarSalida);
       $('sendBar').style.width = '100%';
-      var gratis = r && r.gratis, liga = PAGOS && !gratis ? PAGOS + '/pagar/' + S.orderId : '';
+      r = r || {};
+      var gratis = !!r.gratis, liga = PAGOS && !gratis ? PAGOS + '/pagar/' + S.orderId : '';
+      // Lo que cuenta es lo que registró el servidor (un reintento devuelve lo del primer envío), no lo de la página.
+      var pares = r.pares === 2 ? 2 : 1, folio = r.folio || S.orderId.slice(0, 8).toUpperCase(), folio2 = pares === 2 && r.folio2 ? String(r.folio2) : '';
+      var losPares = pares !== 2 ? '' : p2Envio ? nombrePares(S.product, p2Envio) : PRODUCTS[S.product].name + ' y tu segundo par';
       $('donePagar').hidden = !liga;
       if (liga) $('donePagar').href = liga;
-      $('doneFolio').textContent = (r && r.folio) || S.orderId.slice(0, 8).toUpperCase();
-      $('doneProducto').textContent = PRODUCTS[S.product].name + (esCalzado(S.product) ? ' · ' + checkedVal('upper-color') : '');
-      $('doneTotal').textContent = gratis ? '$0 MXN' + (S.cupon ? ' (código ' + S.cupon.code + ')' : '') : money(r && r.total != null ? r.total : PRODUCTS[S.product].price) + ' MXN';
+      $('doneFolio').textContent = folio;
+      $('doneFolio2').textContent = folio2;
+      $('doneFolio2').hidden = $('doneFolio2T').hidden = !folio2;
+      $('doneProducto').textContent = pares === 2 ? losPares + ' (2x1 de apertura)'
+        : PRODUCTS[S.product].name + (esCalzado(S.product) ? ' · ' + checkedVal('upper-color') : '');
+      $('doneTotal').textContent = gratis ? '$0 MXN' + (S.cupon ? ' (código ' + S.cupon.code + ')' : '')
+        : money(r.total != null ? r.total : totalCon(PRODUCTS[S.product].price, pares === 2 && p2Envio ? PRODUCTS[p2Envio].price : 0, false)) + ' MXN' + (pares === 2 ? ' por los 2 pares' : '');
       $('doneLead').textContent = gratis
         ? 'Ya quedó registrado y tu código cubre el total, así que tu plantilla ya pasa a diseño. Te escribiremos por WhatsApp en cada etapa.'
-        : 'Ya quedó registrado. ' + (liga
-          ? 'Puedes pagarlo ahora o después: tu plantilla entra a producción en cuanto confirmemos tu pago. Si nos avisas por WhatsApp, tu liga de pago queda guardada en el chat.'
-          : 'Toca el botón para avisarnos por WhatsApp y te mandamos las opciones de pago: tu plantilla entra a producción en cuanto confirmemos tu pago.');
-      if (S.cupon && S.cupon.valid && !gratis) $('doneLead').textContent += ' No pudimos aplicar tu código, así que se registró con el precio normal; si crees que es un error, escríbenos antes de pagar.';
+        : 'Ya quedó registrado' + (pares === 2 ? ', con tus 2 pares del 2x1 de apertura' : '') + '. ' + (liga
+          ? 'Puedes pagarlo ahora o después: ' + (pares === 2 ? 'tus plantillas entran' : 'tu plantilla entra') + ' a producción en cuanto confirmemos tu pago. Si nos avisas por WhatsApp, tu liga de pago queda guardada en el chat.'
+          : 'Toca el botón para avisarnos por WhatsApp y te mandamos las opciones de pago: ' + (pares === 2 ? 'tus plantillas entran' : 'tu plantilla entra') + ' a producción en cuanto confirmemos tu pago.');
+      if (S.cupon && S.cupon.valid && !gratis) $('doneLead').textContent += ' No pudimos aplicar tu código, así que se registró con el precio normal' +
+        (pares === 2 ? ' del 2x1 de apertura (2 pares)' : ' (1 par)') + '; si crees que es un error, escríbenos antes de pagar.';
+      else if (p2Envio && pares !== 2 && !gratis) $('doneLead').textContent += ' Tu pedido quedó registrado con 1 par. Si elegiste el 2x1 de apertura, escríbenos por WhatsApp antes de pagar para revisarlo.';
       if (S.dudoso && S.dudoso !== huella) $('doneLead').textContent += ' Como el primer intento de envío falló y después cambiaste algo, confírmanos tus cambios por WhatsApp.';
       var wa = $('doneWa');
-      if (WA) wa.href = waLink('Hola, acabo de enviar mi pedido ORTOSTEP. Folio ' + $('doneFolio').textContent + ', a nombre de ' + val('f-nombre') + '.' + (liga ? ' Mi liga de pago: ' + liga : ''));
+      if (WA) wa.href = waLink('Hola, acabo de enviar mi pedido ORTOSTEP. Folio ' + folio + ', a nombre de ' + val('f-nombre') + '.' +
+        (pares === 2 ? ' Es un 2x1 de apertura: ' + losPares + (folio2 ? ' (el 2.º par tiene el folio ' + folio2 + ')' : '') + '.' : '') + (liga ? ' Mi liga de pago: ' + liga : ''));
       else wa.style.display = 'none';
       showPanel('flowDone');
       S.done = true;
@@ -2062,6 +2378,22 @@
       S.sending = false;
       $('flowClose').style.visibility = '';
       window.removeEventListener('beforeunload', avisarSalida);
+      // El servidor dice que el 2x1 ya terminó y no registró nada: se quita el 2.º par y se pide enviar otra vez
+      // (mismo número de pedido; los archivos ya subidos no se vuelven a subir).
+      if (/PROMO_2X1_TERMINO/.test(String(err && err.message) + ' ' + String(err && err.cuerpo || ''))) {
+        promoServidor = false; promoLista = true; clearTimeout(timerPromo);
+        if (p2Envio) par2Prometido = p2Envio;
+        S.dudoso = ''; // el servidor no tenía nada con este número: un envío anterior en duda no llegó
+        // Si iba con código y el servidor llegó al 2x1, es que el código ya no servía (ver par2ConCortesia).
+        if (cortesiaValida()) { S.cupon = { code: S.cupon.code, valid: false }; paintCupon(); } else pintarPromo();
+        save();
+        avisoPendiente = false; // el aviso de abajo ya se lo pide
+        showPanel(null);
+        goTo(8);
+        showAlert(['El 2x1 de apertura terminó antes de que se registrara tu pedido, así que queda con 1 par (' + PRODUCTS[S.product].name + ') por ' + money(totalPedido()) +
+          ' MXN. Si estás de acuerdo, toca «' + $('btnEnviarText').textContent + '» otra vez: tus videos y fotos ya están subidos.'], 'Tu pedido todavía no se registra');
+        return;
+      }
       if (registrando && !S.dudoso) { S.dudoso = huella; save(); }
       $('sendTitle').textContent = 'No se pudo completar el envío';
       $('sendStatus').textContent = 'Lo que ya se subió queda guardado; al reintentar seguimos desde ahí. (' + err.message + ')';
@@ -2075,7 +2407,8 @@
     var text = buildText();
     var wa = $('manualWa');
     if (WA) wa.href = waLink(text); else wa.style.display = 'none';
-    var subject = 'Pedido ORTOSTEP — ' + val('f-nombre') + ' — ' + PRODUCTS[S.product].name;
+    var p2 = par2();
+    var subject = 'Pedido ORTOSTEP — ' + val('f-nombre') + ' — ' + (p2 ? nombrePares(S.product, p2) + ' (2x1)' : PRODUCTS[S.product].name);
     var body = text.length > 6000 ? text.slice(0, 6000) + '\n…' : text;
     $('manualMail').href = 'mailto:' + EMAIL + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body + '\n\n(Adjunto mis videos y mis 9 fotos.)');
     var share = $('scanShare'); share.innerHTML = '';
@@ -2121,8 +2454,8 @@
       btn.disabled = false; $('btnEnviarText').textContent = rotulo;
       if (flow.hidden || S.step !== 8 || codigoEscrito() !== code) return; // se movió mientras se revisaba
       if (sirve) { submitOnline(); return; }
-      S.cupon = { code: code, valid: false }; paintCupon(); save();
-      showAlert(['Revisar tu código: ya se usó o venció. Escribe otro, o toca enviar de nuevo para seguir con el precio normal (' + money(PRODUCTS[S.product].price) + ' MXN)']);
+      S.cupon = { code: code, valid: false }; paintCupon(); save(); // sin código vuelve a aplicar el 2x1, si está vigente
+      showAlert(['Revisar tu código: ya se usó o venció. Escribe otro, o toca enviar de nuevo para seguir con el precio normal (' + money(totalPedido()) + ' MXN' + (par2() ? ' por los 2 pares del 2x1 de apertura' : '') + ')']);
     });
   });
   // Pedido enviado: se cierra y se reinicia la página para un pedido nuevo.
@@ -2178,6 +2511,9 @@
 
   /* ---------- Inicio ---------- */
   setProduct('clasica');
+  programarFinPromo(); // con la fecha de config.js; al llegar los ajustes se programa otra vez con la de la base
+  // Al volver a la pestaña (el celular pudo dormir el aviso en vivo) se revisa si el 2x1 sigue vigente.
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && !S.done) pintarPromo(); });
   restore().then(function (had) {
     setProduct(S.product);
     if (had) paintTotals();

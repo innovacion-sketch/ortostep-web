@@ -85,7 +85,7 @@ def test_ficha_y_reporte():
     assert "notas" not in e                                   # lo autodeclarado nunca va a notas
     assert e["producto"]["horma_para_diseno"] == "DEPORTIVA" and e["sucursal"] == "ORTOSTEP"
     assert e["politica_autodeclarado"] == "solo_informativo"
-    ps = copy.deepcopy(p); ps["datos"]["producto"] = "sandalia"
+    ps = copy.deepcopy(p); ps["producto"] = ps["datos"]["producto"] = "sandalia"     # manda la columna; la página manda los dos iguales
     es = exportacion.para_diseno(ps, ficha.construir_ficha(ps))
     assert es["producto"]["tipo"] == "SANDALIA" and es["producto"]["horma_para_diseno"] == "CLASICA" and es["producto"]["soportado_por_sistema_de_diseno"]
     # Dolor: la diseñadora lee la parte exacta y el pie; los pedidos de antes siguen igual.
@@ -121,6 +121,7 @@ def test_respuestas_de_comodidad():
     """La página ya no ofrece diagnósticos: las respuestas nuevas dan el mismo diseño que las de antes."""
     import copy
     base = pedido_ejemplo(); base["datos"].update(dolor="sin dolor", salud=[], producto="clasica"); base["datos"]["medidas"]["arco"] = "Medio"
+    base["producto"] = "clasica"                      # la columna manda sobre datos.producto
 
     def con(*salud, dolor="sin dolor"):
         p = copy.deepcopy(base); p["datos"].update(salud=list(salud), dolor=dolor)
@@ -297,6 +298,218 @@ def test_videos_validados_en_servidor():
     # Aunque en la base sigan las reglas viejas que bloquean todo lo que empiece con "video".
     reglas = ficha.cargar_reglas(); reglas["banderas_que_bloquean"] = ["sin_talla", "video"]
     assert not ficha.construir_ficha(p2, m, reglas)["requiere_revision"]
+
+
+# ---------------- 2x1 de apertura (supabase/schema_v10_2x1_apertura.sql) ----------------
+# Ninguna prueba depende de la fecha real: el worker nunca mira la fecha; la vigencia la decide la base.
+FOLIO_2X1 = "OS-261220-ABCDE"
+
+
+def pedidos_2x1(p1="deportiva", p2="clasica"):
+    """Un 2x1 como lo deja crear_pedido: el principal (se cobra) y el hermano (par 2, $0, folio X-2)."""
+    import copy
+    principal = pedido_ejemplo()
+    principal.update(id="11111111-1111-4111-8111-111111111111", folio=FOLIO_2X1, producto=p1, producto2=p2,
+                     promo="2x1_apertura", pedido_principal=None, gratis=False, pagado=False)
+    principal["datos"]["producto"] = p1
+    hermano = copy.deepcopy(principal)
+    hermano.update(id="22222222-2222-4222-8222-222222222222", folio=FOLIO_2X1 + "-2", producto=p2, producto2=None,
+                   pedido_principal=principal["id"])
+    hermano["datos"].update(producto=p2, producto_nombre=ficha.PRODUCTOS_2X1[p2], par=2,
+                            pedido_principal_folio=FOLIO_2X1, promo="2x1_apertura")
+    return principal, hermano
+
+
+def sin_promo(p):
+    """El mismo pedido sin las columnas del 2x1 (como los pedidos de antes de la v10)."""
+    return {k: v for k, v in p.items() if k not in ("promo", "producto2", "pedido_principal")}
+
+
+def misma_ficha(a, b):
+    return (a["banderas"] == b["banderas"] and a["diseno_sugerido"] == b["diseno_sugerido"]
+            and a["requiere_revision"] == b["requiere_revision"] and a["pedido"]["promo"] is None and b["pedido"]["promo"] is None)
+
+
+def test_2x1_principal_y_hermano():
+    from ortostep_worker import exportacion
+    principal, hermano = pedidos_2x1("deportiva", "clasica")
+    # Hasta los datos copiados al hermano digan otra cosa: manda la columna que escribió el servidor.
+    hermano["datos"]["producto"] = "deportiva"
+    fp, fh = ficha.construir_ficha(principal), ficha.construir_ficha(hermano)
+
+    b = fp["banderas"][0]
+    assert b["codigo"] == "2x1_par_1_de_2" and b["bloquea"] is False, fp["banderas"]
+    assert b["mensaje"] == ("2x1 de apertura: este folio es el par 1 de 2 (Plantilla Deportiva). El par 2 (Plantilla Clásica) "
+                            f"es el folio {FOLIO_2X1}-2. Fabricar 1 par de cada folio."), b
+    assert fp["diseno_sugerido"]["justificacion"][0] == b["mensaje"]
+    assert fp["pedido"]["promo"]["este_par"] == 1 and fp["pedido"]["promo"]["otro"] == {"folio": FOLIO_2X1 + "-2", "producto": "clasica"}
+    assert fp["requiere_revision"] == ficha.construir_ficha(sin_promo(principal))["requiere_revision"]
+    assert fp["banderas"][1:] == ficha.construir_ficha(sin_promo(principal))["banderas"]     # las de siempre, después
+
+    b = fh["banderas"][0]
+    assert b["codigo"] == "2x1_par_2_de_2" and b["bloquea"] is False, fh["banderas"]
+    assert b["mensaje"] == (f"2x1 de apertura: este folio es el par 2 de 2 (Plantilla Clásica) del pedido {FOLIO_2X1}. "
+                            "Se cobra en el pedido principal."), b
+    assert fh["diseno_sugerido"]["justificacion"][0] == b["mensaje"] and fh["pedido"]["promo"]["este_par"] == 2
+    assert fh["pedido"]["producto"] == "clasica"
+
+    # Horma, densidad y diseño salen de la columna de cada folio.
+    ep, eh = exportacion.para_diseno(principal, fp), exportacion.para_diseno(hermano, fh)
+    assert ep["version"] == eh["version"] == 1                       # el sistema de plantillas solo admite la 1
+    assert ep["producto"]["horma_para_diseno"] == "DEPORTIVA" and eh["producto"]["horma_para_diseno"] == "CLASICA"
+    assert ep["sugerencias_ortostep"]["densidad_sugerida"]["valor"] == "DEPORTIVA"
+    assert eh["sugerencias_ortostep"]["densidad_sugerida"]["valor"] == "INTERMEDIA"
+    dp, dh = fp["diseno_sugerido"]["por_pie"]["derecho"], fh["diseno_sugerido"]["por_pie"]["derecho"]
+    assert (dp["espesor_base_mm"], dh["espesor_base_mm"]) == (3.0, 2.5)
+    assert fp["diseno_sugerido"]["impresion"]["relleno_pct"] == fh["diseno_sugerido"]["impresion"]["relleno_pct"] + 5
+    assert ep["banderas"][0]["codigo"] == "2x1_par_1_de_2" and ep["sugerencias_ortostep"]["justificacion"][0].startswith("2x1 de apertura")
+    assert ep["promo"]["este_par"] == 1 and ep["promo"]["pares_de_este_folio"] == 1 and ep["promo"]["pares_en_total"] == 2
+    assert eh["promo"]["este_par"] == 2 and eh["promo"]["folio_principal"] == FOLIO_2X1
+    json.dumps(ep); json.dumps(eh)                                     # se puede guardar tal cual
+    # El reporte lo dice debajo del título.
+    hp, hh = reporte.generar(fp), reporte.generar(fh)
+    assert 'class="promo"' in hp and "par 1 de 2" in hp and FOLIO_2X1 + "-2" in hp
+    assert hp.index('class="promo"') < hp.index("<h2>Banderas</h2>")
+    assert 'class="promo"' in hh and "par 2 de 2" in hh and "Se cobra en el pedido principal" in hh
+
+    # Sin el folio en datos, el del principal sale de quitar «-2».
+    h2 = dict(hermano, datos={k: v for k, v in hermano["datos"].items() if k != "pedido_principal_folio"})
+    assert ficha.promo_2x1(h2)["folio_principal"] == FOLIO_2X1
+
+    # Pares iguales: también dos folios; cada uno se diseña y se fabrica.
+    pi, hi = pedidos_2x1("clasica", "clasica")
+    assert "(Plantilla Clásica). El par 2 (Plantilla Clásica)" in ficha.construir_ficha(pi)["banderas"][0]["mensaje"]
+    assert ficha.construir_ficha(hi)["banderas"][0]["codigo"] == "2x1_par_2_de_2"
+
+    # Procesados como cualquier pedido: cada folio con su propio diseño y su propia carpeta.
+    from ortostep_worker.__main__ import procesar_pedido
+    reglas = ficha.cargar_reglas()
+    for p, codigo in ((principal, "2x1_par_1_de_2"), (hermano, "2x1_par_2_de_2")):
+        sb = SupabaseFalso(None)
+        r = procesar_pedido(sb, p, reglas)
+        assert r["version"] == 1 and f"{p['id']}/v1/para_diseno.json" in sb.subidos
+        assert sb.filas[0]["pedido"] == p["id"] and sb.filas[0]["banderas"][0]["codigo"] == codigo
+
+
+def test_2x1_pedidos_viejos_y_cortesia_sin_bandera():
+    from ortostep_worker import exportacion
+    # Pedido de antes de la v10 (sin las columnas): nada cambia.
+    p = pedido_ejemplo()
+    f = ficha.construir_ficha(p)
+    assert not any(b["codigo"].startswith("2x1") for b in f["banderas"]) and f["pedido"]["promo"] is None
+    assert exportacion.para_diseno(p, f)["promo"] is None and 'class="promo"' not in reporte.generar(f)
+    assert not any(j.startswith("2x1") for j in f["diseno_sugerido"]["justificacion"])
+    # Con código de cortesía (pedido en $0) no hay 2x1: solo 1 par, aunque la fila dijera otra cosa.
+    principal, _ = pedidos_2x1()
+    cortesia = dict(principal, gratis=True)
+    fc = ficha.construir_ficha(cortesia)
+    assert ficha.promo_2x1(cortesia) is None and misma_ficha(fc, ficha.construir_ficha(sin_promo(cortesia)))
+    assert exportacion.para_diseno(cortesia, fc)["promo"] is None
+
+
+def test_2x1_promo_mala_se_ignora():
+    """Lo que no cuadra se ignora sin fallar: la ficha sale igual que sin promo."""
+    principal, hermano = pedidos_2x1()
+    malos = [
+        dict(principal, promo="3x1"), dict(principal, promo={"nombre": "2x1_apertura"}), dict(principal, promo=["2x1_apertura"]),
+        dict(principal, promo=None),
+        dict(principal, producto="sandalia"), dict(principal, producto="bostoniana"), dict(principal, producto2="bostoniana"),
+        dict(principal, producto2="sandalia"), dict(principal, producto2=None), dict(principal, producto2=""),
+        dict(principal, folio=None),
+        dict(hermano, producto2="clasica"), dict(hermano, producto="sandalia"), dict(hermano, promo=None),
+        dict(hermano, gratis=True),
+    ]
+    for p in malos:
+        assert ficha.promo_2x1(p) is None, p
+        assert misma_ficha(ficha.construir_ficha(p), ficha.construir_ficha(sin_promo(p))), p
+    # La promo nunca se lee de lo que mandó el navegador en `datos`.
+    p = sin_promo(principal); p["datos"].update(promo="2x1_apertura", segundo_par={"producto": "clasica"})
+    assert ficha.promo_2x1(p) is None
+    assert ficha.promo_2x1("no es un pedido") is None
+
+
+def test_2x1_reproceso_conserva_la_bandera():
+    """Un reproceso (v2) después del 31 de diciembre sigue siendo 2x1: el worker no mira la fecha."""
+    from ortostep_worker.__main__ import procesar_pedido
+
+    class Guarda(SupabaseFalso):
+        def subir(self, ruta, contenido, tipo):
+            self.subidos[ruta] = contenido; return ruta
+
+    principal, hermano = pedidos_2x1()
+    for p, codigo in ((principal, "2x1_par_1_de_2"), (hermano, "2x1_par_2_de_2")):
+        p = dict(p, creado="2027-02-01T18:00:00Z")
+        sb = Guarda({"version": 1, "estado": "en_cola_diseno"})
+        r = procesar_pedido(sb, p, ficha.cargar_reglas())
+        assert r["version"] == 2 and sb.filas[0]["banderas"][0]["codigo"] == codigo
+        exp = json.loads(sb.subidos[f"{p['id']}/v2/para_diseno.json"])
+        assert exp["version"] == 1 and exp["version_diseno"] == 2 and exp["banderas"][0]["codigo"] == codigo and exp["promo"]
+        assert "2x1 de apertura" in sb.subidos[f"{p['id']}/v2/reporte.html"].decode("utf-8")
+
+
+def test_2x1_bandera_primera_y_sin_pago_al_final():
+    from ortostep_worker.__main__ import procesar_pedido
+    reglas = ficha.cargar_reglas()
+    principal, hermano = pedidos_2x1()
+    for p, codigo in ((principal, "2x1_par_1_de_2"), (hermano, "2x1_par_2_de_2")):
+        p["datos"]["salud"] = ["Diabetes"]                         # más banderas
+        sb = SupabaseFalso(automatico=True)                         # diseño automático y sin pagar
+        r = procesar_pedido(sb, p, reglas)
+        codigos = [b["codigo"] for b in sb.filas[0]["banderas"]]
+        assert codigos[0] == codigo and codigos[-1] == "sin_pago" and "diabetes" in codigos, codigos
+        assert r["estado"] == "ficha_lista" and not any(b["bloquea"] for b in sb.filas[0]["banderas"])   # avisan, no detienen
+        # Pagado (el hermano copia el pago del principal): sin «sin_pago», el 2x1 sigue primero.
+        sb = SupabaseFalso(automatico=True); procesar_pedido(sb, dict(p, pagado=True), reglas)
+        codigos = [b["codigo"] for b in sb.filas[0]["banderas"]]
+        assert codigos[0] == codigo and "sin_pago" not in codigos, codigos
+
+
+def test_select_con_respaldo_si_falta_la_v10():
+    """Si el worker se despliega antes que la v10, PostgREST da 400 por la columna nueva: sigue con el select de antes."""
+    import contextlib, io
+    import requests
+    from ortostep_worker import supabase_api
+
+    def resp(codigo, cuerpo):
+        r = requests.Response(); r.status_code = codigo; r._content = json.dumps(cuerpo).encode(); r.url = "https://x/rest/v1/pedidos"
+        return r
+
+    class Sesion:
+        def __init__(self, *respuestas):
+            self.respuestas, self.selects = list(respuestas), []
+        def get(self, url, params=None, timeout=None):
+            self.selects.append(params["select"]); return self.respuestas.pop(0)
+
+    falta = resp(400, {"code": "42703", "details": None, "hint": None, "message": "column pedidos.producto2 does not exist"})
+    fila = {"id": "x", "folio": "OS-X"}
+    nuevo = supabase_api.COLUMNAS_PEDIDO + ",producto2,promo,pedido_principal"
+    viejo = supabase_api.COLUMNAS_PEDIDO
+    sb = supabase_api.Supabase("https://x.supabase.co", "sb_secret_prueba")
+    sb.s = Sesion(falta, resp(200, [fila]))
+    with contextlib.redirect_stdout(io.StringIO()) as salida:
+        assert sb.pedidos_pendientes() == [fila]
+    assert sb.s.selects == [nuevo, viejo] and sb.sin_columnas_2x1_desde is not None and "v10" in salida.getvalue()
+    # Lo recuerda: la siguiente vuelta ya no pide las columnas nuevas.
+    sb.s = Sesion(resp(200, [fila]))
+    assert sb.pedidos_pendientes() == [fila] and sb.s.selects == [viejo]
+    sb.s = Sesion(resp(200, [fila]))
+    assert sb.pedido("OS-X") == fila and sb.s.selects == [viejo]
+    # Pasados 10 minutos vuelve a probar; si ya existen, se queda con ellas.
+    sb.sin_columnas_2x1_desde -= supabase_api.REINTENTO_COLUMNAS_2X1_S + 1
+    sb.s = Sesion(resp(200, [dict(fila, promo="2x1_apertura")]))
+    assert sb.pedidos_pendientes()[0]["promo"] == "2x1_apertura" and sb.s.selects == [nuevo] and sb.sin_columnas_2x1_desde is None
+    # Otro 400 (un id mal escrito) es un error de verdad: no se esconde ni se recuerda.
+    sb.s = Sesion(resp(400, {"code": "22P02", "message": 'invalid input syntax for type uuid: "promo"'}))
+    try:
+        sb.pedido("promo")
+        raise AssertionError("debía fallar")
+    except requests.HTTPError:
+        pass
+    assert sb.s.selects == [nuevo] and sb.sin_columnas_2x1_desde is None
+    # pedido() por folio también usa el respaldo.
+    sb.s = Sesion(falta, resp(200, [fila]))
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert sb.pedido("OS-X") == fila and sb.s.selects == [nuevo, viejo]
 
 
 def serie_sentadilla(modo: str, valgo: float = 0.0, fps=30.0, dur=10.0):

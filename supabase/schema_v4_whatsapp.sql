@@ -1,7 +1,8 @@
 -- ==========================================================
 -- ORTOSTEP — v4: WhatsApp y datos editables
 -- Ejecuta este archivo completo en: Supabase → SQL Editor → New query (+) → Run
--- Es seguro ejecutarlo más de una vez: NO pisa lo que ya hayas editado. Después ejecuta otra vez la v7 (repone crear_pedido).
+-- Es seguro ejecutarlo más de una vez: NO pisa lo que ya hayas editado. Después ejecuta otra vez la v7 (repone crear_pedido),
+-- la v9 y la v10 (2x1 de apertura: esta repone ajustes_publicos y precio_de sin el 2x1).
 -- Requiere haber ejecutado antes schema.sql y schema_v3_integracion.sql.
 --
 -- Qué crea:

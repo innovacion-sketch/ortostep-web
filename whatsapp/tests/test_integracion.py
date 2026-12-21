@@ -100,11 +100,11 @@ async def hasta(condicion, que, segundos=8.0):
 
 
 def funciones_del_panel(*nombres: str) -> str:
-    """Saca funciones de panel.js para probarlas con node, sin abrir un navegador."""
+    """Saca funciones de panel.js para probarlas con node, sin abrir un navegador. «const X =» saca esa constante."""
     codigo = (AQUI.parent / "ortostep_whatsapp" / "panel" / "panel.js").read_text(encoding="utf-8")
     partes = []
     for nombre in nombres:
-        inicio, nivel = codigo.index(f"function {nombre}("), 0
+        inicio, nivel = codigo.index(nombre if nombre.startswith("const ") else f"function {nombre}("), 0
         for i in range(codigo.index("{", inicio), len(codigo)):
             nivel += {"{": 1, "}": -1}.get(codigo[i], 0)
             if nivel == 0:
@@ -165,11 +165,14 @@ async def principal(solo_servir: bool):
 
     try:
         await hasta(lista, "arrancar la base", 40)
+        # El 2x1 vale en toda la prueba sin depender de la fecha real (antes de que el servicio lea los ajustes).
+        await sql("update ajustes set valor = '2099-12-31' where clave = 'promo_2x1_hasta'")
         s_app, t_app = servir(app, P_APP)
         await hasta(lambda: s_app.started, "arrancar el servicio")
 
         if solo_servir:
-            await sql("""select crear_pedido('a0000000-0000-0000-0000-000000000001', 'clasica', '{"nombre":"ANA LÓPEZ","whatsapp":"5512345678"}', '{}')""")
+            await sql("""select crear_pedido('a0000000-0000-0000-0000-000000000001', 'clasica',
+                         '{"nombre":"ANA LÓPEZ","whatsapp":"5512345678","segundo_par":{"producto":"deportiva"}}', '{}')""")
             await escribe(ANA, "Hola, ¿cuánto cuestan las plantillas?")
             await asyncio.sleep(1)
             await escribe(ANA, "Quiero hablar con una persona, por favor")
@@ -202,13 +205,32 @@ async def principal(solo_servir: bool):
         sistema = peticiones[-1]["system"][0]["text"]
         assert "$1,798 MXN" in sistema and "5 a 7 días hábiles" in sistema and "{" not in sistema
         ok("el asistente recibe los precios y tiempos de la tabla")
+        # El 2x1 va en la nota de cada turno (system[1]), nunca en el texto que se guarda en caché (system[0]).
+        nota = peticiones[-1]["system"][1]["text"]
+        assert "2x1" not in sistema and "cache_control" not in peticiones[-1]["system"][1]
+        assert "<promocion>\n2x1 de apertura (vale ahora)" in nota and "31 de diciembre de 2099" in nota, nota
+        assert "2 pares de Plantilla Clásica, $1,798 MXN" in nota and "1 par de cada una, $1,998 MXN" in nota, nota
+        ok("el 2x1 va en la nota del turno con los precios de la tabla, no en el texto en caché")
 
-        await sql("""select crear_pedido('a0000000-0000-0000-0000-000000000001', 'clasica', '{"nombre":"ANA LÓPEZ","whatsapp":"5512345678"}', '{}')""")
+        r = await sql("""select crear_pedido('a0000000-0000-0000-0000-000000000001', 'clasica',
+                         '{"nombre":"ANA LÓPEZ","whatsapp":"5512345678","segundo_par":{"producto":"deportiva","producto_nombre":"Plantilla Deportiva"}}',
+                         '{}') as r""")
+        r = r[0]["r"]
+        fa = r["folio"]
+        assert (r["pares"], r["promo"], r["folio2"], r["total"]) == (2, "2x1_apertura", fa + "-2", 1998), r
         await escribe(ANA, "¿cómo va mi pedido?")
         await hasta(lambda: len(tw.enviados) == 2, "consultar el pedido")
-        assert "OS-" in tw.enviados[1][1] and "esperando_pago" in tw.enviados[1][1] and "LÓPEZ" not in tw.enviados[1][1]
+        dicho = tw.enviados[1][1]
+        assert "OS-" in dicho and "esperando_pago" in dicho and "LÓPEZ" not in dicho
         assert peticiones[-1]["messages"][-2]["content"][0]["type"] == "thinking"
         ok("consulta el pedido del número que escribe")
+        resultado = json.loads(peticiones[-1]["messages"][-1]["content"][0]["content"])["pedidos"]
+        assert [x["folio"] for x in resultado] == [fa], resultado   # el -2 no sale como otro pedido
+        assert resultado[0]["producto"] == "2 pares (2x1 de apertura): Plantilla Clásica y Plantilla Deportiva" and resultado[0]["pares"] == 2
+        assert (resultado[0]["segundo"]["folio"], resultado[0]["segundo"]["producto"], resultado[0]["segundo"]["etapa"]) == (
+            fa + "-2", "Plantilla Deportiva", "esperando_pago"), resultado
+        assert resultado[0]["que_decir"].startswith("Los 2 pares van en la misma etapa.") and "2x1 de apertura" in dicho
+        ok("en un 2x1, consultar_mi_pedido dice los 2 pares y la etapa de cada uno")
         await escribe(BETO, "¿cómo va mi pedido?")
         await hasta(lambda: len(tw.enviados) == 3, "consultar sin pedido")
         assert "OS-" not in str(peticiones[-1]["messages"][-1]) and "No hay pedidos con este número" in str(peticiones[-1]["messages"][-1])
@@ -247,6 +269,18 @@ async def principal(solo_servir: bool):
         d = (await panel("GET", f"chats/{ANA}")).json()
         assert d["pedidos"][0]["folio"].startswith("OS-") and d["mensajes"][-1]["texto"] == "¿hola?"
         ok("el panel muestra primero a quien espera, con sus pedidos")
+        assert d["pedidos"] == [{"folio": fa, "producto": "2 pares (2x1 de apertura): Plantilla Clásica y Plantilla Deportiva",
+                                 "fecha_del_pedido": d["pedidos"][0]["fecha_del_pedido"], "etapa": "esperando_pago",
+                                 "segundo": {"folio": fa + "-2", "producto": "Plantilla Deportiva", "etapa": "esperando_pago"}}], d["pedidos"]
+        # Sin la función de la v10, el WhatsApp usa la de la v4: sigue funcionando (el -2 se ve como otro pedido).
+        await sql("alter function pedidos_por_whatsapp_v2(text) rename to pedidos_por_whatsapp_v2_x")
+        try:
+            viejos = (await panel("GET", f"chats/{ANA}")).json()["pedidos"]
+        finally:
+            await sql("alter function pedidos_por_whatsapp_v2_x(text) rename to pedidos_por_whatsapp_v2")
+        assert sorted((x["folio"], x["producto"]) for x in viejos) == [(fa, "Plantilla Clásica"), (fa + "-2", "Plantilla Deportiva")], viejos
+        assert all(set(x) == {"folio", "producto", "fecha_del_pedido", "etapa"} for x in viejos)
+        ok("el chat del panel muestra los 2 pares de un 2x1, y sin el SQL v10 usa la función anterior")
         assert (await panel("POST", f"chats/{ANA}/responder", json={"texto": "Hola Ana, soy Luis"})).status_code == 200
         v = await conv(ANA)
         assert tw.enviados[-1] == (ANA, "Hola Ana, soy Luis") and v["modo"] == "humano" and not v["pendiente"]
@@ -281,6 +315,28 @@ async def principal(solo_servir: bool):
         assert "1 a 2 días hábiles" in sistema and "$1,850" in sistema and "R: Sí, en 1 a 2 días hábiles" in sistema and "¿De qué son?" not in sistema
         assert (await sql("select precio_de('clasica') as p"))[0]["p"] == 1850
         ok("lo que se edita en el panel se usa al momento, también en el precio de los pedidos")
+
+        # El último día del 2x1 se cambia en Datos: el asistente y la base lo usan al momento, y una fecha mal escrita no se guarda.
+        async def promo_en_la_nota():
+            r = await panel("POST", "probar", json={"mensajes": [{"autor": "cliente", "texto": "¿tienen promociones?"}]})
+            assert r.status_code == 200, r.text
+            return peticiones[-1]["system"][1]["text"]
+
+        async def vale_en_la_base():
+            return (await sql("select promo_2x1_vigente() as v"))[0]["v"]
+        for malo in ("31/12/2026", "2026-02-30", "mañana", "2026-12-31x", "1999-12-31"):
+            r = await panel("PUT", "ajustes/promo_2x1_hasta", json={"valor": malo})
+            assert r.status_code == 400 and r.json()["detail"].startswith("Escribe la fecha como AAAA-MM-DD"), (malo, r.text)
+        assert (await sql("select valor from ajustes where clave = 'promo_2x1_hasta'"))[0]["valor"] == "2099-12-31"
+        assert (await panel("PUT", "ajustes/promo_2x1_hasta", json={"valor": " 2020-01-01 "})).json()["valor"] == "2020-01-01"
+        assert "2x1" not in await promo_en_la_nota() and not await vale_en_la_base()
+        assert (await panel("PUT", "ajustes/promo_2x1_hasta", json={"valor": ""})).status_code == 200
+        assert "2x1" not in await promo_en_la_nota() and not await vale_en_la_base()
+        assert (await panel("PUT", "ajustes/promo_2x1_hasta", json={"valor": "2099-12-31"})).status_code == 200
+        nota = await promo_en_la_nota()
+        assert "2x1 de apertura (vale ahora)" in nota and "1 par de cada una, $1,998 MXN" in nota and await vale_en_la_base(), nota
+        assert "2 pares de Plantilla Clásica, $1,850 MXN" in nota   # con el precio que se acaba de editar
+        ok("el último día del 2x1 se cambia en Datos, el asistente lo sigue al momento y no acepta fechas mal escritas")
 
         # ---------- Cuando algo sale mal ----------
         antes = len(tw.enviados)
@@ -374,14 +430,22 @@ async def principal(solo_servir: bool):
             assert r.status_code == 200, r.text
             return r.json()
 
-        # Un pedido pagado (sin chat antes) y uno de prueba, que no debe contar en nada.
+        # Ya está el 2x1 de Ana sin pagar (Clásica + Deportiva). Se agregan un pedido de 1 par pagado (sin chat antes),
+        # un 2x1 pagado (2 Deportivas) y un 2x1 de prueba, que no debe contar en nada (tampoco su -2).
         pa, pb, pc = "a0000000-0000-0000-0000-000000000001", "b0000000-0000-0000-0000-000000000002", "c0000000-0000-0000-0000-000000000003"
+        pd = "d0000000-0000-0000-0000-000000000004"
         await sql(f"""select crear_pedido('{pb}', 'deportiva', '{{"nombre":"BRUNO PAZ","whatsapp":"3311112222"}}', '{{}}')""")
         await sql(f"update pedidos set pagado = true, pagado_en = now() where id = '{pb}'")
-        await sql(f"""select crear_pedido('{pc}', 'clasica', '{{"nombre":"PEDIDO DE PRUEBA","whatsapp":"5512345678"}}', '{{}}')""")
+        await sql(f"""select crear_pedido('{pc}', 'clasica', '{{"nombre":"PEDIDO DE PRUEBA","whatsapp":"5512345678","segundo_par":{{"producto":"clasica"}}}}', '{{}}')""")
         await sql(f"update pedidos set de_prueba = true, pagado = true, pagado_en = now() where id = '{pc}'")
-        venta, fa, fb = (await uno(f"select total_mxn from pedidos where id = '{pb}'"), await uno(f"select folio from pedidos where id = '{pa}'"),
-                         await uno(f"select folio from pedidos where id = '{pb}'"))
+        await sql(f"""select crear_pedido('{pd}', 'deportiva', '{{"nombre":"DIANA RUIZ","whatsapp":"3322223333","segundo_par":{{"producto":"deportiva"}}}}', '{{}}')""")
+        await sql(f"update pedidos set pagado = true, pagado_en = now() where id = '{pd}'")
+        venta, venta_d, total_a = (await uno(f"select total_mxn from pedidos where id = '{pb}'"), await uno(f"select total_mxn from pedidos where id = '{pd}'"),
+                                   await uno(f"select total_mxn from pedidos where id = '{pa}'"))
+        fb, fd = await uno(f"select folio from pedidos where id = '{pb}'"), await uno(f"select folio from pedidos where id = '{pd}'")
+        assert (venta, venta_d, total_a) == (1998, 1998, 1998)   # 2 Deportivas: el precio de 1; Clásica + Deportiva: el de la Deportiva
+        assert await sql(f"select pagado, de_prueba, total_mxn from pedidos where pedido_principal in ('{pc}', '{pd}') order by folio") == [
+            {"pagado": True, "de_prueba": True, "total_mxn": 0}, {"pagado": True, "de_prueba": False, "total_mxn": 0}]
         await asyncio.sleep(0.5)  # que termine de guardarse lo anterior
 
         esperado = {
@@ -418,21 +482,28 @@ async def principal(solo_servir: bool):
         assert [x["veces"] for x in t["motivos"]] == sorted(veces.values(), reverse=True)
         ok("el resumen trae un dato por cada día y por cada hora, y los motivos más comunes")
 
-        assert (p["nuevos"], p["pagados"], p["ventas_mxn"], p["ticket_promedio_mxn"], p["cortesias"], p["cancelados"], p["desde_whatsapp"]) == (
-            2, 1, venta, venta, 0, 0, 1), p
-        assert p["por_producto"] == [{"producto": "clasica", "pedidos": 1, "pagados": 0, "ventas_mxn": 0},
-                                     {"producto": "deportiva", "pedidos": 1, "pagados": 1, "ventas_mxn": venta},
-                                     {"producto": "sandalia", "pedidos": 0, "pagados": 0, "ventas_mxn": 0},
-                                     {"producto": "bostoniana", "pedidos": 0, "pagados": 0, "ventas_mxn": 0}], p["por_producto"]
+        # Un 2x1 es 1 pedido (su -2 no cuenta aparte) y su venta es lo que se cobró, en el producto del par que se cobra
+        # (el más caro): el de Ana (Clásica + Deportiva) cuenta como pedido de Deportiva.
+        # «pares» cuenta cada par que hay que hacer: Ana 2 (Clásica + Deportiva), Bruno 1, Diana 2 (Deportivas).
+        assert (p["nuevos"], p["pagados"], p["ventas_mxn"], p["ticket_promedio_mxn"], p["cortesias"], p["cancelados"], p["desde_whatsapp"],
+                p["pedidos_2x1"], p["pares"]) == (3, 2, venta + venta_d, round((venta + venta_d) / 2), 0, 0, 1, 2, 5), p
+        assert p["por_producto"] == [{"producto": "clasica", "pedidos": 0, "pagados": 0, "ventas_mxn": 0, "pares": 1},
+                                     {"producto": "deportiva", "pedidos": 3, "pagados": 2, "ventas_mxn": venta + venta_d, "pares": 4},
+                                     {"producto": "sandalia", "pedidos": 0, "pagados": 0, "ventas_mxn": 0, "pares": 0},
+                                     {"producto": "bostoniana", "pedidos": 0, "pagados": 0, "ventas_mxn": 0, "pares": 0}], p["por_producto"]
         etapas = ["esperando_pago", "por_entrar_a_diseno", "en_diseno", "revision", "diseno_terminado", "en_fabricacion", "enviado", "entregado", "cancelado"]
-        assert p["por_etapa"] == [{"etapa": e, "pedidos": 1 if e in ("esperando_pago", "por_entrar_a_diseno") else 0} for e in etapas], p["por_etapa"]
+        assert p["por_etapa"] == [{"etapa": e, "pedidos": {"esperando_pago": 1, "por_entrar_a_diseno": 2}.get(e, 0)} for e in etapas], p["por_etapa"]
         assert t["ultimos_pedidos"] == [
-            {"folio": fb, "fecha": t["hasta"], "producto": "deportiva", "total_mxn": venta, "pago": "pagado", "etapa": "por_entrar_a_diseno"},
-            {"folio": fa, "fecha": t["hasta"], "producto": "clasica", "total_mxn": await uno(f"select total_mxn from pedidos where id = '{pa}'"),
+            {"folio": fd, "fecha": t["hasta"], "producto": "deportiva", "producto2": "deportiva", "promo": "2x1_apertura", "total_mxn": venta_d,
+             "pago": "pagado", "etapa": "por_entrar_a_diseno"},
+            {"folio": fb, "fecha": t["hasta"], "producto": "deportiva", "producto2": None, "promo": None, "total_mxn": venta, "pago": "pagado",
+             "etapa": "por_entrar_a_diseno"},
+            {"folio": fa, "fecha": t["hasta"], "producto": "clasica", "producto2": "deportiva", "promo": "2x1_apertura", "total_mxn": total_a,
              "pago": "pendiente", "etapa": "esperando_pago"}], t["ultimos_pedidos"]
         texto = json.dumps(t, ensure_ascii=False)
-        assert "LÓPEZ" not in texto and "BRUNO" not in texto and "5512345678" not in texto and "3311112222" not in texto
-        ok("el resumen cuenta ventas y etapas sin los pedidos de prueba y sin datos personales")
+        for privado in ("LÓPEZ", "BRUNO", "DIANA", "5512345678", "3311112222", "3322223333"):
+            assert privado not in texto, privado
+        ok("el resumen cuenta ventas, etapas y pares del 2x1 sin los pedidos de prueba y sin datos personales")
 
         CARLA = "+5215587654321"
         await escribe(CARLA, "quiero hablar con una persona")
@@ -512,6 +583,20 @@ async def principal(solo_servir: bool):
         assert r["barras"] == [{"inicio": 5, "fin": 12, "q": "sal"}, {"inicio": 5, "fin": 12, "q": "saludo"}, {"inicio": 0, "fin": 4, "q": "pre"},
                                {"inicio": 5, "fin": 9, "q": "sal"}, None], r["barras"]
         ok("el panel redondea bien el tiempo de respuesta y la respuesta rápida cambia el /atajo completo")
+
+        r = probar_en_node(funciones_del_panel("const PRODUCTOS =", "const ETAPAS =", "productosDe", "pedidoTexto") + """
+            console.log(JSON.stringify({
+              productos: [{ producto: 'clasica' }, { producto: 'deportiva', producto2: 'clasica' }, { producto: 'clasica', producto2: null },
+                          { producto: 'zapato', producto2: 'tenis' }].map(productosDe),
+              pedidos: [{ folio: 'OS-1', producto: 'Plantilla Clásica', etapa: 'en_diseno' },
+                        { folio: 'OS-2', producto: '2 pares (2x1 de apertura): Plantilla Deportiva y Plantilla Clásica', etapa: 'esperando_pago',
+                          segundo: { folio: 'OS-2-2', producto: 'Plantilla Clásica', etapa: 'algo_nuevo' } }].map(pedidoTexto)
+            }));""")
+        assert r["productos"] == ["Plantilla Clásica", "Plantilla Deportiva + Plantilla Clásica", "Plantilla Clásica", "zapato + tenis"], r
+        assert r["pedidos"] == ["OS-1 (Plantilla Clásica, en diseño)",
+                                "OS-2 (2 pares (2x1 de apertura): Plantilla Deportiva y Plantilla Clásica, esperando pago) "
+                                "y su 2.º par OS-2-2 (Plantilla Clásica, algo nuevo)"], r
+        ok("el panel nombra los 2 pares de un 2x1 en Últimos pedidos y en el chat")
 
         await sql("alter table wa_respuestas_rapidas rename to wa_respuestas_rapidas_x")
         await sql("alter function wa_tablero(integer) rename to wa_tablero_x")

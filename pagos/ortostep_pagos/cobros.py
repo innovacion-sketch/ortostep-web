@@ -79,7 +79,9 @@ class Cobros:
                 r = await self.base.rpc("pago_abrir", p_pedido=pedido, p_proveedor=proveedor, p_prueba=self.cfg.prueba)
                 if r["situacion"] == "demasiados":
                     raise NoDisponible("demasiados intentos hoy")
-                if r["situacion"] != "abierto":
+                # El 2.º par de un 2x1 (folio …-2) nunca se cobra: se paga en su pedido principal. La base ya lo da como
+                # gratis porque su total es 0; esto es por si acaso.
+                if r["situacion"] != "abierto" or r.get("pedido_principal_folio"):
                     return None
                 for vieja in r["reemplazadas"]:      # venció o cambió el precio: que tampoco se pueda pagar allá
                     await prov.cancelar(vieja["orden"], vieja["intento"])
@@ -87,8 +89,9 @@ class Cobros:
                     return r["liga"]
                 aqui = f"{self.cfg.url_publica}/pagar/{pedido}"
                 try:
-                    o = await prov.crear(folio=r["folio"], producto=r["producto"], total=r["total"], intento=r["intento"],
-                                         pago=r["pago"], regreso=f"{aqui}/regreso/{proveedor}", cancelar=aqui)
+                    # producto2 solo viene en un 2x1 (y con la v10 en la base); el total ya es el del par más caro.
+                    o = await prov.crear(folio=r["folio"], producto=r["producto"], producto2=r.get("producto2"), total=r["total"],
+                                         intento=r["intento"], pago=r["pago"], regreso=f"{aqui}/regreso/{proveedor}", cancelar=aqui)
                 except ErrorProveedor as e:
                     log.warning("%s: no contestó al abrir el cobro de %s: %s", proveedor, r["folio"], e)
                     raise NoDisponible(str(e)) from None

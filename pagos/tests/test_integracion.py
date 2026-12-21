@@ -56,7 +56,8 @@ async def mp_crear(r: Request):
         i = f"ORDTST{len(m.mp):020d}"
         m.llaves[llave] = i
         m.mp[i] = {"id": i, "status": "created", "status_detail": "created", "external_reference": d["external_reference"], "currency": "MXN",
-                   "total_amount": d["total_amount"], "checkout_url": f"https://www.mercadopago.com.mx/checkout/v1/redirect?order_id={i}"}
+                   "total_amount": d["total_amount"], "description": d["description"], "items": d["items"],
+                   "checkout_url": f"https://www.mercadopago.com.mx/checkout/v1/redirect?order_id={i}"}
     return JSONResponse(m.mp[m.llaves[llave]], 201)
 
 
@@ -148,13 +149,36 @@ async def sql(c, texto):
 
 
 async def nuevo(c, nombre="Ana", producto="clasica", de_prueba=True):
-    i = str(uuid.uuid4())
+    i, r = await registrar(c, nombre, producto, None, de_prueba)
+    return i, r["folio"]
+
+
+async def registrar(c, nombre, producto, producto2, de_prueba):
+    """Como la página: crear_pedido con la clave pública. Con producto2 pide el 2x1 (segundo_par en p_datos)."""
+    i, datos = str(uuid.uuid4()), {"nombre": nombre, "correo": "a@b.mx", "whatsapp": "5512345678"}
+    if producto2:
+        datos["segundo_par"] = {"producto": producto2, "producto_nombre": {"clasica": "Plantilla Clásica", "deportiva": "Plantilla Deportiva"}[producto2],
+                                "actividad": {"uso": "deporte", "deporte": "correr"}}
     r = await c.post(f"http://127.0.0.1:{P_BASE}/rest/v1/rpc/crear_pedido", headers={"apikey": "sb_publishable_x"}, json={
-        "p_id": i, "p_producto": producto, "p_archivos": {}, "p_cupon": None, "p_datos": {"nombre": nombre, "correo": "a@b.mx", "whatsapp": "5512345678"}})
+        "p_id": i, "p_producto": producto, "p_archivos": {}, "p_cupon": None, "p_datos": datos})
     assert r.status_code == 200, r.text
     if de_prueba:
         await sql(c, f"update pedidos set de_prueba = true where id = '{i}' returning id")
-    return i, r.json()["folio"]
+    return i, r.json()
+
+
+async def con_2x1(c):
+    """El 2x1 vale hasta mañana (hora del centro de México), sea cual sea la fecha real: la prueba sigue sirviendo en 2027."""
+    await sql(c, "update ajustes set valor = to_char((now() at time zone 'America/Mexico_City')::date + 1, 'YYYY-MM-DD') "
+                 "where clave = 'promo_2x1_hasta' returning clave")
+
+
+async def nuevo_2x1(c, producto, producto2, de_prueba=True):
+    """Pedido 2x1: devuelve el id del principal, la respuesta de crear_pedido y el id del 2.º par (folio …-2)."""
+    i, r = await registrar(c, "Ana", producto, producto2, de_prueba)
+    assert r["pares"] == 2 and r["promo"] == "2x1_apertura" and r["folio2"] == r["folio"] + "-2", r
+    h = await sql(c, f"select id from pedidos where pedido_principal = '{i}'")
+    return i, r, h[0]["id"]
 
 
 async def ejemplos(c):
@@ -168,6 +192,10 @@ async def ejemplos(c):
             await c.get(f"{PUBLICA}/pagar/{i}/regreso/mercadopago")
         print(nombre, f"{PUBLICA}/pagar/{i}", flush=True)
     print("cliente en modo de prueba", f"{PUBLICA}/pagar/{(await nuevo(c, 'Cliente Real', de_prueba=False))[0]}", flush=True)
+    await con_2x1(c)
+    i, _, h = await nuevo_2x1(c, "clasica", "deportiva")
+    print("2x1 por pagar", f"{PUBLICA}/pagar/{i}", flush=True)
+    print("2x1, su 2.º par", f"{PUBLICA}/pagar/{h}", flush=True)
 
 
 async def pruebas(c, app):
@@ -411,6 +439,66 @@ async def pruebas(c, app):
     assert (await c.post(f"{PUBLICA}/avisos/paypal", content=b"[" * 300_000)).status_code == 413
     assert (await c.post(f"{PUBLICA}/avisos/mercadopago", json={"type": "order", "data": {"id": ok}})).status_code == 401
     print("ok basura")
+
+    # 15) 2x1 de apertura: un solo cobro, por el par más caro y con el título del 2x1. El 2.º par (folio …-2) nunca se
+    #     cobra y queda pagado (o deja de estarlo) junto con el principal.
+    await con_2x1(c)
+
+    async def igual_que_el_principal(i, h):
+        p, q = await pedido(i), await pedido(h)
+        assert (q["pagado"], q["pagado_en"], q["pago_metodo"], q["pago_referencia"]) == (p["pagado"], p["pagado_en"], p["pago_metodo"], p["pago_referencia"]), (p, q)
+        assert q["total_mxn"] == 0 and q["pedido_principal"] == i and not await pagos(h)
+        return p
+
+    x, rx, hx = await nuevo_2x1(c, "clasica", "deportiva")
+    assert rx["total"] == 1998 and not rx["gratis"]                      # el precio de la Deportiva, no la suma
+    h = (await c.get(f"{PUBLICA}/pagar/{x}")).text
+    assert "Plantilla Clásica + Plantilla Deportiva" in h and "2x1 de apertura" in h and "$1,998 MXN" in h and h.count("<form") == 2
+    # La liga del 2.º par manda al principal, y ni con clics directos se abre un cobro.
+    h = (await c.get(f"{PUBLICA}/pagar/{hx}")).text
+    assert "<form" not in h and f"El folio {rx['folio2']} es el 2.º par de tu pedido {rx['folio']}" in h and "$" not in h.split("<dl>")[1]
+    for prov in ("mercadopago", "paypal"):
+        assert await clic(hx, prov) == f"/pagar/{hx}"
+    assert not await pagos(hx) and not await sql(c, f"select 1 from panel_pagos where folio = '{rx['folio2']}'")
+    # Mercado Pago: una sola línea con el título del 2x1, por 1998.
+    o = (await clic(x, "mercadopago")).split("=")[-1]
+    assert m.mp[o]["total_amount"] == "1998.00" and m.mp[o]["description"] == f"Pedido {rx['folio']}, 2x1 de apertura (2 pares)"
+    assert m.mp[o]["items"] == [{"title": f"2x1 de apertura: Plantilla Clásica + Plantilla Deportiva ORTOSTEP, pedido {rx['folio']}",
+                                 "external_code": "clasica+deportiva", "unit_price": "1998.00", "quantity": 1}], m.mp[o]["items"]
+    assert [f["monto_mxn"] for f in await pagos(x)] == [1998]
+    paga_mp(o, "1998.00")
+    assert (await aviso_mp(o)).json() == {"resultado": "pagado"}
+    p = await igual_que_el_principal(x, hx)
+    assert p["pagado"] and p["pago_referencia"] == o and p["pago_metodo"] == "PRUEBA mercadopago · visa"
+    assert "Recibimos tu pago" in await ver(x) and "<form" not in await ver(hx)
+    # Pagar solo lo del par más barato no lo da por pagado: ni al principal ni al 2.º par.
+    y, _, hy = await nuevo_2x1(c, "deportiva", "clasica")
+    oy = (await clic(y, "mercadopago")).split("=")[-1]
+    paga_mp(oy, "1798.00")
+    assert (await aviso_mp(oy)).json() == {"resultado": "revisar"} and not (await igual_que_el_principal(y, hy))["pagado"]
+    # PayPal: Deportiva + Clásica, en el orden en que los eligió; cobra 1998 una sola vez.
+    z, rz, hz = await nuevo_2x1(c, "deportiva", "clasica")
+    ppz = (await clic(z, "paypal")).split("=")[-1]
+    u = m.pp[ppz]["purchase_units"][0]
+    assert u["amount"] == {"currency_code": "MXN", "value": "1998.00"} and len(u["description"]) <= 127
+    assert u["description"] == f"2x1 de apertura: Plantilla Deportiva + Plantilla Clásica ORTOSTEP, pedido {rz['folio']}"
+    m.pp[ppz]["status"] = "APPROVED"
+    assert "Recibimos tu pago" in await ver(z, "/regreso/paypal") and m.capturas.count(ppz) == 1
+    p = await igual_que_el_principal(z, hz)
+    assert p["pagado"] and p["pago_referencia"] == ppz and p["pago_metodo"] == "PRUEBA paypal · paypal"
+    # Si se devuelve el pago, el 2.º par deja de estar pagado junto con el principal.
+    m.pp[ppz]["purchase_units"][0]["payments"]["captures"][0]["status"] = "REFUNDED"
+    assert (await aviso_pp("PAYMENT.CAPTURE.REFUNDED", {"id": "R", "supplementary_data": {"related_ids": {"order_id": ppz}}})).json() == {"resultado": "devuelto"}
+    assert not (await igual_que_el_principal(z, hz))["pagado"]
+    # Dos pares iguales: un solo precio, el de ese par.
+    w, rw, hw = await nuevo_2x1(c, "clasica", "clasica")
+    ow = (await clic(w, "mercadopago")).split("=")[-1]
+    assert rw["total"] == 1798 and m.mp[ow]["total_amount"] == "1798.00"
+    assert m.mp[ow]["items"][0]["title"] == f"2 pares de Plantilla Clásica (2x1) ORTOSTEP, pedido {rw['folio']}"
+    paga_mp(ow)
+    await c.get(f"{PUBLICA}/pagar/{w}/regreso/mercadopago")
+    assert (await igual_que_el_principal(w, hw))["pagado"]
+    print("ok 2x1 de apertura")
     print("TODO BIEN")
 
 

@@ -113,8 +113,9 @@
         </article>
         <article class="bloque">
           <h3>Por producto</h3>
+          <p class="sub">Un 2x1 cuenta en el par que se cobra (el más caro). «Pares» cuenta cada par.</p>
           <div class="tabla"><table>
-            <thead><tr><th scope="col">Producto</th><th scope="col" class="num">Pedidos</th><th scope="col" class="num">Pagados</th><th scope="col" class="num">Ventas</th></tr></thead>
+            <thead><tr><th scope="col">Producto</th><th scope="col" class="num">Pedidos</th><th scope="col" class="num">Pares</th><th scope="col" class="num">Pagados</th><th scope="col" class="num">Ventas</th></tr></thead>
             <tbody id="tProductos"></tbody>
           </table></div>
         </article>
@@ -144,6 +145,11 @@
           <li>«Respondidos» son los mensajes del asistente y del equipo juntos.</li>
           <li>«Esperan a una persona ahora» es cómo están los chats en este momento, sin importar el periodo.</li>
           <li>«Pedidos de personas que antes escribieron al WhatsApp» son los pedidos hechos desde un número que ya nos había escrito por WhatsApp antes.</li>
+          <li>Un pedido del 2x1 de apertura trae 2 pares, pero cuenta como 1 pedido en «Pedidos nuevos», «Pagados», el ticket promedio y las etapas.
+            Su venta es lo que se cobró (el precio del par más caro) y en «Por producto» va al producto del primer par que eligió el cliente.
+            Su 2.º par tiene el mismo folio con -2 al final y no se cuenta como otro pedido.</li>
+          <li>«Pares» cuenta cada par que hay que hacer, con su producto: 1 por pedido y 2 por cada 2x1. No cuenta los pedidos cancelados.
+            «2x1 de apertura» cuenta los pedidos nuevos que lo usaron, también los cancelados.</li>
         </ul>
       </section>
     </div>
@@ -218,7 +224,7 @@
 
   <section id="s-probar" class="pagina" hidden>
     <h1>Probar el asistente</h1>
-    <p class="ayuda">Escribe como si fueras cliente. No se manda nada por WhatsApp ni se guarda. Si preguntas por un pedido, usa uno de ejemplo.</p>
+    <p class="ayuda">Escribe como si fueras cliente. No se manda nada por WhatsApp ni se guarda. Si preguntas por un pedido, el asistente ve dos de ejemplo: uno de 1 par y uno del 2x1 de apertura.</p>
     <div id="pruebaMensajes" class="mensajes prueba" aria-live="polite"></div>
     <form id="formProbar" class="caja">
       <input id="pruebaTexto" maxlength="1000" autocomplete="off" aria-label="Mensaje de prueba" placeholder="¿Cuánto tarda en llegar?">

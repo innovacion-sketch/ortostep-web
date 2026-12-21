@@ -68,6 +68,9 @@ def generar(ficha: dict) -> str:
         txt = m.get("error") or json.dumps(m.get("metricas"), ensure_ascii=False)
         marcha.append(f"<tr><th>{nombre}</th><td><code>{_e(txt)}</code><br><small>{_e(m.get('nota'))} Calidad: {_e(json.dumps(m.get('calidad'), ensure_ascii=False))}</small></td></tr>")
     imp = ds["impresion"]
+    # 2x1 de apertura: aviso visible debajo del título (cada folio es 1 par; el otro par es otro folio).
+    promo = p.get("promo")
+    aviso_promo = f'<p class="promo">{_e(promo.get("mensaje"))}</p>' if isinstance(promo, dict) and promo.get("mensaje") else ""
     return f"""<!doctype html><html lang="es-MX"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ficha {_e(p.get('folio'))}</title><style>
 body{{font-family:system-ui,sans-serif;margin:0;padding:24px;color:#23253A;background:#fff;max-width:1000px}}
@@ -78,8 +81,10 @@ li.b{{color:#7C1F1F;font-weight:600}} li{{margin:4px 0}} .pies{{display:flex;gap
 svg .pie{{fill:#F4E1D6;stroke:#B07A5A;stroke-width:1.5}} svg .guia{{stroke:#0E7C7B;stroke-dasharray:4 3}} svg .arco{{fill:rgba(14,124,123,.35)}}
 svg .pad{{fill:rgba(255,176,32,.55)}} svg .talon{{fill:rgba(43,45,66,.08)}} svg .t{{font-size:10px;fill:#4B4E63}} .sinsvg{{padding:20px;border:1px dashed #ccc}}
 small{{color:#4B4E63}} code{{white-space:pre-wrap;word-break:break-word}}
+.promo{{margin:8px 0;padding:10px 14px;border:2px solid #FFB020;border-radius:10px;background:#FFF6E0;color:#5A3D00;font-weight:800}}
 </style></head><body>
 <h1>Ficha de diseño · {_e(p.get('folio'))}</h1>
+{aviso_promo}
 <p>{_e(p.get('producto'))} · color {_e(p.get('color'))} · talla MX {_e(p.get('talla_mx'))} · generada {_e(ficha['generada'])}</p>
 <p class="estado">{'Requiere revisión del ortesista' if ficha['requiere_revision'] else 'Lista para diseñar'}</p>
 <h2>Banderas</h2><ul>{banderas}</ul>

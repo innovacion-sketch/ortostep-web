@@ -19,10 +19,10 @@ for v in [k for k in os.environ if k.startswith(("MP_", "PAYPAL_", "SUPABASE_", 
 import httpx  # noqa: E402
 
 from ortostep_pagos.app import crear_app  # noqa: E402
-from ortostep_pagos.cobros import Freno  # noqa: E402
+from ortostep_pagos.cobros import Cobros, Freno  # noqa: E402
 from ortostep_pagos.config import Config  # noqa: E402
 from ortostep_pagos.pagina import Pagina  # noqa: E402
-from ortostep_pagos.proveedores import MercadoPago, PayPal, Rechazo, liga_valida  # noqa: E402
+from ortostep_pagos.proveedores import NOMBRES, MercadoPago, Orden, PayPal, Rechazo, liga_valida, titulo  # noqa: E402
 
 UUID = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 
@@ -114,6 +114,24 @@ def test_estados_mercadopago():
 
 ARGS = dict(folio="OS-261216-7B783", producto="clasica", total=1798, intento=UUID, pago=7,
             regreso="https://pagos.ejemplo.mx/pagar/x/regreso/p", cancelar="https://pagos.ejemplo.mx/pagar/x")
+MEZCLA = "2x1 de apertura: Plantilla Clásica + Plantilla Deportiva ORTOSTEP, pedido OS-261216-7B783"
+
+
+def test_titulos():
+    assert titulo("OS-1", "clasica") == "Plantilla Clásica ORTOSTEP, pedido OS-1"                    # 1 par: igual que siempre
+    assert titulo("OS-1", "bostoniana", None) == "Bostoniana ORTOSTEP, pedido OS-1" and titulo("OS-1", "otro") == "Plantillas ORTOSTEP, pedido OS-1"
+    assert titulo("OS-261216-7B783", "clasica", "deportiva") == MEZCLA
+    assert titulo("OS-1", "deportiva", "clasica") == "2x1 de apertura: Plantilla Deportiva + Plantilla Clásica ORTOSTEP, pedido OS-1"   # en el orden que eligió
+    assert titulo("OS-1", "clasica", "clasica") == "2 pares de Plantilla Clásica (2x1) ORTOSTEP, pedido OS-1"
+    assert titulo("OS-1", "deportiva", "deportiva") == "2 pares de Plantilla Deportiva (2x1) ORTOSTEP, pedido OS-1"
+    # El folio más largo que puede dar la base (OS-AAMMDD- y hasta 32 caracteres): cabe completo con cualquier combinación.
+    largo = "OS-261220-" + "ABCDEF0123456789" * 2
+    for p in NOMBRES:
+        for p2 in (None, "", *NOMBRES):
+            t = titulo(largo, p, p2)
+            assert len(t) <= 127 and t.endswith(f"ORTOSTEP, pedido {largo}"), (p, p2, t)
+    loco = titulo("OS-" + "9" * 300, "clasica", "deportiva")                         # nunca pasa de 127
+    assert len(loco) <= 127 and loco.startswith("ORTOSTEP, pedido OS-999")
 
 
 async def probar_crear_mercadopago():
@@ -132,8 +150,19 @@ async def probar_crear_mercadopago():
     assert d["expiration_time"] == d["config"]["default_payment_due_date"] == "P6D" and 70 < (o.vence - datetime.now(timezone.utc)).total_seconds() / 3600 < 72
     assert d["type"] == "online" and d["processing_mode"] == "manual" and "payer" not in d
     assert d["config"]["payment_method"]["installments"]["interest_free"] == {"type": "range", "values": [1, 6]}
+    assert d["description"] == "Pedido OS-261216-7B783" and d["items"][0]["quantity"] == 1                  # 1 par: igual que siempre
+    assert d["items"][0]["title"] == "Plantilla Clásica ORTOSTEP, pedido OS-261216-7B783" and d["items"][0]["external_code"] == "clasica"
     await simulado(MercadoPago(cfg()), responder).crear(**ARGS)
     assert "payment_method" not in json.loads(vistos[1].content)["config"]
+    # 2x1: el título lo dice; el monto es el que dio la base, sin tocarlo, en una sola línea.
+    await simulado(MercadoPago(cfg()), responder).crear(**{**ARGS, "total": 1998}, producto2="deportiva")
+    d = json.loads(vistos[-1].content)
+    assert d["items"][0]["title"] == MEZCLA and len(d["items"][0]["title"]) <= 127 and d["items"][0]["quantity"] == 1
+    assert d["total_amount"] == "1998.00" == d["items"][0]["unit_price"] and d["items"][0]["external_code"] == "clasica+deportiva"
+    assert d["description"] == "Pedido OS-261216-7B783, 2x1 de apertura (2 pares)" and d["external_reference"] == "OS-261216-7B783"
+    await simulado(MercadoPago(cfg()), responder).crear(**ARGS, producto2="clasica")
+    d = json.loads(vistos[-1].content)
+    assert d["items"][0]["title"] == "2 pares de Plantilla Clásica (2x1) ORTOSTEP, pedido OS-261216-7B783" and d["total_amount"] == "1798.00"
     # Claves que no cuadran con el modo: nunca se entrega la liga, y la orden se cancela.
     for orden, modo in (("ORD01REAL", "prueba"), ("ORDTST01", "real")):
         vistos.clear()
@@ -185,6 +214,7 @@ async def probar_paypal():
     u = json.loads(vistos[0].content)["purchase_units"][0]
     assert o.liga.startswith("https://www.sandbox.paypal.com/") and vistos[0].headers["paypal-request-id"] == UUID
     assert u["amount"] == {"currency_code": "MXN", "value": "1798.00"} and u["custom_id"] == UUID and u["invoice_id"] == "OS-261216-7B783-7"
+    assert u["description"] == "Plantilla Clásica ORTOSTEP, pedido OS-261216-7B783"
     pago = {"orden": o.id, "intento": UUID, "folio": "OS-1"}
     await p.consultar(pago)
     assert len(tokens) == 1
@@ -200,6 +230,16 @@ async def probar_paypal():
     assert crudo in vistos[-1].content and json.loads(vistos[-1].content)["webhook_id"] == "WH-1" and json.loads(vistos[-1].content)["webhook_event"]["id"] == "WH-9"
     n = len(vistos)
     assert not await p.firma_valida({**h, "paypal-cert-url": "https://malo.mx/cert"}, crudo) and not await p.firma_valida({}, crudo) and len(vistos) == n
+    # 2x1: la descripción lo dice (PayPal acepta hasta 127 caracteres) y el monto es el que dio la base.
+    nuevo, largo = simulado(PayPal(cfg()), responder), "OS-261220-" + "ABCDEF0123456789" * 2
+    for folio, uno, dos, total, texto in (
+            (ARGS["folio"], "clasica", "deportiva", 1998, MEZCLA),
+            (largo, "deportiva", "clasica", 1998, f"2x1 de apertura: Plantilla Deportiva + Plantilla Clásica ORTOSTEP, pedido {largo}"),
+            (largo, "deportiva", "deportiva", 1998, f"2 pares de Plantilla Deportiva (2x1) ORTOSTEP, pedido {largo}")):
+        await nuevo.crear(**{**ARGS, "folio": folio, "producto": uno, "total": total}, producto2=dos)
+        u = json.loads(vistos[-1].content)["purchase_units"][0]
+        assert u["description"] == texto and len(u["description"]) <= 127, u["description"]
+        assert u["amount"] == {"currency_code": "MXN", "value": f"{total}.00"} and u["invoice_id"] == f"{folio}-7"
 
 
 def test_pagina():
@@ -236,6 +276,89 @@ def test_pagina():
     assert "no pagues otra vez" in falla and "no se te cobró" not in falla and f"/pagar/{UUID}/regreso/paypal" in falla
 
 
+def test_pagina_2x1():
+    g = Pagina(cfg(), ["mercadopago", "paypal"])
+    uno = {"situacion": "por_pagar", "folio": "OS-1", "producto": "clasica", "total": 1798, "ultimos": {}, "pendiente": None,
+           "producto2": None, "promo": None, "pedido_principal_folio": None}             # la base con la v10, pedido de 1 par
+    h = g.pedido(UUID, uno)
+    assert "<dt>Producto</dt><dd>Plantilla Clásica</dd>" in h and "Promoción" not in h and "2x1" not in h and h.count("<form") == 2
+    assert h == g.pedido(UUID, {k: x for k, x in uno.items() if k not in ("producto2", "promo", "pedido_principal_folio")})   # base sin la v10
+    # El principal del 2x1: los dos pares y la promoción; se paga como cualquier pedido, por el total que dio la base.
+    dos = {**uno, "producto2": "deportiva", "promo": "2x1_apertura", "total": 1998}
+    h = g.pedido(UUID, dos)
+    assert "<dt>Productos</dt><dd>Plantilla Clásica + Plantilla Deportiva</dd>" in h and "<dt>Promoción</dt><dd>2x1 de apertura</dd>" in h
+    assert "$1,998 MXN" in h and h.count("<form") == 2 and "<dt>Producto</dt>" not in h
+    assert "Plantilla Clásica + Plantilla Clásica" in g.pedido(UUID, {**dos, "producto2": "clasica", "total": 1798})
+    for s in ("pagado", "cancelado", "en_revision"):
+        assert "Plantilla Clásica + Plantilla Deportiva" in g.pedido(UUID, {**dos, "situacion": s}), s
+    raro = g.pedido(UUID, {**dos, "producto": "<b>uno", "producto2": "<i>dos", "folio": "OS-<x>"})                  # todo escapado
+    assert "&lt;b&gt;uno + &lt;i&gt;dos" in raro and "<b>" not in raro and "<i>" not in raro and "OS-&lt;x&gt;" in raro
+    # El 2.º par (folio …-2): nunca botones de pago, diga lo que diga la base; manda al pedido principal.
+    par2 = {**uno, "folio": "OS-1-2", "producto": "deportiva", "promo": "2x1_apertura", "pedido_principal_folio": "OS-1", "total": 0, "situacion": "gratis"}
+    for s in ("gratis", "por_pagar", "pendiente", "pagado", "cancelado", "solo_pruebas", "en_revision"):
+        for volvio, via, aviso in ((0, "", ""), (1, "mercadopago", ""), (0, "", "falla")):
+            h = g.pedido(UUID, {**par2, "situacion": s, "pendiente": {"proveedor": "mercadopago", "liga": "https://www.mercadopago.com.mx/x"}}, volvio, via, aviso)
+            assert "<form" not in h and "<button" not in h and "/pagar/" not in h and "http-equiv" not in h, (s, volvio, via, aviso)
+            assert "Este es el 2.º par de tu pedido" in h and "El folio OS-1-2 es el 2.º par de tu pedido OS-1" in h and "no se paga aparte" in h
+            assert "<dt>Se paga en</dt><dd>el pedido OS-1</dd>" in h and "<dt>Producto</dt><dd>Plantilla Deportiva</dd>" in h
+            assert "$0 MXN" not in h and "Tu código" not in h and "wa.me/" in h and "OS-1%20%282x1%20de%20apertura%29" in h
+    raro = g.pedido(UUID, {**par2, "folio": "OS-<1>-2", "pedido_principal_folio": 'OS-"<1>'})
+    assert "<1>" not in raro and "OS-&lt;1&gt;-2" in raro and "OS-&quot;&lt;1&gt;" in raro and "<form" not in raro
+    assert "<form" not in Pagina(cfg(), []).pedido(UUID, par2) and "2.º par" in Pagina(cfg(modo="real"), ["paypal"]).pedido(UUID, par2)
+
+
+class BaseFalsa:
+    """Contesta pago_abrir con lo que se le diga y anota qué funciones se llamaron."""
+
+    def __init__(self, respuesta: dict):
+        self.respuesta, self.llamadas = respuesta, []
+
+    async def rpc(self, funcion: str, **args):
+        self.llamadas.append(funcion)
+        return self.respuesta if funcion == "pago_abrir" else True
+
+    async def pagos_de(self, pedido: str) -> list[dict]:
+        return []
+
+
+class ProveedorFalso:
+    def __init__(self):
+        self.creados = []
+
+    async def crear(self, **k) -> Orden:
+        self.creados.append(k)
+        return Orden("ORDTST9", "https://www.mercadopago.com.mx/checkout/v1/redirect?order_id=ORDTST9", datetime.now(timezone.utc))
+
+    async def cancelar(self, orden: str, intento: str) -> None:
+        pass
+
+    async def cerrar(self) -> None:
+        pass
+
+
+async def probar_cobros_2x1():
+    abierto = {"situacion": "abierto", "folio": "OS-1", "producto": "clasica", "total": 1998, "intento": UUID, "pago": 3,
+               "orden": None, "liga": None, "reemplazadas": []}
+
+    async def abrir(respuesta: dict):
+        c = Cobros(cfg(), BaseFalsa(respuesta))
+        for p in c.proveedores.values():
+            await p.cerrar()
+        prov = c.proveedores["mercadopago"] = ProveedorFalso()
+        liga = await c.abrir(UUID, "mercadopago")
+        return liga, prov.creados, c.base.llamadas
+    # Base sin la v10 (no trae producto2): se cobra igual que siempre.
+    liga, creados, _ = await abrir(abierto)
+    assert liga and creados[0]["producto2"] is None and creados[0]["total"] == 1998 and creados[0]["folio"] == "OS-1"
+    # Principal del 2x1: el proveedor recibe el 2.º par; el monto es el de la base.
+    liga, creados, _ = await abrir({**abierto, "producto2": "deportiva", "promo": "2x1_apertura", "pedido_principal_folio": None})
+    assert liga and (creados[0]["producto"], creados[0]["producto2"], creados[0]["total"]) == ("clasica", "deportiva", 1998)
+    # El 2.º par nunca se cobra: la base lo da como gratis y, aun si un día dijera «abierto», no se abre nada.
+    for s in ("gratis", "abierto"):
+        liga, creados, llamadas = await abrir({**abierto, "situacion": s, "folio": "OS-1-2", "total": 0, "pedido_principal_folio": "OS-1"})
+        assert liga is None and not creados and "pago_guardar_liga" not in llamadas, s
+
+
 def test_freno():
     f = Freno(2, 60)
     assert [f.pasa("a"), f.pasa("a"), f.pasa("a"), f.pasa("b")] == [True, True, False, True]
@@ -250,5 +373,6 @@ if __name__ == "__main__":
             print("ok", nombre)
     asyncio.run(probar_crear_mercadopago())
     asyncio.run(probar_paypal())
+    asyncio.run(probar_cobros_2x1())
     print("ok proveedores simulados")
     print("TODO BIEN")

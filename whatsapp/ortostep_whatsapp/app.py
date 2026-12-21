@@ -236,6 +236,8 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
             return JSONResponse({"detail": "El precio va solo con números, sin $ ni comas. Por ejemplo: 1798"}, 400)
         if "ajustes_horas_validas" in m:
             return JSONResponse({"detail": "Escribe un número de horas, por ejemplo 12 (o 0 para que nunca retome solo)."}, 400)
+        if "ajustes_promo_2x1_valida" in m:   # schema_v10_2x1_apertura.sql
+            return JSONResponse({"detail": "Escribe la fecha como AAAA-MM-DD, por ejemplo 2026-12-31, o déjala vacía para que no haya 2x1."}, 400)
         return JSONResponse({"detail": "No se pudo leer o guardar en la base de datos. Intenta de nuevo."}, 502)
 
     # ---------- Panel: chats ----------
@@ -262,8 +264,12 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         for m in mensajes:
             m["archivo"] = bool(m.pop("media_url"))
             m.pop("twilio_sid")
-        return {"chat": c, "mensajes": mensajes, "pedidos": [{k: p[k] for k in ("folio", "producto", "fecha_del_pedido", "etapa")}
-                                                             for p in describir_pedidos(pedidos)]}
+        def para_el_panel(p: dict) -> dict:
+            d = {k: p[k] for k in ("folio", "producto", "fecha_del_pedido", "etapa")}
+            if p.get("segundo"):   # 2x1: su 2.º par, con su folio y su etapa
+                d["segundo"] = {k: p["segundo"][k] for k in ("folio", "producto", "etapa")}
+            return d
+        return {"chat": c, "mensajes": mensajes, "pedidos": [para_el_panel(p) for p in describir_pedidos(pedidos)]}
 
     @app.post("/panel/api/chats/{tel}/responder", dependencies=[Depends(exigir_sesion)])
     async def responder(tel: str, t: Texto):
@@ -444,7 +450,12 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
     @app.post("/panel/api/probar", dependencies=[Depends(exigir_sesion)])
     async def probar(p: Prueba):
         async def pedido_de_ejemplo():
-            return [{"folio": "OS-EJEMPLO", "producto": "clasica", "fecha": ahora()[:10], "etapa": "en_diseno"}]
+            # Uno de 1 par y uno del 2x1 de apertura (como los devuelve pedidos_por_whatsapp_v2), cada par en su etapa.
+            hoy = ahora()[:10]
+            return [{"folio": "OS-EJEMPLO", "producto": "clasica", "fecha": hoy, "etapa": "en_diseno"},
+                    {"folio": "OS-EJEMPLO2", "producto": "deportiva", "producto2": "clasica", "promo": "2x1_apertura", "gratis": False,
+                     "fecha": hoy, "etapa": "en_diseno",
+                     "segundo": {"folio": "OS-EJEMPLO2-2", "producto": "clasica", "etapa": "por_entrar_a_diseno"}}]
         mensajes = armar_mensajes([{"autor": m.autor, "tipo": "texto", "texto": m.texto} for m in p.mensajes])
         if not mensajes:
             raise HTTPException(400, "Escribe un mensaje.")

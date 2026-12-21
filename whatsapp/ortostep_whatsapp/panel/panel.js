@@ -207,6 +207,13 @@
     if (m.envio === 'failed') d.append(el('small', 'error', 'No se entregó. ' + (m.envio_error || '')));
     return d;
   }
+  // «OS-… (Plantilla Clásica, en diseño)». En un 2x1 también va su 2.º par, que tiene su propio folio y su propia etapa.
+  function pedidoTexto(p) {
+    const etapa = (e) => (ETAPAS[e] || String(e || '').replace(/_/g, ' ')).toLowerCase();
+    let t = `${p.folio} (${p.producto}, ${etapa(p.etapa)})`;
+    if (p.segundo) t += ` y su 2.º par ${p.segundo.folio} (${p.segundo.producto}, ${etapa(p.segundo.etapa)})`;
+    return t;
+  }
   async function pintarChat(alFinal) {
     const tel = actual, r = await api('chats/' + encodeURIComponent(tel));
     if (tel !== actual) return;
@@ -216,7 +223,7 @@
     $('sinChat').hidden = true; $('chat').hidden = false;
     $('cNombre').textContent = (c.nombre ? c.nombre + ' · ' : '') + telefonoBonito(c.telefono);
     $('cEstado').textContent = estadoDe(c) + (c.motivo && (c.pendiente || c.modo === 'humano') ? ': ' + c.motivo : '');
-    $('cPedidos').textContent = r.pedidos.length ? 'Pedidos de este número: ' + r.pedidos.map((p) => `${p.folio} (${p.producto}, ${(ETAPAS[p.etapa] || p.etapa.replace(/_/g, ' ')).toLowerCase()})`).join('; ') : 'Sin pedidos con este número';
+    $('cPedidos').textContent = r.pedidos.length ? 'Pedidos de este número: ' + r.pedidos.map(pedidoTexto).join('; ') : 'Sin pedidos con este número';
     $('aBot').hidden = c.modo === 'bot' && !c.pendiente;
     $('formResponder').hidden = !c.ventana_abierta; $('cerrada').hidden = c.ventana_abierta;
     const abajo = alFinal || caja.scrollHeight - caja.scrollTop - caja.clientHeight < 80;
@@ -464,7 +471,8 @@
     tiempo_diseno: 'Tiempo de diseño y fabricación', tiempo_envio: 'Tiempo de envío', precio_clasica: 'Precio · Plantilla Clásica',
     precio_deportiva: 'Precio · Plantilla Deportiva', precio_sandalia: 'Precio · Sandalia', precio_bostoniana: 'Precio · Bostoniana',
     enlace_pagina: 'Liga de la página', correo: 'Correo', metodos_pago: 'Formas de pago', facturacion: 'Factura e IVA',
-    devoluciones: 'Devoluciones de dinero', horario_asesores: 'Horario del equipo', horas_reactivar_bot: 'Horas para que el asistente retome'
+    devoluciones: 'Devoluciones de dinero', horario_asesores: 'Horario del equipo', horas_reactivar_bot: 'Horas para que el asistente retome',
+    promo_2x1_hasta: 'Último día del 2x1 de apertura (AAAA-MM-DD)'
   };
   function fichaDato(a) {
     const f = el('form', 'ficha'), largo = ['metodos_pago', 'facturacion', 'devoluciones'].includes(a.clave);
@@ -661,7 +669,23 @@
     diseno_terminado: 'Diseño terminado', en_fabricacion: 'En fabricación', enviado: 'Enviado', entregado: 'Entregado', cancelado: 'Cancelado'
   };
   const PAGOS = { cortesia: 'Cortesía', pagado: 'Pagado', cancelado: 'Cancelado', pendiente: 'Pendiente' };
+  const PROMOS = { '2x1_apertura': '2x1' };
   let resumen = null, vueltaResumen = 0;
+
+  // «Plantilla Clásica», o «Plantilla Deportiva + Plantilla Clásica» si el pedido es 2x1. Una clave que no se conoce va tal cual.
+  function productosDe(x) {
+    const nombre = (c) => PRODUCTOS[c] || c;
+    return x.producto2 ? nombre(x.producto) + ' + ' + nombre(x.producto2) : nombre(x.producto);
+  }
+  function celdaProducto(x) {
+    const td = el('td', '', productosDe(x));
+    if (x.promo) {
+      const p = el('span', 'pildora promo', PROMOS[x.promo] || x.promo);
+      p.title = x.promo === '2x1_apertura' ? '2x1 de apertura' : x.promo;
+      td.append(' ', p);
+    }
+    return td;
+  }
 
   function indicador(nombre, valor, nota, alerta, boton) {
     const t = el(boton ? 'button' : 'div', 'indicador' + (alerta ? ' alerta' : ''));
@@ -746,15 +770,19 @@
       indicador('Mensajes que no se entregaron', cifra(w.no_entregados),
         w.no_entregados > 0 ? 'WhatsApp no los pudo entregar' : '', w.no_entregados > 0)
     );
-    $('tarjetasPedidos').replaceChildren(
+    // Las claves del 2x1 llegan con schema_v10. Si alguien volvió a ejecutar la v9 sin la v10, no vienen y no se muestran.
+    const con2x1 = p.pedidos_2x1 != null;
+    $('tarjetasPedidos').replaceChildren(...[
       indicador('Pedidos nuevos', cifra(p.nuevos), p.cancelados ? plural(p.cancelados, 'cancelado', 'cancelados') : ''),
+      con2x1 ? indicador('2x1 de apertura', cifra(p.pedidos_2x1),
+        p.pares != null ? plural(p.pares, 'par', 'pares') + ' en los pedidos nuevos, sin cancelados' : 'Pedidos nuevos con 2 pares') : null,
       indicador('Pagados', cifra(p.pagados), 'Pagos recibidos en el periodo'),
       indicador('Ventas', pesos(p.ventas_mxn || 0)),
-      indicador('Ticket promedio', pesos(p.ticket_promedio_mxn), 'Por pedido pagado'),
+      indicador('Ticket promedio', pesos(p.ticket_promedio_mxn), con2x1 ? 'Por pedido pagado (un 2x1 cuenta como 1)' : 'Por pedido pagado'),
       indicador('Cortesías', cifra(p.cortesias), 'Pedidos sin costo'),
       indicador('Pedidos de personas que antes escribieron al WhatsApp', cifra(p.desde_whatsapp),
         p.nuevos ? Math.round((100 * p.desde_whatsapp) / p.nuevos) + '% de los pedidos nuevos' : '')
-    );
+    ].filter(Boolean));
 
     dibujarGraficas(d);
     const dias = d.por_dia || [];
@@ -766,12 +794,12 @@
     llenar('tMotivos', motivos.map((m) => [celda(m.motivo || 'Sin motivo', 'texto'), celda(cifra(m.veces), 'num'), barrita(m.veces, masVeces)]),
       'Ningún chat pasó a una persona en este periodo.', 3);
     llenar('tProductos', (p.por_producto || []).map((x) => [celda(PRODUCTOS[x.producto] || x.producto), celda(cifra(x.pedidos), 'num'),
-      celda(cifra(x.pagados), 'num'), celda(pesos(x.ventas_mxn || 0), 'num')]), 'Sin datos.', 4);
+      celda(x.pares == null ? '—' : cifra(x.pares), 'num'), celda(cifra(x.pagados), 'num'), celda(pesos(x.ventas_mxn || 0), 'num')]), 'Sin datos.', 5);
     const etapas = p.por_etapa || [], masPedidos = Math.max(0, ...etapas.map((x) => x.pedidos));
     llenar('tEtapas', etapas.map((x) => [celda(ETAPAS[x.etapa] || x.etapa), celda(cifra(x.pedidos), 'num'), barrita(x.pedidos, masPedidos)]), 'Sin datos.', 3);
     llenar('tUltimos', (d.ultimos_pedidos || []).map((x) => {
       const pago = el('td'); pago.append(el('span', 'pildora ' + x.pago, PAGOS[x.pago] || x.pago));
-      return [celda(x.folio), celda(fechaCorta(x.fecha)), celda(PRODUCTOS[x.producto] || x.producto), celda(pesos(x.total_mxn || 0), 'num'),
+      return [celda(x.folio), celda(fechaCorta(x.fecha)), celdaProducto(x), celda(pesos(x.total_mxn || 0), 'num'),
         pago, celda(ETAPAS[x.etapa] || x.etapa)];
     }), 'Sin pedidos en este periodo.', 6);
   }

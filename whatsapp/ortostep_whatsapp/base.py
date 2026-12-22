@@ -109,9 +109,9 @@ class Base:
         await self.marcar_atendidos(tel)
 
     async def pedidos_de(self, tel: str) -> list[dict]:
-        """Los pedidos del número, con el 2.º par de cada 2x1 y, si ya salió, su paquetería y su guía (schema_v11).
-        Si falta ese SQL usa la función de la v10 (sin guía) y, si también falta, la de la v4."""
-        for funcion in ("pedidos_por_whatsapp_v3", "pedidos_por_whatsapp_v2"):
+        """Los pedidos del número, con el 2.º par de cada 2x1, si ya salió, su paquetería y su guía (schema_v11) y si es
+        de Amazon (canal, schema_v12). Si falta ese SQL usa la función anterior: v11, v10 (sin guía) y, al final, la de la v4."""
+        for funcion in ("pedidos_por_whatsapp_v4", "pedidos_por_whatsapp_v3", "pedidos_por_whatsapp_v2"):
             try:
                 return await self.rpc(funcion, reintentar=True, p_telefono=tel) or []
             except ErrorBase as e:
@@ -170,3 +170,36 @@ class Base:
 
     async def logistica_entregado(self, folio: str, quien: str) -> dict:
         return await self.rpc("logistica_entregado", p_folio=folio, p_quien=quien)
+
+    # ---------- Pedidos de Amazon (schema_v12_amazon.sql) ----------
+    async def amazon_crear_codigo(self, amazon_pedido: str, producto: str, quien: str) -> dict:
+        """El código de un pedido de Amazon. Si ese pedido ya tenía código, devuelve el mismo (nuevo: false)."""
+        return await self.rpc("amazon_crear_codigo", p_amazon_pedido=amazon_pedido, p_producto=producto, p_quien=quien)
+
+    async def amazon_codigos(self, dias: int = 90) -> list[dict]:
+        """Los códigos de Amazon de los últimos «dias» días y los que siguen sin usar, del más nuevo al más viejo."""
+        return await self.rpc("amazon_codigos", reintentar=True, p_dias=dias) or []
+
+    async def amazon_avisos_descartar(self, ids: list[int]) -> set[int] | None:
+        """De esos avisos (los que dio tomar_avisos), los de pedidos de Amazon: la base los cancela y aquí no se mandan.
+        None si falta la v12 (entonces no hay pedidos de Amazon)."""
+        try:
+            r = await self.rpc("amazon_avisos_descartar", reintentar=True, p_ids=list(ids))
+        except ErrorBase as e:
+            if e.estado == 404:
+                return None
+            raise
+        return {int(x) for x in (r or [])}
+
+    async def amazon_salud(self) -> dict:
+        """{ok, avisos, ficha, disparadores}: si lo de la v12 sigue en su lugar (alguien pudo volver a ejecutar la v11)."""
+        return await self.rpc("amazon_salud", reintentar=True) or {}
+
+    async def tablero(self, dias: int) -> dict:
+        """El Resumen del panel. Con la v12, los pedidos de Amazon van aparte (no como cortesías); sin ella, el de la v9–v11."""
+        try:
+            return await self.rpc("wa_tablero_amazon", reintentar=True, p_dias=dias)
+        except ErrorBase as e:
+            if e.estado != 404:
+                raise
+        return await self.rpc("wa_tablero", reintentar=True, p_dias=dias)

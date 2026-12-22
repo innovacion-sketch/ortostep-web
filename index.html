@@ -22,7 +22,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="preload" as="image" href="assets/img/portada.webp" />
-<link rel="stylesheet" href="assets/css/styles.css?v=20261223" />
+<link rel="stylesheet" href="assets/css/styles.css?v=20261225" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -74,6 +74,18 @@
   <section class="hero" aria-label="Portada">
     <div class="hero-grid">
       <div class="hero-copy">
+        <!-- Pedido de Amazon: app.js muestra esto si la liga trae ?codigo= de un pedido de Amazon (todo lo que lleva
+             data-amazon="si" empieza oculto; lo que lleva data-amazon="no" se oculta en modo Amazon, también mientras se
+             revisa el código de la liga o si ya no sirve; data-amazon-valido: solo con el código de Amazon válido) -->
+        <p class="codigo-aviso" data-amazon="si" data-amazon-valido role="status" hidden>
+          <strong>Tu compra de Amazon ya está pagada.</strong>
+          <span>Solo falta tu escaneo para fabricar tus plantillas a tu medida.</span>
+        </p>
+        <!-- Si el código de la liga ya se usó, no está activo o no se pudo revisar (lo escribe app.js) -->
+        <p class="codigo-aviso is-err" id="ligaAviso" role="status" hidden>
+          <strong id="ligaAvisoTitulo"></strong>
+          <span id="ligaAvisoTexto"></span>
+        </p>
         <span class="hero-kicker">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8 1 5.4-4.9-2.6-4.9 2.6 1-5.4L4.2 7.7l5.4-.8z"/></svg>
           Plantillas a tu medida, desde casa
@@ -352,8 +364,9 @@
       </div>
       <div>
         <h2 id="garantia-titulo">Garantía y seguimiento</h2>
-        <p>Te acompañamos después de la entrega: te escribimos a los 7 y a los 30 días para saber cómo te sientes. Si algo no está bien en los primeros 30 días, ajustamos o reimprimimos tus plantillas. <a href="terminos.html#garantia">Ver condiciones de la garantía</a>.</p>
-        <div class="guarantee-points">
+        <p data-amazon="no">Te acompañamos después de la entrega: te escribimos a los 7 y a los 30 días para saber cómo te sientes. Si algo no está bien en los primeros 30 días, ajustamos o reimprimimos tus plantillas. <a href="terminos.html#garantia">Ver condiciones de la garantía</a>.</p>
+        <p data-amazon="si" hidden>Te damos seguimiento por los mensajes de tu pedido en Amazon: si algo no está bien con tus plantillas, escríbenos ahí y lo revisamos. <a href="terminos.html#amazon">Ver cómo aplica a tu compra de Amazon</a>.</p>
+        <div class="guarantee-points" data-amazon="no">
           <span>Seguimiento a los 7 días</span>
           <span>Seguimiento a los 30 días</span>
           <span>Ajuste o reimpresión en 30 días</span>
@@ -371,6 +384,13 @@
         <h2>Lo que todos nos preguntan</h2>
       </div>
       <div class="faq-list">
+        <details class="faq-item" id="faq-amazon" data-amazon="si" data-amazon-valido hidden open>
+          <summary>Compré en Amazon: ¿qué sigue?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
+          <div class="faq-answer">
+            <p>Tu compra ya está pagada en Amazon: aquí no pagas nada. Como tus plantillas se hacen a la medida de tus pies, solo falta tu escaneo. Toca «Empezar mi escaneo» y sigue los pasos con tu celular; el código de tu pedido ya va puesto.</p>
+            <p>Cuando lo envías, tus plantillas pasan a diseño y fabricación, y te las enviamos con Amazon: ahí ves cuándo van en camino.</p>
+          </div>
+        </details>
         <details class="faq-item" id="faq-2x1" data-promo hidden>
           <summary>¿Cómo funciona el 2x1 de apertura?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
           <div class="faq-answer">
@@ -386,7 +406,7 @@
         <details class="faq-item">
           <summary>¿Cuánto tarda en llegar?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
           <!-- Los tiempos y precios se cambian en el panel del WhatsApp (pestaña Datos) o en Supabase, tabla "ajustes" -->
-          <div class="faq-answer"><p>Una vez que tus datos están completos y confirmado tu pago, el diseño y la fabricación tardan <span data-ajuste="tiempo_diseno">5 a 7 días hábiles</span>; el envío a tu domicilio, <span data-ajuste="tiempo_envio">2 a 5 días hábiles</span> más. Te avisamos por WhatsApp en cada etapa.</p></div>
+          <div class="faq-answer"><p>Una vez que tus datos están completos y confirmado tu pago, el diseño y la fabricación tardan <span data-ajuste="tiempo_diseno">5 a 7 días hábiles</span>; el envío a tu domicilio, <span data-ajuste="tiempo_envio">2 a 5 días hábiles</span> más.<span data-amazon="no"> Te avisamos por WhatsApp en cada etapa.</span></p></div>
         </details>
         <details class="faq-item">
           <summary>¿Qué pasa si mi escaneo o una foto salen mal?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
@@ -403,7 +423,7 @@
             <p>Si tu médico está de acuerdo, dínoslo al hacer tu pedido para tomarlo en cuenta en el diseño. No las uses si tienes heridas abiertas, úlceras o cambios de color en la piel. Son plantillas de comodidad: no son un tratamiento ni sustituyen la consulta médica.</p>
           </div>
         </details>
-        <details class="faq-item">
+        <details class="faq-item" data-amazon="no">
           <summary>¿Cómo pago?<span class="chev" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></summary>
           <div class="faq-answer"><p>Al enviar tu pedido recibes un folio. Avísanos por WhatsApp con el botón que aparece al final y te mandamos las opciones de pago. Tu plantilla entra a producción cuando el pago está confirmado.</p></div>
         </details>
@@ -451,7 +471,8 @@
     <div class="flow-top-in">
       <img class="logo-light" src="assets/img/logo.png" alt="ORTOSTEP" width="98" height="30" />
       <img class="logo-dark" src="assets/img/logo-oscuro.png" alt="ORTOSTEP" width="98" height="30" />
-      <a class="flow-help" href="#" data-wa-link target="_blank" rel="noopener"><span class="hide-sm">¿Dudas? </span>WhatsApp</a>
+      <a class="flow-help" href="#" data-wa-link data-amazon="no" target="_blank" rel="noopener"><span class="hide-sm">¿Dudas? </span>WhatsApp</a>
+      <span class="flow-help flow-help-amazon" data-amazon="si" hidden><span class="hide-sm">¿Dudas? </span>Escríbenos por los mensajes de tu pedido en Amazon</span>
       <button type="button" class="flow-close" id="flowClose">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
         Salir
@@ -472,6 +493,14 @@
           <button type="button" data-prod="sandalia" aria-pressed="false">Sandalia · <span data-precio="sandalia">$2,498</span></button>
           <button type="button" data-prod="bostoniana" aria-pressed="false">Bostoniana · <span data-precio="bostoniana">$2,858</span></button>
         </div>
+        <!-- Con un código de una sola plantilla (el de un pedido de Amazon) no se cambia de producto: app.js oculta los botones de arriba -->
+        <p class="prod-fijo" id="prodFijo" hidden><span data-amazon="si" hidden>Es la plantilla que compraste en Amazon. ¿No es la que compraste? Antes de enviar, escríbenos por los mensajes de tu pedido en Amazon.</span><span data-amazon="no">Tu código es solo para esta plantilla.</span></p>
+      </div>
+
+      <!-- Solo en el paso 1 (app.js: pintarAvisoFlujo) -->
+      <div class="codigo-aviso codigo-aviso-claro" id="codigoAvisoFlujo" hidden>
+        <strong>Tu compra de Amazon ya está pagada.</strong>
+        <span>Solo falta tu escaneo para fabricar tus plantillas a tu medida.</span>
       </div>
 
       <div class="color-picker" id="colorPicker" hidden>
@@ -545,7 +574,7 @@
       <section class="fstep active" data-step="1" aria-labelledby="h-step1">
         <p class="eyebrow">Paso 1 · Tus datos</p>
         <h2 id="h-step1">Empecemos con tus datos</h2>
-        <p class="flead">Con esto empezamos tu pedido y te avisamos de cada avance por WhatsApp.</p>
+        <p class="flead"><span data-amazon="no">Con esto empezamos tu pedido y te avisamos de cada avance por WhatsApp.</span><span data-amazon="si" hidden>Con esto empezamos tu pedido. Tus datos solo los usamos para diseñar y fabricar tus plantillas. Si hace falta algo, te escribimos por los mensajes de tu pedido en Amazon.</span></p>
         <div class="fgrid two">
           <div class="field full">
             <label for="f-nombre">Nombre completo <small>(nombre y apellido)</small></label>
@@ -572,11 +601,11 @@
             <input id="f-estatura" type="number" inputmode="numeric" min="80" max="230" placeholder="Ej. 165" />
           </div>
           <div class="field">
-            <label for="f-correo">Correo electrónico</label>
+            <label for="f-correo">Correo electrónico<span data-amazon="si" hidden> <small>(opcional)</small></span></label>
             <input id="f-correo" type="email" autocomplete="email" inputmode="email" placeholder="tucorreo@ejemplo.com" />
           </div>
           <div class="field">
-            <label for="f-whatsapp">WhatsApp <small>(10 dígitos)</small></label>
+            <label for="f-whatsapp"><span data-amazon="no">WhatsApp <small>(10 dígitos)</small></span><span data-amazon="si" hidden>Celular <small>(opcional, 10 dígitos)</small></span></label>
             <input id="f-whatsapp" type="tel" autocomplete="tel-national" inputmode="tel" placeholder="Ej. 55 1234 5678" />
           </div>
         </div>
@@ -982,8 +1011,9 @@
 
         <div class="box">
           <h3>Datos de entrega</h3>
-          <p>El envío es <strong>gratis</strong> a todo México.</p>
-          <div class="fgrid two">
+          <p data-amazon="no">El envío es <strong>gratis</strong> a todo México.</p>
+          <p data-amazon="si" hidden>Te lo enviamos con Amazon, a la dirección de tu compra en Amazon. Aquí no tienes que escribirla.</p>
+          <div class="fgrid two" data-amazon="no">
             <div class="field full"><label for="f-dir-calle">Calle y número</label><input id="f-dir-calle" type="text" autocomplete="address-line1" placeholder="Ej. Av. Insurgentes Sur 1234, int. 5" /></div>
             <div class="field"><label for="f-dir-colonia">Colonia</label><input id="f-dir-colonia" type="text" autocomplete="address-line2" /></div>
             <div class="field"><label for="f-dir-cp">Código postal</label><input id="f-dir-cp" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="5" placeholder="5 dígitos" /></div>
@@ -1005,7 +1035,7 @@
         </div>
 
         <div class="box box-dashed">
-          <label for="f-cupon" style="font-weight:800;display:block;margin-bottom:8px">¿Tienes un código de cortesía o promoción?</label>
+          <label for="f-cupon" style="font-weight:800;display:block;margin-bottom:8px"><span data-amazon="no">¿Tienes un código de cortesía o promoción?</span><span data-amazon="si" hidden>El código de tu pedido de Amazon</span></label>
           <div class="coupon-row field">
             <input id="f-cupon" type="text" placeholder="Escribe tu código" autocomplete="off" autocapitalize="characters" spellcheck="false" />
             <button type="button" class="btn btn-teal" id="btnCupon">Aplicar</button>
@@ -1016,7 +1046,7 @@
             <div class="row"><span id="totProd">Plantilla Clásica</span><span id="totPrecio">$1,598</span></div>
             <div class="row promo" id="totPar2Row" hidden><span id="totPar2">Plantilla Clásica · 2x1 de apertura</span><span>Gratis</span></div>
             <div class="row" id="totDescRow" hidden><span>Código de cortesía</span><span id="totDesc">−$1,598</span></div>
-            <div class="row"><span>Envío</span><span>Gratis</span></div>
+            <div class="row"><span>Envío</span><span id="totEnvio">Gratis</span></div>
             <div class="row total"><span>Total</span><span id="totTotal">$1,598 MXN</span></div>
           </div>
           <p class="hint" id="pagoHint" style="margin:8px 0 0">Al confirmar tu pedido te escribimos por WhatsApp para completar tu pago.</p>
@@ -1170,10 +1200,11 @@
       <div>
         <h2 class="fh">Contacto</h2>
         <ul class="footer-links">
-          <li><a href="mailto:hola@ortostep.com.mx">hola@ortostep.com.mx</a></li>
-          <li><a href="#" data-wa-link>WhatsApp</a></li>
+          <li data-amazon="no"><a href="mailto:hola@ortostep.com.mx">hola@ortostep.com.mx</a></li>
+          <li data-amazon="no"><a href="#" data-wa-link>WhatsApp</a></li>
         </ul>
-        <p>¿Dudas con tu escaneo o tu pedido? Escríbenos y te acompañamos en todo el proceso.</p>
+        <p data-amazon="no">¿Dudas con tu escaneo o tu pedido? Escríbenos y te acompañamos en todo el proceso.</p>
+        <p data-amazon="si" hidden>¿Compraste en Amazon? Escríbenos por los mensajes de tu pedido en Amazon.</p>
       </div>
     </div>
     <div class="footer-bottom">
@@ -1183,7 +1214,7 @@
   </div>
 </footer>
 
-<a class="wa-float" id="waFloat" href="#" data-wa-link target="_blank" rel="noopener" aria-label="Escríbenos por WhatsApp">
+<a class="wa-float" id="waFloat" href="#" data-wa-link data-amazon="no" target="_blank" rel="noopener" aria-label="Escríbenos por WhatsApp">
   <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.6 7.3L3 21l2.2-5.4A8.4 8.4 0 1 1 21 11.5z"/><path d="M9.2 8.6c.2-.4.5-.4.7-.4h.5c.2 0 .4 0 .5.4l.6 1.4c.1.2 0 .4-.1.6l-.4.5c-.1.1-.2.3 0 .5.3.6 1.4 1.7 2.1 2 .2.1.4.1.5-.1l.5-.6c.1-.2.4-.2.6-.1l1.3.6c.2.1.4.2.4.4 0 .3-.1 1-.6 1.3-.5.4-1.2.5-2 .2-1-.3-2.3-1-3.3-2.1-1-1-1.6-2.2-1.8-3-.2-.8.2-1.4.4-1.6z" fill="currentColor" stroke="none"/></svg>
   <span>WhatsApp</span>
 </a>
@@ -1196,6 +1227,6 @@
 <script src="assets/js/postura.js?v=20261220"></script>
 <script src="assets/js/grabadora.js?v=20261220"></script>
 <script src="assets/js/zonas-dolor.js?v=20261220"></script>
-<script src="assets/js/app.js?v=20261223"></script>
+<script src="assets/js/app.js?v=20261225"></script>
 </body>
 </html>

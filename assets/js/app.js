@@ -47,6 +47,28 @@
     var h = Array.prototype.map.call(b, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
     return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
   }
+  // Igual que codigo_limpio() en la base: no importan espacios, acentos, el punto que pone el teclado ni los asteriscos de WhatsApp.
+  function limpiarCodigo(s) { return String(s == null ? '' : s).toUpperCase().normalize('NFD').replace(/N\u0303/g, 'Ñ').replace(/[^A-Z0-9Ñ-]/g, ''); }
+
+  /* ---------- Código en la liga (?codigo=…) ----------
+     El comprador de Amazon recibe, por los mensajes de Amazon, https://ortostep.com.mx/?codigo=… (ver
+     supabase/schema_v12_amazon.sql). Se lee una sola vez y se quita de la barra de direcciones, para que no se comparta
+     sin querer al copiar la dirección. Cuando ya se leyó el avance guardado, se pone en el campo del código y se revisa
+     (ponerCodigoLiga, al final). Mientras no se revisa, se recuerda en esta pestaña: si la página se recarga antes
+     (por ejemplo, porque se publicó una versión nueva), no se pierde. */
+  var LIGA_KEY = 'ortostep-codigo-liga';
+  function olvidarCodigoLiga() { try { sessionStorage.removeItem(LIGA_KEY); } catch (e) { /* nada */ } }
+  var codigoLiga = (function () {
+    var m = /[?&]codigo=([^&#]*)/i.exec(location.search), c = '';
+    if (!m) { try { return sessionStorage.getItem(LIGA_KEY) || ''; } catch (e) { return ''; } }
+    try {
+      var resto = location.search.slice(1).split('&').filter(function (x) { return !/^codigo=/i.test(x); }).join('&');
+      window.history.replaceState(window.history.state, '', location.pathname + (resto ? '?' + resto : '') + location.hash);
+    } catch (e) { /* sin historial: la dirección se queda como llegó */ }
+    try { c = limpiarCodigo(decodeURIComponent(m[1].replace(/\+/g, ' '))); } catch (e) { c = limpiarCodigo(m[1]); }
+    try { if (c) sessionStorage.setItem(LIGA_KEY, c); else sessionStorage.removeItem(LIGA_KEY); } catch (e) { /* nada */ }
+    return c;
+  })();
 
   /* ---------- Generales ---------- */
   var yearEl = $('year'); if (yearEl) yearEl.textContent = new Date().getFullYear();
@@ -151,11 +173,15 @@
     if (window.matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0) return false;
     return true;
   }
-  var qrDone = false;
   function siteUrl() {
     return /^https?:$/.test(location.protocol) && !/^(localhost|127\.)/.test(location.hostname)
       ? location.origin + location.pathname
       : 'https://ortostep.com.mx/';
+  }
+  // La dirección para seguir en el celular o en otro navegador. Con el código de un pedido de Amazon lo lleva: allá no
+  // está el avance guardado y el comprador no tiene por qué saberse el código.
+  function ligaParaSeguir() {
+    return siteUrl() + (esAmazon() ? '?codigo=' + encodeURIComponent(S.cupon.code) : '');
   }
   // Instagram, Facebook, TikTok… abren los enlaces en su propio navegador, donde la cámara suele fallar
   // y el avance no pasa a Safari o Chrome. Se avisa desde el primer paso, no hasta que toca grabar.
@@ -179,29 +205,39 @@
     $('navTexto').textContent = (dentro ? 'Estás dentro de ' + dentro + ' y ahí la cámara puede fallar al grabar tus videos. Toca el menú (⋯) y elige «Abrir en el navegador», o copia el enlace y pégalo en ' + navegadorBueno() + '.'
       : 'Este navegador no puede grabar tus videos. Copia el enlace y pégalo en ' + navegadorBueno() + '.') + ' Hazlo antes de empezar: tu avance no se pasa de un navegador a otro.';
     if (/Android/i.test(navigator.userAgent)) {
-      $('navChrome').href = 'intent://' + siteUrl().replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end';
+      $('navChrome').href = 'intent://' + ligaParaSeguir().replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end';
       $('navChrome').hidden = false;
     }
   }
   $('navCopiar').addEventListener('click', function () {
-    var b = this, url = siteUrl() + '#empezar-escaneo';
+    var b = this, url = ligaParaSeguir() + '#empezar-escaneo';
     function listo() { b.textContent = 'Enlace copiado'; setTimeout(function () { b.textContent = 'Copiar el enlace'; }, 3000); }
     function aMano() { window.prompt('Copia este enlace:', url); }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(listo, aMano); else aMano();
   });
+  var qrUrl = '', qrPedido = false, QR_RESPALDO = $('qrBox').innerHTML;
+  function pintarQR() {
+    if (!window.QRCode) return;
+    try {
+      var box = $('qrBox'); box.innerHTML = '';
+      new window.QRCode(box, { text: qrUrl, width: 190, height: 190, colorDark: '#1E2033', colorLight: '#ffffff', correctLevel: window.QRCode.CorrectLevel.M });
+      var img = box.querySelector('img'); if (img) img.alt = 'Código QR para abrir ORTOSTEP en tu celular';
+    } catch (e) { /* se queda el QR de respaldo */ }
+  }
+  // Se vuelve a dibujar si cambia la dirección (el código de Amazon se revisó después de abrir este aviso).
   function makeQR() {
-    if (qrDone) return; qrDone = true;
-    var url = siteUrl();
+    var url = ligaParaSeguir();
+    if (url === qrUrl) return;
+    qrUrl = url;
     $('gateUrl').textContent = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    // El QR de respaldo (assets/img/qr.png) no lleva el código: con código no se muestra, queda la dirección escrita.
+    if (!window.QRCode) $('qrBox').innerHTML = url === siteUrl() ? QR_RESPALDO : '';
+    else { pintarQR(); return; }
+    if (qrPedido) return; // el programa del QR ya viene en camino y dibuja la dirección de ese momento
+    qrPedido = true;
     var s = document.createElement('script');
     s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
-    s.onload = function () {
-      try {
-        var box = $('qrBox'); box.innerHTML = '';
-        new window.QRCode(box, { text: url, width: 190, height: 190, colorDark: '#1E2033', colorLight: '#ffffff', correctLevel: window.QRCode.CorrectLevel.M });
-        var img = box.querySelector('img'); if (img) img.alt = 'Código QR para abrir ORTOSTEP en tu celular';
-      } catch (e) { /* se queda el QR de respaldo */ }
-    };
+    s.onload = pintarQR;
     document.head.appendChild(s);
   }
   $('gateClose').addEventListener('click', function () { closeDialog(gate); });
@@ -319,7 +355,20 @@
     if (promoVigente() && falta > 0 && falta < 2147000000) timerPromo = setTimeout(function () { pintarPromo(); }, falta + 1000);
   }
   function cortesiaValida() { return !!(S.cupon && S.cupon.valid === true); }
-  function promoAplica() { return promoVigente() && PROMO.indexOf(S.product) >= 0 && !cortesiaValida(); }
+  // Código de un pedido de Amazon (schema_v12): ya se pagó en Amazon. Es de 1 par, sin 2x1, sin pago y sin WhatsApp.
+  function esAmazon() { return cortesiaValida() && S.cupon.amazon === true; }
+  // Llegó por la liga de un pedido de Amazon: la página sigue en modo Amazon (sin 2x1, sin pago y sin WhatsApp) aunque
+  // el código todavía se esté revisando, no se haya podido revisar, ya no sirva (se usó o se apagó) o se vuelva a abrir
+  // la liga ya usada. Solo sale de ahí si la persona toca «Quitar» a propósito. Así, un segundo toque en «Enviar»
+  // nunca convierte la compra de Amazon en un pedido de la página con precio normal.
+  function modoAmazon() {
+    if (esAmazon()) return true;
+    if (S.cupon && (S.cupon.amazon === true || S.cupon.liga === true)) return true;
+    return !!codigoLiga && !cortesiaValida();
+  }
+  // La plantilla para la que sirve el código ('' si sirve para cualquiera): el pedido queda fijo en ella.
+  function productoDelCodigo() { var p = cortesiaValida() && S.cupon.producto; return p && PRODUCTS[p] ? p : ''; }
+  function promoAplica() { return promoVigente() && PROMO.indexOf(S.product) >= 0 && !cortesiaValida() && !modoAmazon(); }
   function par2Marcado() { return checkedVal('par2'); }
   // Un envío anterior quedó en duda (se perdió la respuesta) y llevaba 2.º par: ese par, si el producto no cambió.
   var dudosoVisto = null, dudosoPares = null;
@@ -339,14 +388,15 @@
   function par2() {
     var v = par2Marcado();
     if (promoAplica() && PROMO.indexOf(v) >= 0) return v;
-    return !promoVigente() && !cortesiaValida() ? par2DelDudoso() : '';
+    return !promoVigente() && !cortesiaValida() && !modoAmazon() ? par2DelDudoso() : '';
   }
   // Con código de cortesía el pedido es de 1 par, pero al enviar va también el 2.º par que tenía elegido: si al registrar
   // el código ya no sirve (se agotó o venció mientras subían los videos), el servidor hace el 2x1 en lugar de cobrar 1 par
   // a precio completo. Si el código sí se usa, el servidor no hace el 2x1 (lo anota en segundo_par_descartado).
+  // Con el código de un pedido de Amazon nunca va: si ya no sirviera, el comprador no debe terminar con un 2x1 por pagar.
   function par2ConCortesia() {
     var v = par2Marcado();
-    if (!cortesiaValida() || !promoVigente() || PROMO.indexOf(S.product) < 0 || PROMO.indexOf(v) < 0) return '';
+    if (!cortesiaValida() || esAmazon() || !promoVigente() || PROMO.indexOf(S.product) < 0 || PROMO.indexOf(v) < 0) return '';
     return v === S.product || !erroresPar2(v).length ? v : ''; // una mezcla sin sus respuestas no se manda
   }
   // 0 con cortesía; con 2.º par, el precio del más caro; si no, el del primero.
@@ -360,23 +410,28 @@
   function pintarPromo() {
     var vig = promoVigente(), enPromo = PROMO.indexOf(S.product) >= 0, gratis = cortesiaValida(), avisoNuevo = false;
     var p1 = PRODUCTS[S.product], fin = fechaFin(promoFin());
+    // Al comprador de Amazon no se le ofrece el 2x1 (ya compró en Amazon), tampoco mientras se revisa el código de su liga
+    // ni si su código ya no sirve: modoAmazon().
+    var amz = esAmazon(), modo = modoAmazon(), verPromo = vig && !modo;
     // Portada, Productos, tarjetas, pregunta frecuente y la nota junto al código
     qsa('[data-promo]').forEach(function (el) {
       var k = el.getAttribute('data-promo-producto');
-      el.hidden = !vig || (!!k && PROMO.indexOf(k) < 0);
+      el.hidden = !verPromo || (!!k && PROMO.indexOf(k) < 0);
     });
     if (fin) qsa('[data-promo-fin]').forEach(function (el) { el.textContent = fin; });
     qsa('[data-promo-precio]').forEach(function (el) {
       var k = el.getAttribute('data-promo-precio');
       el.textContent = money(k === 'mezcla' ? Math.max(PRODUCTS.clasica.price, PRODUCTS.deportiva.price) : PRODUCTS[k].price);
     });
+    // En modo Amazon los accesos a WhatsApp se ocultan (data-amazon="no"): nunca se arma un mensaje sobre un pedido de Amazon.
     if (WA) qsa('[data-wa-link]').forEach(function (a) {
-      a.href = waLink('Hola, quiero información de las plantillas personalizadas ORTOSTEP' + (vig ? ' y del 2x1 de apertura.' : '.'));
+      a.href = waLink('Hola, quiero información de las plantillas personalizadas ORTOSTEP' + (verPromo ? ' y del 2x1 de apertura.' : '.'));
     });
 
-    // Bloque del 2.º par, junto al producto. Con cortesía queda deshabilitado sin borrar la elección.
+    // Bloque del 2.º par, junto al producto. Con cortesía queda deshabilitado sin borrar la elección; con el código de
+    // Amazon no se muestra.
     var box = $('par2Box'), radios = qsa('input[name="par2"]', flow);
-    box.hidden = !(vig && enPromo);
+    box.hidden = !(verPromo && enPromo);
     box.classList.toggle('is-off', gratis);
     radios.forEach(function (r) {
       if (r.value !== 'no') r.closest('label').hidden = PROMO.indexOf(r.value) < 0;
@@ -401,7 +456,7 @@
     // Solo cuenta lo que vio (flujo abierto) o lo de un pedido empezado: la elección automática de quien solo vio la portada no.
     if (p2) { if (!flow.hidden || (promoLista && hasProgress())) par2Prometido = p2; }
     else if (par2Prometido && !S.sending) {
-      if (vig) par2Prometido = ''; // lo quitó ella (1 par, cortesía u otro producto)
+      if (vig || modo) par2Prometido = ''; // lo quitó ella (1 par, cortesía, código de Amazon u otro producto)
       else if (promoLista) {
         radios.forEach(function (r) { r.checked = false; });
         par2Prometido = ''; avisoFinPromo = true; avisoNuevo = true;
@@ -409,7 +464,7 @@
         saveSoon();
       }
     }
-    if (vig) avisoFinPromo = avisoPendiente = false;
+    if (vig || modo) avisoFinPromo = avisoPendiente = false;
     var porDudoso = !vig && !!p2; // solo con un envío en duda que llevaba 2.º par (par2DelDudoso)
     if (porDudoso) avisoFinPromo = avisoPendiente = false;
     $('promoFin').hidden = !avisoFinPromo && !porDudoso;
@@ -418,7 +473,7 @@
 
     // Cabecera, vista previa del paso 2 y paso 7
     $('fpName').textContent = p2 ? nombrePares(S.product, p2) : p1.name;
-    $('fpPrice').textContent = p2 ? money(totalPedido(p2)) + ' MXN por los 2 pares · 2x1 de apertura' : priceText(S.product);
+    $('fpPrice').textContent = amz ? 'Pagado en Amazon · 1 par' : modo ? 'Compra de Amazon · 1 par' : p2 ? money(totalPedido(p2)) + ' MXN por los 2 pares · 2x1 de apertura' : priceText(S.product);
     $('spVerbo').textContent = !p2 ? 'se diseña tu' : mix ? 'se diseñan tus 2 pares:' : 'se diseñan tus';
     $('spProduct').textContent = !p2 ? p1.name : mix ? p1.name + ' y ' + PRODUCTS[p2].name : nombrePares(S.product, p2);
     $('h-step7').textContent = mix ? '¿Para qué vas a usar tu ' + p1.name + '?' : p2 ? '¿Para qué las vas a usar?' : '¿Para qué la vas a usar?';
@@ -429,11 +484,48 @@
     qsa('[data-para]', $('par2Actividad')).forEach(function (el) { el.hidden = el.getAttribute('data-para') !== p2; });
     syncUso();
 
+    pintarCodigo();
     paintTotals();
     if (S.step === 8) buildSummary();
     pintarPasos();
     return avisoNuevo;
   }
+  /* Lo que cambia con el código de un pedido de Amazon o con un código de una sola plantilla. Sin código, o con un código
+     de cortesía para cualquier plantilla, la página queda igual que siempre. Lo llama pintarPromo. */
+  var ligaEstado = ''; // código de la liga: '' (no hay), 'revisando', 'ok', 'no' (no sirve) o 'error' (no se pudo revisar)
+  function pintarCodigo() {
+    var amz = esAmazon(), modo = modoAmazon(), fijo = productoDelCodigo();
+    // Textos con data-amazon="si" / "no" (portada, preguntas frecuentes, paso 1, entrega, WhatsApp y campo del código):
+    // siguen modoAmazon(). Los que dicen «tu compra ya está pagada» (data-amazon-valido) solo salen con el código válido.
+    qsa('[data-amazon]').forEach(function (el) {
+      el.hidden = el.getAttribute('data-amazon') === 'si' ? !(el.hasAttribute('data-amazon-valido') ? amz : modo) : modo;
+    });
+    pintarAvisoFlujo();
+    // La plantilla del código queda fija: sin los botones para cambiar de producto.
+    flow.querySelector('.prod-switch').hidden = !!fijo;
+    $('prodFijo').hidden = !fijo;
+    // El código de Amazon no se escribe: se quita a propósito con «Quitar» (si no, una tecla lo borraría sin querer).
+    // En modo Amazon, aunque el código ya no sirva: borrarlo sacaría a la persona del modo Amazon sin darse cuenta.
+    var btn = $('btnCupon'), quitar = modo && !!codigoEscrito();
+    $('f-cupon').readOnly = quitar;
+    if (!btn.disabled) btn.textContent = quitar ? 'Quitar' : 'Aplicar';
+    // Portada: el código de la liga ya no sirve o no se pudo revisar.
+    // (También al volver a abrir la página con un código de Amazon que ya no sirve.)
+    var malo = cortesiaValida() ? '' : ligaEstado === 'error' ? 'error'
+      : ligaEstado === 'no' || (modo && S.cupon && S.cupon.valid === false) ? 'no' : '';
+    $('ligaAviso').hidden = !malo;
+    if (malo) {
+      $('ligaAvisoTitulo').textContent = malo === 'no' ? 'El código de tu liga ya se usó o no está activo.' : 'No pudimos revisar el código de tu liga.';
+      $('ligaAvisoTexto').textContent = malo === 'no'
+        ? 'Si ya enviaste tu escaneo con ese código, tu pedido quedó registrado y no tienes que hacer nada más. Si compraste en Amazon y todavía no lo haces, escríbenos por los mensajes de tu pedido en Amazon.'
+        : 'Revisa tu conexión a internet: lo intentamos otra vez en cuanto vuelva, o al empezar tu escaneo.';
+    }
+    // La dirección del QR y la de «Abrir en Chrome» llevan el código de Amazon.
+    if (!gate.hidden) makeQR();
+    if (!$('navAviso').hidden) pintarNavegador();
+  }
+  // El aviso «Tu compra de Amazon ya está pagada» dentro del pedido: solo en el paso 1 (en el celular ocupaba media pantalla en cada paso).
+  function pintarAvisoFlujo() { $('codigoAvisoFlujo').hidden = !(esAmazon() && S.step === 1); }
   var STEP_NAMES = ['Tus datos', 'Tu escaneo', 'Tus fotos', 'Tu marcha en video', 'Zonas de presión', 'Datos para tu comodidad', 'Tu actividad y tu calzado', 'Tu objetivo y envío'];
   /* Zonas de presión o incomodidad (en los datos se llaman «dolor»). zona = nombre general con el que trabaja el programa de extracción (worker/…/ficha.py);
      nombre = la parte exacta, la que ven el cliente y la diseñadora. El dibujo y la forma de cada zona
@@ -700,7 +792,9 @@
 
   /* ---------- Abrir / cerrar ---------- */
   function setProduct(p) {
-    if (!sePuedePedir(p)) p = primeroQueSePuede(); // un avance guardado o un botón viejo no abren uno que no se vende
+    var fijo = productoDelCodigo();
+    if (fijo) p = fijo; // el código es de una sola plantilla (la que se compró en Amazon): cualquier botón abre esa
+    else if (!sePuedePedir(p)) p = primeroQueSePuede(); // un avance guardado o un botón viejo no abren uno que no se vende
     var antes = S.product, m2 = par2Marcado();
     S.product = p;
     // 2x1: si tenía dos pares iguales, siguen iguales con el producto nuevo.
@@ -748,6 +842,7 @@
   }
   function openFlow(product, force) {
     pendingProduct = product || pendingProduct;
+    reintentarLiga();
     if (!force && isDesktop() && !flow.classList.contains('is-desktop')) {
       makeQR();
       openDialog(gate, $('gateTitle'));
@@ -796,6 +891,8 @@
   });
   $('resetFlow').addEventListener('click', function () {
     if (!window.confirm('¿Borrar todo tu avance y empezar de nuevo? Se eliminarán tus respuestas, videos y fotos guardados en este celular.')) return;
+    // El código de un pedido de Amazon se conserva: el comprador no tiene por qué volver a abrir su liga.
+    if (esAmazon()) try { sessionStorage.setItem(LIGA_KEY, S.cupon.code); } catch (e) { /* nada */ }
     S.done = true; // que un guardado pendiente no reviva el avance borrado
     clearSaved().then(function () {
       histSalir(function () { sinAncla(); S.step = 1; histPoner(true); location.reload(); });
@@ -1022,6 +1119,7 @@
     $('btnNext').style.display = n === 8 ? 'none' : '';
     $('btnResumen').hidden = !(S.maxStep === 8 && n < 7);
     $('pasosAyuda').hidden = S.maxStep < 2;
+    pintarAvisoFlujo();
     hideAlert();
     if (n === 8) buildSummary();
     if (!modo && n !== antes) histPoner(true, { antes: antes });
@@ -1099,8 +1197,10 @@
       if (!(peso >= 15 && peso <= 250)) errs.push('Tu peso en kg');
       var est = parseFloat(val('f-estatura'));
       if (!(est >= 80 && est <= 230)) errs.push('Tu estatura en cm');
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val('f-correo'))) errs.push('Un correo electrónico válido');
-      if (!phone10()) errs.push('Tu WhatsApp a 10 dígitos');
+      // Compra de Amazon: el correo y el celular son opcionales (le escribimos por los mensajes de Amazon).
+      var amzDatos = modoAmazon();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val('f-correo')) && !(amzDatos && !val('f-correo'))) errs.push(amzDatos ? 'Un correo electrónico válido (o déjalo vacío)' : 'Un correo electrónico válido');
+      if (!phone10() && !(amzDatos && !val('f-whatsapp'))) errs.push(amzDatos ? 'Tu celular a 10 dígitos (o déjalo vacío)' : 'Tu WhatsApp a 10 dígitos');
     }
     if (step === 2) {
       if (!accepted('scan-derecho')) errs.push(fileErr('scan-derecho', 'El video de tu pie derecho'));
@@ -1173,13 +1273,16 @@
     if (promoAplica() && !par2Marcado()) errs.push('Elegir tu segundo par del 2x1 (arriba, junto al producto) o «Solo quiero 1 par»');
     if (esCalzado(S.product) && !checkedVal('upper-color')) errs.push('El color de tu ' + PRODUCTS[S.product].name.toLowerCase() + ' (arriba, junto al producto)');
     if (val('f-objetivo').length < 5) errs.push('Tu objetivo, en tus palabras');
-    if (val('f-dir-calle').length < 5) errs.push('Tu calle y número');
-    if (!val('f-dir-colonia')) errs.push('Tu colonia');
-    if (!/^\d{5}$/.test(val('f-dir-cp'))) errs.push('Tu código postal (5 dígitos)');
-    if (!val('f-dir-ciudad')) errs.push('Tu ciudad o municipio');
-    if (!val('f-dir-estado')) errs.push('Tu estado');
+    if (!modoAmazon()) { // con Amazon se envía a la dirección de la compra en Amazon: aquí no se pide
+      if (val('f-dir-calle').length < 5) errs.push('Tu calle y número');
+      if (!val('f-dir-colonia')) errs.push('Tu colonia');
+      if (!/^\d{5}$/.test(val('f-dir-cp'))) errs.push('Tu código postal (5 dígitos)');
+      if (!val('f-dir-ciudad')) errs.push('Tu ciudad o municipio');
+      if (!val('f-dir-estado')) errs.push('Tu estado');
+    }
     // Un código escrito sin aplicar no cuenta: se enviaría con el precio normal sin que la persona lo note.
-    avisoCodigo = $('btnCupon').disabled || codigoEscrito() !== (S.cupon ? S.cupon.code : '');
+    // En modo Amazon, el código de la liga que no se pudo revisar (sin conexión) se revisa al tocar «Enviar».
+    avisoCodigo = $('btnCupon').disabled || (codigoEscrito() !== (S.cupon ? S.cupon.code : '') && !(modoAmazon() && codigoEscrito() === codigoLiga));
     if (avisoCodigo) errs.push($('btnCupon').disabled ? 'Esperar un momento: estamos revisando tu código' : 'Tocar «Aplicar» junto a tu código, o borrarlo si no lo vas a usar');
     if (!$('f-consent').checked) errs.push('Aceptar el aviso de privacidad y los términos');
     [1, 2, 3, 4, 5, 6, 7].forEach(function (n) {
@@ -1994,42 +2097,77 @@
     return Promise.race([pedido, limite]);
   }
   function paintCupon() {
-    var msg = $('cuponMsg'), c = S.cupon;
+    var msg = $('cuponMsg'), c = S.cupon, fijo = productoDelCodigo();
     msg.className = 'cupon-msg';
     if (!c) { msg.textContent = ''; }
-    else if (c.valid === true) { msg.classList.add('ok'); msg.textContent = 'Código válido: tu pedido es de cortesía y no tienes que pagar nada. Se aplica al enviarlo.'; }
+    else if (c.valid === true && c.amazon === true) { msg.classList.add('ok'); msg.textContent = 'Es el código de tu pedido de Amazon: tu compra ya está pagada y aquí no pagas nada. Se aplica al enviar tu pedido.'; }
+    else if (c.valid === true) { msg.classList.add('ok'); msg.textContent = 'Código válido: tu pedido es de cortesía y no tienes que pagar nada. Se aplica al enviarlo.' + (fijo ? ' Es solo para ' + PRODUCTS[fijo].name + '.' : ''); }
     else if (c.valid === false) { msg.classList.add('err'); msg.textContent = 'Ese código no es válido, ya se usó o venció. Revísalo e inténtalo de nuevo.'; }
     else { msg.classList.add('ok'); msg.textContent = 'Anotamos tu código ' + c.code + '. Lo validamos al confirmar tu pedido por WhatsApp.'; }
-    pintarPromo(); // con cortesía es 1 par: el 2x1 se deshabilita (sin borrar la elección) y cambian los totales
+    // Un código de una sola plantilla deja el pedido en esa plantilla (setProduct vuelve a pintar todo).
+    if (fijo && fijo !== S.product) setProduct(fijo);
+    else pintarPromo(); // con cortesía es 1 par: el 2x1 se deshabilita (sin borrar la elección) y cambian los totales
   }
   function paintTotals() {
-    var p = PRODUCTS[S.product], free = cortesiaValida(), p2 = par2();
+    var p = PRODUCTS[S.product], free = cortesiaValida(), p2 = par2(), amz = esAmazon();
     var enPromo = promoVigente() && PROMO.indexOf(S.product) >= 0;
     // 2x1: se cobra el par más caro y el otro va como «Gratis».
     var cobra = p, regalo = null;
     if (p2) { if (PRODUCTS[p2].price > p.price) { cobra = PRODUCTS[p2]; regalo = p; } else regalo = PRODUCTS[p2]; }
     $('totProd').textContent = cobra.name;
-    $('totPrecio').textContent = money(cobra.price);
+    $('totPrecio').textContent = amz ? 'Pagado en Amazon' : money(cobra.price);
     $('totPar2Row').hidden = !regalo;
     if (regalo) $('totPar2').textContent = regalo.name + ' · 2x1 de apertura';
-    $('totDescRow').hidden = !free;
+    $('totDescRow').hidden = !free || amz;
     $('totDesc').textContent = '−' + money(p.price);
-    $('totTotal').textContent = money(totalPedido(p2)) + ' MXN';
-    $('pagoHint').textContent = free
+    $('totEnvio').textContent = amz ? 'Incluido' : 'Gratis';
+    var sinCodigoAmz = !amz && modoAmazon();
+    $('totTotal').textContent = sinCodigoAmz ? 'Por confirmar' : money(totalPedido(p2)) + ' MXN';
+    if (sinCodigoAmz) $('totPrecio').textContent = 'Compra de Amazon';
+    $('pagoHint').textContent = amz ? 'Tu compra de Amazon ya está pagada: aquí no pagas nada. Tu pedido es de 1 par.'
+      : sinCodigoAmz ? 'Todavía no podemos confirmar el código de tu pedido de Amazon. No pagues nada aquí: al enviar lo revisamos otra vez.'
+      : free
       ? 'Tu código cubre todo el pedido: no tienes que pagar nada.' + (enPromo ? ' Con código de cortesía es 1 par: el 2x1 no se combina.' : '')
       : (p2 ? '2x1 de apertura: 2 pares por ' + money(totalPedido(p2)) + ' MXN. ' : '') +
         (S.cupon && S.cupon.valid == null ? 'Si tu código es válido, tu pedido sale gratis' + (enPromo ? ' (con código es 1 par: el 2x1 no se combina)' : '') + '. ' : '') + (PAGOS
           ? 'Al enviar tu pedido puedes pagar en línea o por transferencia.'
           : 'Al enviar tu pedido, avísanos por WhatsApp con tu folio y te mandamos las opciones de pago.');
   }
-  // Igual que codigo_limpio() en la base: no importan espacios, acentos, el punto que pone el teclado ni los asteriscos de WhatsApp.
-  function codigoEscrito() { return val('f-cupon').toUpperCase().normalize('NFD').replace(/N\u0303/g, 'Ñ').replace(/[^A-Z0-9Ñ-]/g, ''); }
-  $('f-cupon').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('btnCupon').click(); } });
+  function codigoEscrito() { return limpiarCodigo(val('f-cupon')); }
+  // ¿Sirve el código? → { valid, producto, amazon }. Pregunta a validar_cupon_v2 (schema_v12_amazon.sql), que además dice
+  // para qué plantilla es y si es de un pedido de Amazon. Si la base todavía no la tiene, pregunta a validar_cupon (v7),
+  // que solo dice sí o no: así la página no se descompone antes de ejecutar la v12. Sin conexión, falla.
+  var sinV2 = false;
+  function revisarCodigo(code) {
+    // v1: la base vieja no dice la plantilla ni si es de Amazon (sinDetalle).
+    function v1() { return rpc('validar_cupon', { p_codigo: code }).then(function (ok) { return { valid: ok === true, producto: null, amazon: false, sinDetalle: true }; }); }
+    if (sinV2) return v1();
+    return rpc('validar_cupon_v2', { p_codigo: code }).then(function (r) {
+      var ok = !!r && r.valido === true;
+      return { valid: ok, producto: ok && PRODUCTS[r.producto] ? r.producto : null, amazon: ok && r.amazon === true };
+    }, function (err) {
+      // PostgREST contesta 404 (PGRST202) si la función no existe, y 403 (42501) si la página no tiene permiso de usarla.
+      if (!/PGRST202|42501|^Servidor 40[34]/.test(String(err && err.message) + ' ' + String(err && err.cuerpo || ''))) throw err;
+      sinV2 = true;
+      return v1();
+    });
+  }
+  $('f-cupon').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (!this.readOnly) $('btnCupon').click(); } });
   // Si lo cambia o lo borra después de aplicarlo, el total vuelve al precio normal hasta que aplique el nuevo.
   $('f-cupon').addEventListener('input', function () { if (S.cupon && codigoEscrito() !== S.cupon.code) { S.cupon = null; paintCupon(); save(); } });
   $('btnCupon').addEventListener('click', function () {
+    if (modoAmazon() && codigoEscrito()) { // «Quitar»: el código de un pedido de Amazon solo se quita a propósito
+      if (!window.confirm(esAmazon() ? '¿Quitar el código de tu pedido de Amazon? Sin él, tu pedido no queda ligado a tu compra de Amazon.'
+        : '¿Quitar el código de tu liga? Sin él, tu pedido se registra aquí como un pedido normal, con su precio.')) return;
+      $('f-cupon').value = ''; S.cupon = null; ligaEstado = ''; codigoLiga = ''; olvidarCodigoLiga(); paintCupon(); save();
+      return;
+    }
+    aplicarCodigo(false);
+  });
+  // desdeLiga: el código llegó en la liga (?codigo=); si no sirve o no se pudo revisar, se avisa también en la portada.
+  function aplicarCodigo(desdeLiga) {
     var code = codigoEscrito();
-    var btn = this;
+    var btn = $('btnCupon');
     if (!code) { S.cupon = null; paintCupon(); return; }
     // «2x1» no es un código: la promo se aplica sola. No se pregunta al servidor (diría «no es válido»).
     // Solo el texto completo: un código de cortesía que empiece con 2X1 (por ejemplo 2X1AMIGOS) sí se revisa.
@@ -2045,18 +2183,43 @@
     }
     if (!ONLINE) { S.cupon = { code: code, valid: null }; paintCupon(); save(); return; }
     btn.disabled = true; btn.textContent = 'Revisando…';
-    rpc('validar_cupon', { p_codigo: code }).then(function (ok) {
+    if (desdeLiga) ligaEstado = 'revisando';
+    revisarCodigo(code).then(function (r) {
       if (codigoEscrito() !== code) return; // lo cambió mientras se revisaba
-      S.cupon = { code: code, valid: ok === true };
+      // La liga (?codigo=) solo sirve para los códigos de pedidos de Amazon: una liga con otro código (por ejemplo, una
+      // cortesía que alguien compartió) no lo aplica solo. Ese código se puede escribir a mano en el paso 8.
+      var sirve = r.valid && (!desdeLiga || r.amazon === true);
+      S.cupon = { code: code, valid: sirve, producto: sirve ? r.producto : null, amazon: sirve && r.amazon };
+      if (desdeLiga) { S.cupon.liga = true; ligaEstado = sirve ? 'ok' : 'no'; }
+      if (code === codigoLiga) olvidarCodigoLiga(); // ya quedó revisado y guardado con el avance
+      btn.disabled = false;
       paintCupon(); save();
       if (avisoCodigo) { avisoCodigo = false; hideAlert(); }
     }).catch(function () {
       if (codigoEscrito() !== code) return;
+      if (desdeLiga) ligaEstado = 'error';
+      btn.disabled = false;
       if (S.cupon) { paintCupon(); return; } // ya lo habíamos revisado; al enviar se revisa otra vez
+      pintarCodigo();
       var msg = $('cuponMsg'); msg.className = 'cupon-msg err';
       msg.textContent = 'No pudimos revisar el código en este momento. Revisa tu conexión e inténtalo de nuevo.';
-    }).then(function () { btn.disabled = false; btn.textContent = 'Aplicar'; });
-  });
+    }).then(function () { btn.disabled = false; pintarCodigo(); });
+  }
+  // Al terminar de leer el avance guardado: el código de la liga va al campo y se revisa (manda sobre uno anterior).
+  function ponerCodigoLiga() {
+    if (!codigoLiga) return;
+    if (S.cupon && S.cupon.code !== codigoLiga) { S.cupon = null; paintCupon(); }
+    $('f-cupon').value = codigoLiga;
+    // Un envío anterior quedó en duda y pudo gastar este código: no se vuelve a preguntar (decide crear_pedido).
+    if (S.dudoso && S.cupon) { olvidarCodigoLiga(); save(); return; }
+    save();
+    aplicarCodigo(true);
+  }
+  // Sin conexión al llegar: se intenta otra vez al volver la conexión o al empezar el escaneo.
+  function reintentarLiga() {
+    if (ligaEstado === 'error' && codigoLiga && codigoEscrito() === codigoLiga && !$('btnCupon').disabled) aplicarCodigo(true);
+  }
+  window.addEventListener('online', reintentarLiga);
 
   /* ---------- Resumen ---------- */
   var ICON_OK = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
@@ -2094,7 +2257,7 @@
   }
   function buildSummary() {
     var it = [], p = PRODUCTS[S.product], p2 = par2();
-    it.push(li(true, !p2 ? '<strong>' + esc(p.name) + '</strong> · ' + esc(priceText(S.product))
+    it.push(li(true, !p2 ? '<strong>' + esc(p.name) + '</strong> · ' + esc(esAmazon() ? '1 par, pagado en Amazon' : modoAmazon() ? '1 par, compra de Amazon' : priceText(S.product))
       : (p2 === S.product ? '<strong>' + esc(nombrePares(S.product, p2)) + '</strong> (2x1 de apertura)'
         : '<strong>2 pares (2x1 de apertura): ' + esc(nombrePares(S.product, p2)) + '</strong>') + ' · pagas ' + esc(money(totalPedido(p2))) + ' MXN'));
     if (esCalzado(S.product)) { var col = checkedVal('upper-color'); it.push(li(!!col, 'Color: ' + esc(col || 'sin elegir (elígelo arriba)'))); }
@@ -2167,7 +2330,8 @@
       salud: gatherHealth(), salud_nota: val('f-salud-otro'),
       actividad: actividadPar1(),
       objetivo: val('f-objetivo'),
-      entrega: { calle: val('f-dir-calle'), colonia: val('f-dir-colonia'), cp: val('f-dir-cp'), ciudad: val('f-dir-ciudad'), estado: val('f-dir-estado'), referencias: val('f-dir-ref') },
+      // Con Amazon no va: se envía a la dirección de la compra en Amazon (Easy Ship).
+      entrega: modoAmazon() ? null : { calle: val('f-dir-calle'), colonia: val('f-dir-colonia'), cp: val('f-dir-cp'), ciudad: val('f-dir-ciudad'), estado: val('f-dir-estado'), referencias: val('f-dir-ref') },
       cupon: S.cupon ? S.cupon.code : null,
       revision_capturas: FILE_ORDER.reduce(function (o, k) {
         var m = S.files[k]; if (m && seUsa(k)) o[k] = { nivel: m.level, detalle: m.info, observaciones: m.level === 'ok' ? [] : m.msgs }; return o;
@@ -2225,7 +2389,7 @@
     L.push('');
     L.push('ENTREGA');
     var e = d.entrega;
-    L.push(e.calle + ', col. ' + e.colonia + ', CP ' + e.cp + ', ' + e.ciudad + ', ' + e.estado + (e.referencias ? '. Ref: ' + e.referencias : ''));
+    L.push(!e ? 'A la dirección de mi compra en Amazon' : e.calle + ', col. ' + e.colonia + ', CP ' + e.cp + ', ' + e.ciudad + ', ' + e.estado + (e.referencias ? '. Ref: ' + e.referencias : ''));
     L.push('');
     L.push('ARCHIVOS (los adjunto en este chat)');
     enviables().forEach(function (k) { L.push('- ' + RULES[k].label + (S.files[k].level === 'warn' ? ' (con observaciones)' : '')); });
@@ -2287,6 +2451,18 @@
 
   // Mientras se envía, el navegador pregunta antes de salir.
   function avisarSalida(e) { e.preventDefault(); e.returnValue = ''; }
+  // El mensaje de la base cuando el código es de otra plantilla, sin la marca CODIGO_OTRO_PRODUCTO (schema_v12_amazon.sql):
+  // «El código de tu pedido es para Plantilla Clásica. Elige Plantilla Clásica y envía tu pedido otra vez.» '' si es otro error.
+  function mensajeOtroProducto(err) {
+    var t = String(err && err.cuerpo || '') + ' ' + String(err && err.message || '');
+    if (t.indexOf('CODIGO_OTRO_PRODUCTO') < 0) return '';
+    var m = '';
+    try { m = String(JSON.parse(err.cuerpo).message || ''); } catch (e) { /* no era JSON */ }
+    if (m.indexOf('CODIGO_OTRO_PRODUCTO') < 0) m = (/CODIGO_OTRO_PRODUCTO[^"]*/.exec(t) || [''])[0];
+    m = m.replace(/^[\s\S]*?CODIGO_OTRO_PRODUCTO:?\s*/, '').trim();
+    return m ? m.charAt(0).toUpperCase() + m.slice(1)
+      : 'El código de tu pedido es para otra plantilla. Elige la plantilla de tu código y envía tu pedido otra vez.';
+  }
   function submitOnline() {
     if (S.sending) return;
     if (!S.orderId) S.orderId = uuid();
@@ -2294,7 +2470,10 @@
     // 2.º par del 2x1 que se manda. Si la promo terminó en el celular durante un intento anterior, se manda el que
     // ya tenía (o el del envío en duda) y decide el servidor: si de verdad terminó, contesta PROMO_2X1_TERMINO sin
     // registrar nada. Con cortesía también va el que tenía elegido (ver par2ConCortesia).
-    var p2Envio = par2() || (!promoVigente() ? par2DelDudoso() : '') || par2ConCortesia() ||
+    // Con el código de un pedido de Amazon: siempre 1 par, sin pago y sin WhatsApp (Amazon le avisa al comprador). En modo
+    // Amazon sin código válido solo se llega aquí con un envío anterior en duda: tampoco se le pide pagar aquí.
+    var amz = modoAmazon();
+    var p2Envio = amz ? '' : par2() || (!promoVigente() ? par2DelDudoso() : '') || par2ConCortesia() ||
       (!promoVigente() && !cortesiaValida() && PROMO.indexOf(par2Prometido) >= 0 ? par2Prometido : '');
     S.sending = true;
     $('flowClose').style.visibility = 'hidden'; // a medio envío no se sale
@@ -2344,7 +2523,7 @@
       window.removeEventListener('beforeunload', avisarSalida);
       $('sendBar').style.width = '100%';
       r = r || {};
-      var gratis = !!r.gratis, liga = PAGOS && !gratis ? PAGOS + '/pagar/' + S.orderId : '';
+      var gratis = !!r.gratis, liga = PAGOS && !gratis && !amz ? PAGOS + '/pagar/' + S.orderId : '';
       // Lo que cuenta es lo que registró el servidor (un reintento devuelve lo del primer envío), no lo de la página.
       var pares = r.pares === 2 ? 2 : 1, folio = r.folio || S.orderId.slice(0, 8).toUpperCase(), folio2 = pares === 2 && r.folio2 ? String(r.folio2) : '';
       var losPares = pares !== 2 ? '' : p2Envio ? nombrePares(S.product, p2Envio) : PRODUCTS[S.product].name + ' y tu segundo par';
@@ -2366,13 +2545,23 @@
         (pares === 2 ? ' del 2x1 de apertura (2 pares)' : ' (1 par)') + '; si crees que es un error, escríbenos antes de pagar.';
       else if (p2Envio && pares !== 2 && !gratis) $('doneLead').textContent += ' Tu pedido quedó registrado con 1 par. Si elegiste el 2x1 de apertura, escríbenos por WhatsApp antes de pagar para revisarlo.';
       if (S.dudoso && S.dudoso !== huella) $('doneLead').textContent += ' Como el primer intento de envío falló y después cambiaste algo, confírmanos tus cambios por WhatsApp.';
+      // Pedido de Amazon: ya está pagado y Amazon le avisa del envío. Sin botón de pago ni de WhatsApp.
+      if (amz) {
+        $('doneTotal').textContent = gratis ? '$0 MXN (pagado en Amazon)' : 'Por revisar';
+        $('doneLead').textContent = gratis
+          ? 'Ya quedó registrado y tu compra de Amazon ya está pagada, así que tu plantilla pasa a diseño. Te la enviamos con Amazon: ahí puedes ver cuándo va en camino.'
+          : 'Tu pedido quedó registrado, pero no pudimos ligarlo a tu compra de Amazon. No pagues nada aquí: escríbenos por los mensajes de tu pedido en Amazon con tu folio y lo revisamos.';
+        if (S.dudoso && S.dudoso !== huella) $('doneLead').textContent += ' Como el primer intento de envío falló y después cambiaste algo, avísanos por los mensajes de tu pedido en Amazon.';
+      }
       var wa = $('doneWa');
-      if (WA) wa.href = waLink('Hola, acabo de enviar mi pedido ORTOSTEP. Folio ' + folio + ', a nombre de ' + val('f-nombre') + '.' +
+      if (amz) wa.style.display = 'none';
+      else if (WA) wa.href = waLink('Hola, acabo de enviar mi pedido ORTOSTEP. Folio ' + folio + ', a nombre de ' + val('f-nombre') + '.' +
         (pares === 2 ? ' Es un 2x1 de apertura: ' + losPares + (folio2 ? ' (el 2.º par tiene el folio ' + folio2 + ')' : '') + '.' : '') + (liga ? ' Mi liga de pago: ' + liga : ''));
       else wa.style.display = 'none';
       showPanel('flowDone');
       S.done = true;
       clearSaved();
+      olvidarCodigoLiga();
       histPoner(false, { fin: 1 }); // si recarga, ya no se abre el flujo vacío
     }).catch(function (err) {
       S.sending = false;
@@ -2385,13 +2574,36 @@
         if (p2Envio) par2Prometido = p2Envio;
         S.dudoso = ''; // el servidor no tenía nada con este número: un envío anterior en duda no llegó
         // Si iba con código y el servidor llegó al 2x1, es que el código ya no servía (ver par2ConCortesia).
-        if (cortesiaValida()) { S.cupon = { code: S.cupon.code, valid: false }; paintCupon(); } else pintarPromo();
+        if (cortesiaValida()) { S.cupon = { code: S.cupon.code, valid: false, amazon: S.cupon.amazon === true, liga: S.cupon.liga === true }; paintCupon(); } else pintarPromo();
         save();
         avisoPendiente = false; // el aviso de abajo ya se lo pide
         showPanel(null);
         goTo(8);
         showAlert(['El 2x1 de apertura terminó antes de que se registrara tu pedido, así que queda con 1 par (' + PRODUCTS[S.product].name + ') por ' + money(totalPedido()) +
           ' MXN. Si estás de acuerdo, toca «' + $('btnEnviarText').textContent + '» otra vez: tus videos y fotos ya están subidos.'], 'Tu pedido todavía no se registra');
+        return;
+      }
+      // El código es de otra plantilla (schema_v12: por ejemplo, el equipo la corrigió después de que la página lo revisó).
+      // La base no registró nada nuevo: se muestra su mensaje, se deja elegida la plantilla del código y se pide enviar otra vez.
+      var otra = mensajeOtroProducto(err);
+      if (otra) {
+        var k = Object.keys(PRODUCTS).filter(function (x) { return otra.indexOf(PRODUCTS[x].name) >= 0; })[0];
+        // Ya estaba elegida esa plantilla: un envío anterior (en duda) quedó registrado con otra y enviar otra vez daría el
+        // mismo error. No se pide reenviar: que nos escriba con la referencia para corregirlo.
+        if (k && S.product === k) {
+          var ref = S.orderId.slice(0, 8).toUpperCase();
+          showPanel(null);
+          goTo(8);
+          showAlert([otra, (amz ? 'Ya la tenías elegida, así que no lo podemos corregir desde aquí. Escríbenos por los mensajes de tu pedido en Amazon con esta referencia: '
+            : 'Ya la tenías elegida, así que no lo podemos corregir desde aquí. Escríbenos por WhatsApp con esta referencia: ') + ref + '. Tus videos y fotos ya están guardados.'],
+            'Tu pedido todavía no se registra');
+          return;
+        }
+        if (k && cortesiaValida()) { S.cupon.producto = k; paintCupon(); save(); }
+        showPanel(null);
+        goTo(8);
+        showAlert([otra].concat(k && S.product === k ? ['Ya dejamos elegida ' + PRODUCTS[k].name + '. Revisa tu pedido y toca «' + $('btnEnviarText').textContent + '» otra vez: tus videos y fotos ya están subidos.'] : []),
+          'Tu pedido todavía no se registra');
         return;
       }
       if (registrando && !S.dudoso) { S.dudoso = huella; save(); }
@@ -2447,17 +2659,62 @@
     if (!ONLINE) { submitManual(); return; }
     // El código pudo vencer o agotarse desde que lo aplicó: se revisa otra vez, para no registrar a precio normal un pedido que
     // aceptó en $0. Si un envío anterior quedó en duda no se pregunta, porque ese envío pudo gastarlo ya.
+    if (modoAmazon() && !esAmazon() && !S.dudoso) { enviarConCodigoAmazon(this); return; }
     if (!(S.cupon && S.cupon.valid) || S.dudoso) { submitOnline(); return; }
-    var btn = this, rotulo = $('btnEnviarText').textContent, code = S.cupon.code;
+    var btn = this, rotulo = $('btnEnviarText').textContent, code = S.cupon.code, antes = S.cupon;
     btn.disabled = true; $('btnEnviarText').textContent = 'Revisando tu código…';
-    rpc('validar_cupon', { p_codigo: code }).then(function (ok) { return ok === true; }, function () { return true; }).then(function (sirve) {
+    // Sin respuesta (sin conexión) se envía igual: al registrar, la base lo revisa otra vez.
+    revisarCodigo(code).then(null, function () { return null; }).then(function (r) {
       btn.disabled = false; $('btnEnviarText').textContent = rotulo;
       if (flow.hidden || S.step !== 8 || codigoEscrito() !== code) return; // se movió mientras se revisaba
-      if (sirve) { submitOnline(); return; }
-      S.cupon = { code: code, valid: false }; paintCupon(); save(); // sin código vuelve a aplicar el 2x1, si está vigente
-      showAlert(['Revisar tu código: ya se usó o venció. Escribe otro, o toca enviar de nuevo para seguir con el precio normal (' + money(totalPedido()) + ' MXN' + (par2() ? ' por los 2 pares del 2x1 de apertura' : '') + ')']);
+      if (!r) { submitOnline(); return; }
+      if (r.valid) {
+        if (r.sinDetalle) { r.producto = antes.producto || null; r.amazon = antes.amazon === true; } // lo que ya se sabía
+        // Si cambió la plantilla del código (el equipo la corrigió) o si es de Amazon, primero se le muestra.
+        var cambio = r.producto !== (antes.producto || null) || r.amazon !== (antes.amazon === true);
+        S.cupon = { code: code, valid: true, producto: r.producto, amazon: r.amazon };
+        if (!cambio) { submitOnline(); return; }
+        paintCupon(); save();
+        showAlert([r.producto && r.producto === S.product && r.producto !== (antes.producto || null)
+          ? 'El código de tu pedido es para ' + PRODUCTS[r.producto].name + ': ya la dejamos elegida. Revisa tu pedido y toca enviar otra vez.'
+          : 'Revisa tu pedido: actualizamos lo que cubre tu código. Si estás de acuerdo, toca enviar otra vez.'], 'Tu pedido todavía no se envía');
+        return;
+      }
+      var eraAmazon = esAmazon();
+      // Sin código vuelve a aplicar el 2x1, si está vigente. Si era de Amazon, la página sigue en modo Amazon (no se
+      // envía como pedido normal aunque toque «Enviar» otra vez).
+      S.cupon = { code: code, valid: false, amazon: eraAmazon, liga: antes.liga === true }; paintCupon(); save();
+      showAlert([eraAmazon
+        ? 'El código de tu pedido de Amazon ya se usó o no está activo, así que no enviamos tu pedido. Si ya enviaste tu escaneo con ese código, tu pedido quedó registrado. Si no, escríbenos por los mensajes de tu pedido en Amazon.'
+        : 'Revisar tu código: ya se usó o venció. Escribe otro, o toca enviar de nuevo para seguir con el precio normal (' + money(totalPedido()) + ' MXN' + (par2() ? ' por los 2 pares del 2x1 de apertura' : '') + ')']);
     });
   });
+  // Modo Amazon con un código que no sirve o no se pudo revisar: se revisa otra vez. Si ya sirve (por ejemplo, el equipo lo
+  // volvió a encender), se envía; si no, no se envía y se le dice qué hacer. Nunca se registra como pedido normal.
+  function noSirveAmazon() {
+    showAlert(['El código de tu pedido de Amazon ya se usó o no está activo, así que no enviamos tu pedido. Si ya enviaste tu escaneo con ese código, tu pedido quedó registrado. Si no, escríbenos por los mensajes de tu pedido en Amazon: tus videos y fotos se quedan guardados aquí.'],
+      'Tu pedido todavía no se envía');
+  }
+  function enviarConCodigoAmazon(btn) {
+    var code = (S.cupon && S.cupon.code) || codigoLiga, rotulo = $('btnEnviarText').textContent, antes = S.cupon || {};
+    if (!code) { noSirveAmazon(); return; }
+    btn.disabled = true; $('btnEnviarText').textContent = 'Revisando tu código…';
+    revisarCodigo(code).then(null, function () { return null; }).then(function (r) {
+      btn.disabled = false; $('btnEnviarText').textContent = rotulo;
+      if (flow.hidden || S.step !== 8) return; // se movió mientras se revisaba
+      if (!r) { showAlert(['No pudimos revisar el código de tu pedido de Amazon. Revisa tu conexión a internet y toca enviar otra vez.'], 'Tu pedido todavía no se envía'); return; }
+      var sirve = r.valid && (r.amazon === true || (r.sinDetalle && antes.amazon === true));
+      var liga = antes.liga === true || code === codigoLiga;
+      if (!sirve) { S.cupon = { code: code, valid: false, amazon: antes.amazon === true, liga: liga }; paintCupon(); save(); noSirveAmazon(); return; }
+      var producto = r.sinDetalle ? antes.producto || null : r.producto, antesProducto = S.product;
+      S.cupon = { code: code, valid: true, producto: producto, amazon: true, liga: liga };
+      if (code === codigoLiga) { ligaEstado = 'ok'; olvidarCodigoLiga(); }
+      $('f-cupon').value = code;
+      paintCupon(); save();
+      if (S.product === antesProducto) { submitOnline(); return; }
+      showAlert(['El código de tu pedido es para ' + PRODUCTS[S.product].name + ': ya la dejamos elegida. Revisa tu pedido y toca enviar otra vez.'], 'Tu pedido todavía no se envía');
+    });
+  }
   // Pedido enviado: se cierra y se reinicia la página para un pedido nuevo.
   function terminarPedido() { closeFlow(function () { sinAncla(); location.reload(); }); }
   $('btnDoneClose').addEventListener('click', function () {
@@ -2517,6 +2774,7 @@
   restore().then(function (had) {
     setProduct(S.product);
     if (had) paintTotals();
+    ponerCodigoLiga(); // ?codigo= de la liga (pedidos de Amazon): va al campo del código y se revisa
     // Si la página se recargó a medio pedido (el celular la descarga al cambiar de app), se vuelve a abrir.
     var s = histEstado();
     if (s && s.fin) histSalir(sinAncla); // recargó en la pantalla de «¡Listo!»: el pedido ya se envió

@@ -477,10 +477,11 @@
     avisos_whatsapp: 'Avisos automáticos por WhatsApp (si / no)',
     plantilla_pedido_enviado: 'Plantilla «tu pedido va en camino» (Content SID de Twilio, HX…)',
     plantilla_pedido_entregado: 'Plantilla «tu pedido se entregó» (Content SID de Twilio, HX…)',
-    dominios_rastreo: 'Páginas de paquetería que se aceptan como liga de rastreo (separadas por comas)'
+    dominios_rastreo: 'Páginas de paquetería que se aceptan como liga de rastreo (separadas por comas)',
+    amazon_codigos_por_dia: 'Tope de códigos de Amazon por día (0 = nadie puede crear)'
   };
   // Datos que solo usa el servicio (no tiene caso escribirlos como {dato} en una respuesta).
-  const INTERNOS = ['avisos_whatsapp', 'plantilla_pedido_enviado', 'plantilla_pedido_entregado', 'dominios_rastreo'];
+  const INTERNOS = ['avisos_whatsapp', 'plantilla_pedido_enviado', 'plantilla_pedido_entregado', 'dominios_rastreo', 'amazon_codigos_por_dia'];
   function fichaDato(a) {
     const f = el('form', 'ficha'), largo = ['metodos_pago', 'facturacion', 'devoluciones', 'dominios_rastreo'].includes(a.clave);
     let control = el(largo ? 'textarea' : 'input');
@@ -681,7 +682,7 @@
     esperando_pago: 'Esperando pago', por_entrar_a_diseno: 'Por entrar a diseño', en_diseno: 'En diseño', revision: 'En revisión',
     diseno_terminado: 'Diseño terminado', en_fabricacion: 'En fabricación', enviado: 'Enviado', entregado: 'Entregado', cancelado: 'Cancelado'
   };
-  const PAGOS = { cortesia: 'Cortesía', pagado: 'Pagado', cancelado: 'Cancelado', pendiente: 'Pendiente' };
+  const PAGOS = { cortesia: 'Cortesía', pagado: 'Pagado', cancelado: 'Cancelado', pendiente: 'Pendiente', amazon: 'Pagado en Amazon' };
   const PROMOS = { '2x1_apertura': '2x1' };
   let resumen = null, vueltaResumen = 0;
 
@@ -793,6 +794,8 @@
       indicador('Ventas', pesos(p.ventas_mxn || 0)),
       indicador('Ticket promedio', pesos(p.ticket_promedio_mxn), con2x1 ? 'Por pedido pagado (un 2x1 cuenta como 1)' : 'Por pedido pagado'),
       indicador('Cortesías', cifra(p.cortesias), 'Pedidos sin costo'),
+      // Con schema_v12 (wa_tablero_amazon): los pedidos de Amazon van aparte, no como cortesías. Sus ventas se ven en Seller Central.
+      p.amazon != null ? indicador('Pedidos de Amazon', cifra(p.amazon), 'Pagados en Amazon (sus ventas se ven en Seller Central)') : null,
       indicador('Pedidos de personas que antes escribieron al WhatsApp', cifra(p.desde_whatsapp),
         p.nuevos ? Math.round((100 * p.desde_whatsapp) / p.nuevos) + '% de los pedidos nuevos' : '')
     ].filter(Boolean));

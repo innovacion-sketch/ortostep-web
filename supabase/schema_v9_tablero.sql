@@ -5,7 +5,7 @@
 -- Es seguro ejecutarlo más de una vez: NO pisa las respuestas rápidas que ya hayas editado.
 -- Si vuelves a ejecutar la v4, ejecuta otra vez esta: la v4 repone wa_pasar_a_persona sin el registro de pases.
 -- Si vuelves a ejecutar esta, después ejecuta otra vez la v10 (2x1 de apertura): esta repone wa_tablero sin los pares,
--- y al final la v11 (logística y avisos).
+-- la v11 (logística y avisos) y al final la v12 (pedidos de Amazon).
 --
 -- Qué crea:
 --   wa_eventos             → cada vez que un chat pasa a una persona (y por qué), para contar cuántos

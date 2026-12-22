@@ -39,6 +39,7 @@ DIAS_SESION = 7
 PERIODOS = {"1", "7", "30", "90"}   # días que se pueden ver en el Resumen
 FALTA_V9 = "Falta ejecutar schema_v9_tablero.sql en Supabase."
 FALTA_V11 = "Falta ejecutar schema_v11_logistica_avisos.sql en Supabase."
+FALTA_V12 = "Falta ejecutar schema_v12_amazon.sql en Supabase."
 ID_MAXIMO = 9223372036854775807   # el mayor número que cabe en un id (bigint) de la base
 # Página de logística: intentos de contraseña fallidos permitidos en 15 minutos, por dirección y en total.
 # El total es alto: si fuera bajo, cualquiera con unas cuantas direcciones dejaría sin entrar al equipo (con una
@@ -51,6 +52,69 @@ EJEMPLO_RASTREO = "9f1c2b3a4d5e6f708192a3b4c5d6e7f8"
 # Liga de rastreo a la que se manda al cliente: https, sin usuario (@) ni puerto. La base ya solo deja ligas de las
 # paqueterías de la lista dominios_rastreo; esto es por si acaso.
 LIGA_SEGURA = re.compile(r'https://[A-Za-z0-9.-]+(?:[/?#][^\s<>"]*)?')
+# Pedidos de Amazon (schema_v12): la liga que recibe el comprador, tal como la arma la base.
+LIGA_AMAZON = re.compile(r"https://ortostep\.com\.mx/\?codigo=([A-Z0-9-]{4,40})")
+PLANTILLAS_AMAZON = {"clasica": "Plantilla Clásica", "deportiva": "Plantilla Deportiva"}
+
+
+NUMERO_AMAZON = re.compile(r"[0-9]{3}-[0-9]{7}-[0-9]{7}")
+
+
+def _partes_amazon(liga: str | None, producto: str | None, amazon_pedido: str | None):
+    m = LIGA_AMAZON.fullmatch(liga or "")
+    if not m:
+        return None
+    plantilla = PLANTILLAS_AMAZON.get(producto or "")
+    numero = amazon_pedido if NUMERO_AMAZON.fullmatch(amazon_pedido or "") else None
+    que = f"tu {plantilla}" if plantilla else "tus plantillas"
+    return m[1], numero, que
+
+
+def _con_numero(numero: str | None, frase: str) -> str:
+    """«Pedido de Amazon 702-…: para hacer…» (o «Para hacer…» si no hay número)."""
+    return f"Pedido de Amazon {numero}: {frase}" if numero else frase[0].upper() + frase[1:]
+
+
+def mensaje_amazon(liga: str | None, producto: str | None, amazon_pedido: str | None = None) -> str | None:
+    """El mensaje listo para mandarle al comprador por los mensajes de Amazon (comprador-vendedor).
+
+    Reglas de Amazon México (MX_Communication_Guidelines): todo mensaje que mande el vendedor lleva el número de pedido
+    de 17 dígitos y se manda a más tardar 30 días después de la compra; solo lo necesario para completar el pedido, con
+    una sola liga https; sin teléfono, correo, WhatsApp, promociones ni emojis. Se le dice «el código de tu pedido»,
+    nunca «cupón». Sin palabras médicas. None si el código ya no sirve (ya se usó, está apagado o venció: la base no da
+    liga)."""
+    p = _partes_amazon(liga, producto, amazon_pedido)
+    if not p:
+        return None
+    codigo, numero, que = p
+    return ("Hola,\n\n"
+            + _con_numero(numero, f"para hacer {que} a tu medida, necesitamos que completes el escaneo de tus pies en esta liga. ")
+            + "Es necesario para completar tu pedido:\n"
+            f"{liga}\n\n"
+            f"El código de tu pedido es {codigo} y ya va incluido en la liga (si la página te lo pide, escríbelo tal cual). "
+            "Se hace desde tu celular. Ten a la mano una hoja blanca tamaño carta y, si puedes, a alguien que te ayude. "
+            "Hazlo lo antes posible para que te llegue a tiempo: cuando lo termines, empezamos a hacer tus plantillas.\n\n"
+            "Equipo ORTOSTEP")
+
+
+def recordatorio_amazon(liga: str | None, producto: str | None, amazon_pedido: str | None = None) -> str | None:
+    """El recordatorio para un código que sigue sin usar (mismas reglas que mensaje_amazon)."""
+    p = _partes_amazon(liga, producto, amazon_pedido)
+    if not p:
+        return None
+    _, numero, que = p
+    return ("Hola,\n\n"
+            + _con_numero(numero, f"te recordamos que para hacer {que} a tu medida falta el escaneo de tus pies. ")
+            + "Es necesario para completar tu pedido. Lo haces desde tu celular en esta liga:\n"
+            f"{liga}\n\n"
+            "Si ya lo hiciste, no tienes que hacer nada más. Si tienes una duda, contéstanos aquí mismo.\n\n"
+            "Equipo ORTOSTEP")
+
+
+def con_mensaje(codigo: dict) -> dict:
+    """Un código de Amazon de la base, con el mensaje y el recordatorio para el comprador (None si ya no sirve)."""
+    args = (codigo.get("liga"), codigo.get("producto"), codigo.get("amazon_pedido"))
+    return {**codigo, "mensaje": mensaje_amazon(*args), "recordatorio": recordatorio_amazon(*args)}
 
 
 # ---------- Lo que manda el panel ----------
@@ -104,6 +168,13 @@ class Envio(Paso):
     guia: str = Field(default="", max_length=200)
     rastreo_url: str | None = Field(default=None, max_length=1000)
     corregir: bool = False   # «Corregir guía» de un pedido en camino (sin esto, «Marcar enviado» no cambia una guía)
+
+
+class CodigoAmazon(BaseModel):
+    """Crear el código de un pedido de Amazon (schema_v12). La base revisa el número, la plantilla y el nombre."""
+    amazon_pedido: str = Field(default="", max_length=200)
+    producto: str = Field(default="", max_length=60)
+    quien: str = Field(default="", max_length=200)
 
 
 def firma_de_sesion(secreto: bytes, uso: str, vence: int) -> str:
@@ -236,7 +307,7 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         return RedirectResponse("/panel/")
 
     # ---------- Salud ----------
-    revision = {"cuando": 0.0, "base": "", "tablero": "", "avisos": ""}
+    revision = {"cuando": 0.0, "base": "", "tablero": "", "avisos": "", "amazon": ""}
 
     def explicar(e: ErrorBase, falta: str) -> str:
         return (falta if e.estado == 404 else
@@ -255,7 +326,7 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
                 revision["base"] = explicar(e, "falta ejecutar schema_v4_whatsapp.sql en Supabase")
                 contesta = e.estado == 404
             # El tablero (v9) va aparte y no cambia "listo": el asistente contesta aunque falte.
-            revision["tablero"] = revision["avisos"] = revision["base"]
+            revision["tablero"] = revision["avisos"] = revision["amazon"] = revision["base"]
             if contesta:
                 try:
                     await base.leer("wa_respuestas_rapidas", select="id", limit="1")
@@ -268,13 +339,22 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
                     revision["avisos"] = "ok"
                 except ErrorBase as e:
                     revision["avisos"] = explicar(e, "falta ejecutar schema_v11_logistica_avisos.sql")
+                # Pedidos de Amazon (v12): tampoco cambian "listo". amazon_salud dice si lo de la v12 sigue en su lugar:
+                # si alguien volvió a ejecutar la v11 (o la v10) después, hay que ejecutar otra vez la v12.
+                try:
+                    s = await base.amazon_salud()
+                    revision["amazon"] = ("ok" if isinstance(s, dict) and s.get("ok") else
+                                          "vuelve a ejecutar schema_v12_amazon.sql al final (se volvió a ejecutar la v11 o la v10 después)")
+                except ErrorBase as e:
+                    revision["amazon"] = explicar(e, "falta ejecutar schema_v12_amazon.sql")
             revision["cuando"] = time.monotonic()
         faltan = cfg.faltan()
         return {"listo": not faltan and revision["base"] == "ok" and not agente.ultimo_error, "faltan": faltan,
                 "base_de_datos": revision["base"], "tablero": revision["tablero"], "modelo": cfg.modelo,
                 "ultimo_error_ia": agente.ultimo_error or None,
                 "notas_de_voz": bool(cfg.groq_clave), "avisos": bool(cfg.avisos_url),
-                "logistica_y_avisos_automaticos": revision["avisos"], "pagina_logistica": not cfg.logistica_apagada(), "version": 1}
+                "logistica_y_avisos_automaticos": revision["avisos"], "pedidos_de_amazon": revision["amazon"],
+                "pagina_logistica": not cfg.logistica_apagada(), "version": 1}
 
     # ---------- Twilio ----------
     async def verificar_twilio(request: Request) -> dict:
@@ -366,6 +446,8 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         if "ajustes_dominios_rastreo_valido" in m:   # schema_v11_logistica_avisos.sql
             return JSONResponse({"detail": "Escribe solo el dominio de cada página de paquetería, separados por comas, sin https:// "
                                            "ni diagonales. Por ejemplo: dhl.com, fedex.com, estafeta.com"}, 400)
+        if "ajustes_amazon_tope_valido" in m:   # schema_v12_amazon.sql
+            return JSONResponse({"detail": "Escribe solo un número, por ejemplo 20 (o 0 para que nadie pueda crear códigos de Amazon)."}, 400)
         if "ajustes_plantilla_valida" in m:   # schema_v11_logistica_avisos.sql
             return JSONResponse({"detail": "Pega el Content SID de la plantilla tal como sale en Twilio: HX y 32 letras o números más, "
                                            "sin espacios (o déjalo vacío para no mandar ese aviso)."}, 400)
@@ -524,7 +606,7 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         if dias not in PERIODOS:
             raise HTTPException(400, "Elige un periodo válido.")
         with tablas_v9():
-            return await base.rpc("wa_tablero", reintentar=True, p_dias=int(dias))
+            return await base.tablero(int(dias))
 
     async def listas(filas: list[dict]) -> list[dict]:
         """Cada respuesta rápida con sus {datos} ya cambiados por el valor de la pestaña Datos."""
@@ -701,6 +783,36 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
     async def logistica_entregado(p: Paso):
         with tablas_v11():
             return await base.logistica_entregado(p.folio, p.quien)
+
+    # ---------- Pedidos de Amazon (schema_v12_amazon.sql) ----------
+    # Por cada pedido de Amazon, logística crea un código de un solo uso para la plantilla que compró y le manda al
+    # comprador, por los mensajes de Amazon, la liga para hacer su escaneo. Pedirlo otra vez devuelve el mismo código.
+    @contextmanager
+    def tablas_v12():
+        try:
+            yield
+        except ErrorBase as e:
+            if e.estado == 404:
+                raise HTTPException(503, FALTA_V12) from None
+            if e.codigo == "P0001" and e.mensaje:   # mensajes escritos para la persona (número, plantilla, nombre…)
+                raise HTTPException(400, e.mensaje[:400]) from None
+            raise
+
+    @app.post("/logistica/api/amazon/codigo", dependencies=[Depends(exigir_logistica)])
+    async def amazon_codigo(p: CodigoAmazon):
+        with tablas_v12():
+            r = await base.amazon_crear_codigo(p.amazon_pedido, p.producto, p.quien)
+        if not isinstance(r, dict) or not r.get("codigo"):
+            raise HTTPException(502, "No se pudo crear el código. Intenta de nuevo.")
+        return con_mensaje(r)
+
+    @app.get("/logistica/api/amazon/codigos", dependencies=[Depends(exigir_logistica)])
+    async def amazon_codigos(dias: str = ""):
+        if dias and not re.fullmatch(r"[0-9]{1,4}", dias):
+            raise HTTPException(400, "Periodo no válido: de 1 a 3650 días")
+        with tablas_v12():
+            filas = await base.amazon_codigos(int(dias) if dias else 90)
+        return {"codigos": [con_mensaje(c) for c in filas if isinstance(c, dict)]}
 
     @app.get("/logistica")
     async def logistica_sin_barra():

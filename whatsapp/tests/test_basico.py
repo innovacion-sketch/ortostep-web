@@ -21,7 +21,8 @@ from ortostep_whatsapp.conocimiento import (ETAPAS, REGLAS, Saber, armar_sistema
 from ortostep_whatsapp.servicio import Servicio, Turnos  # noqa: E402
 from ortostep_whatsapp.twilio_canal import firma_valida, leer_entrante  # noqa: E402
 from ortostep_whatsapp import avisos  # noqa: E402
-from ortostep_whatsapp.app import LIGA_SEGURA, firma_de_sesion, ip_de, pagina_rastreo, secreto_de, sesion_valida  # noqa: E402
+from ortostep_whatsapp.app import (LIGA_SEGURA, con_mensaje, crear_app, firma_de_sesion, ip_de, mensaje_amazon, recordatorio_amazon,  # noqa: E402
+                                   pagina_rastreo, secreto_de, sesion_valida)
 from ortostep_whatsapp.twilio_canal import DEFINITIVOS, ErrorDeEnvio, Twilio, explicar_error  # noqa: E402
 
 
@@ -399,6 +400,11 @@ def test_describir_pedidos_con_guia():
                "liga_rastreo": "https://ortostep.com.mx/rastreo/" + "a" * 32, "enviado_en": "2026-12-21", "entregado_en": None}
     d = describir_pedidos([enviado])[0]
     assert d["etapa"] == "enviado" and "DHL" in d["que_decir"] and "JD0146000062" in d["que_decir"], d
+    assert "compra" not in d and "Amazon" not in d["que_decir"] and describir_pedidos([{**enviado, "canal": "pagina"}]) == [d]
+    # Un pedido de Amazon (pedidos_por_whatsapp_v4, schema_v12): el asistente sabe que ya está pagado en Amazon.
+    a = describir_pedidos([{**base_p, "etapa": "en_diseno", "canal": "amazon"}])[0]
+    assert a["compra"] == "Amazon México" and a["que_decir"].startswith("Lo compró en Amazon México: ya está pagado ahí"), a
+    assert a["que_decir"].endswith("el equipo está diseñando sus plantillas.") and sin_palabras_medicas(a["que_decir"]), a
     assert "https://ortostep.com.mx/rastreo/" + "a" * 32 in d["que_decir"] and "21 de diciembre de 2026" in d["que_decir"]
     assert "dhl.com" not in d["que_decir"]   # se comparte la liga propia, no la de la paquetería
     assert "No tienes la guía" not in d["que_decir"] and "pasar_a_persona" in d["que_decir"]
@@ -457,8 +463,15 @@ def test_liga_segura_de_rastreo():
 
 class _BaseDeAvisos:
     """Lo mínimo de la base para mandar avisos."""
-    def __init__(self, avisos_a_dar):
+    def __init__(self, avisos_a_dar, de_amazon=(), descartar=None):
         self.por_dar, self.tomas, self.resultados, self.salientes = list(avisos_a_dar), 0, [], []
+        self.de_amazon, self.descartar, self.preguntas = set(de_amazon), descartar, []
+
+    async def amazon_avisos_descartar(self, ids):
+        self.preguntas.append(list(ids))
+        if self.descartar:
+            return self.descartar()
+        return {i for i in ids if i in self.de_amazon}
 
     async def tomar_avisos(self, limite=10):
         self.tomas += 1
@@ -486,6 +499,40 @@ class _TwilioLento:
         return f"SMlento{len(self.mandados)}"
 
 
+def _aviso(i):
+    return {"id": i, "tipo": "pedido_enviado", "folio": f"OS-{i}", "telefono": "+52155123456" + str(i).zfill(2), "nombre": "Ana",
+            "content_sid": "HX" + "a" * 32, "variables": {"1": "Ana", "2": f"OS-{i}", "3": "DHL", "4": "JD01", "5": "f" * 32}}
+
+
+def test_avisos_de_pedidos_de_amazon_no_se_mandan():
+    """Si alguien vuelve a ejecutar la v11 después de la v12, tomar_avisos podría dar avisos de pedidos de Amazon: la base
+    dice cuáles son (amazon_avisos_descartar) y esos no se mandan. Si no contesta, no se manda ninguno en esa vuelta."""
+    from ortostep_whatsapp.base import ErrorBase
+
+    async def correr(base):
+        tw = _TwilioLento(0)
+        srv = Servicio(Config(), base, None, tw, None)
+        return await srv.mandar_avisos(), tw.mandados
+
+    base = _BaseDeAvisos([_aviso(1), _aviso(2), _aviso(3)], de_amazon={2})
+    total, mandados = asyncio.run(correr(base))
+    assert total == 3 and mandados == ["+5215512345601", "+5215512345603"], (total, mandados)
+    assert base.preguntas == [[1, 2, 3]] and [x[0] for x in base.resultados] == [1, 3], base.resultados
+    # Sin la v12 (404): no hay pedidos de Amazon, se mandan todos.
+    def falta():
+        return None
+    base = _BaseDeAvisos([_aviso(1), _aviso(2)], descartar=falta)
+    assert asyncio.run(correr(base)) == (2, ["+5215512345601", "+5215512345602"])
+    # La base no contesta: no se manda nada (quedan «enviando» y vuelven a salir en 15 minutos).
+    def falla():
+        raise ErrorBase(503, "sin conexión")
+    base = _BaseDeAvisos([_aviso(1), _aviso(2)], descartar=falla)
+    assert asyncio.run(correr(base)) == (0, []) and base.resultados == []
+    # Sin avisos no se le pregunta nada.
+    base = _BaseDeAvisos([], de_amazon={1})
+    assert asyncio.run(correr(base)) == (0, []) and base.preguntas == []
+
+
 def test_apagar_sin_cortar_un_aviso():
     def aviso(i):
         return {"id": i, "tipo": "pedido_enviado", "folio": f"OS-{i}", "telefono": "+5215512345678", "nombre": "Ana",
@@ -508,6 +555,115 @@ def test_apagar_sin_cortar_un_aviso():
     # Si Twilio tarda más de lo que hay para apagar, avisa (False) en lugar de quedarse esperando.
     base, tw, listo, total, despues = asyncio.run(correr(0.5, 0.1))
     assert not listo and tw.mandados == ["+5215512345678"] and base.resultados == [(1, True, "SMlento1")] and despues == 0
+
+
+# ---------- Pedidos de Amazon (schema_v12) ----------
+LIGA_AMZ = "https://ortostep.com.mx/?codigo=AMZABCDEFGH23"
+
+
+NUM_AMZ = "702-1234567-1234567"
+
+
+def test_mensaje_para_el_comprador_de_amazon():
+    for producto, nombre in (("clasica", "Plantilla Clásica"), ("deportiva", "Plantilla Deportiva")):
+        t = mensaje_amazon(LIGA_AMZ, producto, NUM_AMZ)
+        r = recordatorio_amazon(LIGA_AMZ, producto, NUM_AMZ)
+        # Regla de Amazon México: todo mensaje del vendedor lleva el número de pedido de 17 dígitos.
+        assert t.startswith(f"Hola,\n\nPedido de Amazon {NUM_AMZ}: para hacer tu {nombre} a tu medida, ") and t.endswith("\n\nEquipo ORTOSTEP"), t
+        assert "el escaneo de tus pies en esta liga" in t and "Es necesario para completar tu pedido:\n" + LIGA_AMZ + "\n" in t, t
+        assert "El código de tu pedido es AMZABCDEFGH23" in t and "desde tu celular" in t and "hoja blanca tamaño carta" in t, t
+        assert "alguien que te ayude" in t and "lo antes posible" in t and "unos minutos" not in t, t
+        assert r.startswith(f"Hola,\n\nPedido de Amazon {NUM_AMZ}: te recordamos que para hacer tu {nombre} a tu medida falta el escaneo"), r
+        assert "Lo haces desde tu celular en esta liga:\n" + LIGA_AMZ + "\n" in r and "Si ya lo hiciste, no tienes que hacer nada más." in r, r
+        assert "contéstanos aquí mismo" in r and r.endswith("\n\nEquipo ORTOSTEP"), r
+        for x in (t, r):
+            # Reglas de Amazon: una sola liga, https y de ORTOSTEP; sin teléfono, correo, WhatsApp, promociones ni emojis.
+            assert re.findall(r"https?://\S+", x) == [LIGA_AMZ], x
+            bajo = x.lower()
+            for prohibido in ("whatsapp", "wa.me", "@", "teléfono", "llám", "correo", "mail", "cupón", "cupon", "2x1", "promo", "descuento",
+                              "gratis", "oferta", "ortop", "pacient", "amazon.com"):
+                assert prohibido not in bajo, prohibido
+            assert not re.search(r"\d{7,}", x.replace(LIGA_AMZ, "").replace(NUM_AMZ, "")), x   # nada que parezca un teléfono
+            assert x.count(NUM_AMZ) == 1 and sin_palabras_medicas(x) and all(ord(ch) < 0x2000 for ch in x), x
+    # Sin número válido no se inventa uno (empieza con «Para hacer…»); sin plantilla conocida dice «tus plantillas».
+    assert mensaje_amazon(LIGA_AMZ, "clasica").startswith("Hola,\n\nPara hacer tu Plantilla Clásica a tu medida")
+    assert "Pedido de Amazon" not in mensaje_amazon(LIGA_AMZ, "clasica", "702-123-4") + recordatorio_amazon(LIGA_AMZ, "clasica", "x")
+    assert "Plantilla" not in mensaje_amazon(LIGA_AMZ, None, NUM_AMZ) and "para hacer tus plantillas a tu medida" in mensaje_amazon(LIGA_AMZ, "otra", NUM_AMZ)
+    # Sin liga (ya se usó, está apagado o venció) o con una liga que no es la de ORTOSTEP: no hay mensaje ni recordatorio.
+    for mala in (None, "", "http://ortostep.com.mx/?codigo=AMZABCDEFGH23", "https://ortostep.com.mx/?codigo=AMZ X",
+                 "https://otra.example/?codigo=AMZABCDEFGH23", "https://ortostep.com.mx/?codigo=<b>hola</b>", LIGA_AMZ + "\nhttps://x.example",
+                 "https://ortostep.com.mx.otra.example/?codigo=AMZABCDEFGH23"):
+        assert mensaje_amazon(mala, "clasica", NUM_AMZ) is None and recordatorio_amazon(mala, "clasica", NUM_AMZ) is None, mala
+    c = {"codigo": "AMZABCDEFGH23", "producto": "clasica", "amazon_pedido": NUM_AMZ, "usado": False, "liga": LIGA_AMZ}
+    assert con_mensaje(c) == {**c, "mensaje": mensaje_amazon(LIGA_AMZ, "clasica", NUM_AMZ), "recordatorio": recordatorio_amazon(LIGA_AMZ, "clasica", NUM_AMZ)}
+    u = con_mensaje({**c, "usado": True, "folio": "OS-1", "liga": None})
+    assert u["mensaje"] is None and u["recordatorio"] is None
+
+
+def test_amazon_en_el_asistente():
+    i = REGLAS.index("# Amazon")
+    seccion = REGLAS[i:REGLAS.index("\n# ", i + 1)]
+    assert "también vende en Amazon México" in seccion and "mensajes de su pedido en Amazon" in seccion, seccion
+    assert "código de su pedido para hacer su escaneo" in seccion and "no se le vuelve a cobrar" in seccion
+    assert "Pagos, devoluciones, reembolsos o cancelaciones de una compra hecha en Amazon se ven desde su pedido en Amazon" in seccion
+    assert "No le pidas a quien compró en Amazon que compre fuera de Amazon" in seccion and "pasar_a_persona" in seccion
+    assert "pídele su número de pedido de Amazon (17 números)" in seccion and "se lo vuelve a mandar por los mensajes de Amazon" in seccion
+    assert "no le llegan avisos por WhatsApp" in seccion and "lo puede volver a comprar en Amazon México" in seccion
+    assert sin_palabras_medicas(seccion) and "cupón" not in seccion.lower() and len(seccion) < 1500, seccion
+    assert "2x1" not in REGLAS   # el 2x1 solo va en la nota de cada turno
+    # Mientras vale el 2x1, el asistente sabe que no es para las compras de Amazon.
+    vale = promocion_2x1(PROMO, datetime(2026, 12, 20, tzinfo=MX))
+    assert "No aplica a las compras en Amazon" in vale and "A quien compró en Amazon no le ofrezcas el 2x1" in vale and sin_palabras_medicas(vale)
+
+
+def test_rutas_de_amazon_piden_sesion_de_logistica():
+    import httpx
+    cfg = Config(supabase_url="", supabase_clave="sb_secret_x", anthropic_clave="x", twilio_sid="", twilio_token="", twilio_numero="",
+                 url_publica="", panel_clave="panel-12345", logistica_clave="logistica-123", groq_clave="", avisos_url="")
+    app = crear_app(cfg)
+    galleta = firma_de_sesion(secreto_de("logistica", cfg.logistica_clave, cfg.supabase_clave), "logistica", int(time.time()) + 3600)
+    panel = firma_de_sesion(secreto_de("panel", cfg.panel_clave, cfg.supabase_clave), "panel", int(time.time()) + 3600)
+    cuerpo = {"amazon_pedido": "702-1234567-1234567", "producto": "clasica", "quien": "Lupita"}
+
+    async def correr():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as x:
+            # Sin sesión, o con la del panel: no. Nada de esto llega a la base.
+            for cookie in ({}, {"Cookie": f"ortostep_panel={panel}"}, {"Cookie": f"ortostep_logistica={panel}"}):
+                h = {"X-Logistica": "1", **cookie}
+                assert (await x.post("/logistica/api/amazon/codigo", json=cuerpo, headers=h)).status_code == 401
+                assert (await x.get("/logistica/api/amazon/codigos", headers=h)).status_code == 401
+            # Con sesión pero sin la cabecera X-Logistica (otra página usando la sesión abierta): no.
+            r = await x.post("/logistica/api/amazon/codigo", json=cuerpo, headers={"Cookie": f"ortostep_logistica={galleta}"})
+            assert r.status_code == 403, r.text
+            # Un periodo mal escrito no llega a la base.
+            for malo in ("abc", "-1", "12345", "1.5", "٣"):
+                r = await x.get(f"/logistica/api/amazon/codigos?dias={malo}", headers={"Cookie": f"ortostep_logistica={galleta}"})
+                assert r.status_code == 400 and r.json()["detail"] == "Periodo no válido: de 1 a 3650 días", (malo, r.text)
+            r = await x.post("/logistica/api/amazon/codigo", json={**cuerpo, "amazon_pedido": "7" * 201},
+                             headers={"Cookie": f"ortostep_logistica={galleta}", "X-Logistica": "1"})
+            assert r.status_code == 422
+    asyncio.run(correr())
+
+
+def test_pagina_de_logistica_con_amazon():
+    carpeta = AQUI.parent / "ortostep_whatsapp" / "logistica"
+    js = re.sub(r"'\s*\+\s*'", "", (carpeta / "logistica.js").read_text(encoding="utf-8"))   # los textos van partidos en varias líneas
+    assert ("'Envíalo con Easy Ship: en Seller Central (o la app Amazon Seller) programa la recolección e imprime la etiqueta de Amazon. "
+            "Aquí captura la paquetería y la guía de esa etiqueta. Después revisa en Seller Central que el pedido quede como enviado.'") in js
+    # Dónde pegar el mensaje: «Contactar al comprador», a más tardar 30 días después de la compra (reglas de Amazon).
+    assert "toca «Contactar al comprador», pega el mensaje y envíalo. Mándalo a más tardar 30 días después de la compra." in js
+    # Los códigos sin usar salen primero, con cuántos días llevan y su recordatorio para copiar.
+    assert "botonCopiar(c.recordatorio, 'recordatorio'" in js and "No la abras tú: es para el comprador." in js
+    assert "Celular (no lo uses: escríbele por Amazon)" in js and "confirma el envío" not in js.lower()
+    assert "'No se manda WhatsApp al cliente: Amazon le avisa.'" in js
+    assert "api('amazon/codigo', 'POST'" in js and "api('amazon/codigos')" in js and "p.canal === 'amazon'" in js
+    assert "'Amazon ' + (p.amazon_pedido || '')" in js and "Copiar mensaje" in js
+    html_ = (carpeta / "index.html").read_text(encoding="utf-8")
+    for pedazo in ('id="formAmazon"', 'id="aNumero"', 'name="aProducto" value="clasica"', 'name="aProducto" value="deportiva"',
+                   'id="aResultado"', 'id="aLista"'):
+        assert pedazo in html_, pedazo
+    for texto in (js, html_):
+        assert "cupón" not in texto.lower() and sin_palabras_medicas(texto.replace("Cortesía", "")), "texto"
 
 
 if __name__ == "__main__":

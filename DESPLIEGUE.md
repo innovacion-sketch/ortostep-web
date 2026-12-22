@@ -38,7 +38,7 @@ Son tres apps en el mismo proyecto de Easypanel, todas desde este repositorio de
 
 ## 3. El WhatsApp
 
-Ver los pasos en [whatsapp/README.md](whatsapp/README.md). Antes, ejecuta en Supabase `supabase/schema_v4_whatsapp.sql`, la v7, `supabase/schema_v8_textos.sql`, `supabase/schema_v9_tablero.sql`, `supabase/schema_v10_2x1_apertura.sql` y `supabase/schema_v11_logistica_avisos.sql`, en ese orden (si algún día vuelves a ejecutar la v4, ejecuta otra vez la v9, la v10 y la v11; si vuelves a ejecutar cualquier otro, ejecuta otra vez la v10 y la v11 al final). Usa **una sola réplica**.
+Ver los pasos en [whatsapp/README.md](whatsapp/README.md). Antes, ejecuta en Supabase `supabase/schema_v4_whatsapp.sql`, la v7, `supabase/schema_v8_textos.sql`, `supabase/schema_v9_tablero.sql`, `supabase/schema_v10_2x1_apertura.sql`, `supabase/schema_v11_logistica_avisos.sql` y `supabase/schema_v12_amazon.sql` (pedidos de Amazon), en ese orden (si algún día vuelves a ejecutar la v4, ejecuta otra vez la v9, la v10, la v11 y la v12; si vuelves a ejecutar cualquier otro, ejecuta otra vez la v10, la v11 y la v12 al final). Usa **una sola réplica**.
 
 ## 4. Actualizaciones
 

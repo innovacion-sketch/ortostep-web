@@ -29,8 +29,9 @@ from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 from twilio.request_validator import RequestValidator  # noqa: E402
 
-from ortostep_whatsapp.app import crear_app  # noqa: E402
+from ortostep_whatsapp.app import crear_app, mensaje_amazon, recordatorio_amazon  # noqa: E402
 from ortostep_whatsapp.config import Config  # noqa: E402
+from ortostep_whatsapp.conocimiento import describir_pedidos  # noqa: E402
 from ortostep_whatsapp.twilio_canal import ErrorDeEnvio  # noqa: E402
 
 P_BASE, P_IA, P_APP = 54398, 54397, 8123
@@ -187,12 +188,14 @@ async def principal(solo_servir: bool):
         return (await sql(f"select * from wa_conversaciones where telefono = '{tel}'"))[0]
 
     async def nuevo_pedido(pid, producto, nombre, tel, segundo=None, pagado=True, estado="stl_listo", estado2="stl_listo",
-                           prueba=False, entrega=None, talla="26"):
-        """Un pedido como los de la página, ya pagado y con su diseño terminado (o en el estado que se diga)."""
+                           prueba=False, entrega=None, talla="26", cupon=None):
+        """Un pedido como los de la página, ya pagado y con su diseño terminado (o en el estado que se diga).
+        cupon: el código que escribió el cliente (por ejemplo, el de su pedido de Amazon)."""
         d = {"nombre": nombre, "whatsapp": tel, "entrega": ENTREGA if entrega is None else entrega, "medidas": {"talla_mx": talla}}
         if segundo:
             d["segundo_par"] = {"producto": segundo}
-        r = (await sql(f"select crear_pedido('{pid}', '{producto}', '{json.dumps(d, ensure_ascii=False)}', '{{}}') as r"))[0]["r"]
+        con_codigo = f", '{cupon}'" if cupon else ""
+        r = (await sql(f"select crear_pedido('{pid}', '{producto}', '{json.dumps(d, ensure_ascii=False)}', '{{}}'{con_codigo}) as r"))[0]["r"]
         await sql(f"update pedidos set pagado = {str(pagado).lower()}, pagado_en = {'now()' if pagado else 'null'}, "
                   f"de_prueba = {str(prueba).lower()}, estado = '{estado}' where id = '{pid}'")
         if segundo:
@@ -239,6 +242,17 @@ async def principal(solo_servir: bool):
                   f"where p.id = a.pedido and p.folio = '{f['camino3']}'")
         await sql("update avisos a set estado = 'enviado', enviado_en = now(), twilio_sid = 'SMejemplo2' from pedidos p "
                   f"where p.id = a.pedido and p.folio = '{f['entregado']}' and a.tipo = 'pedido_enviado'")
+        # Amazon (schema_v12): un código sin usar y tres pedidos de Amazon (por revisar, listo para guía y en camino).
+        await sql("select amazon_crear_codigo('702-1111111-1111111', 'clasica', 'Lupita')")
+        amz = {}
+        for clave, numero, producto, nombre, tel in (("amz_revisar", "702-3333333-3333333", "clasica", "Mónica Amazon", "5512340012"),
+                                                     ("amz_guia", "702-2222222-2222222", "deportiva", "Raúl Amazon", "5512340013"),
+                                                     ("amz_camino", "702-4444444-4444444", "clasica", "Sara Amazon", "5512340014")):
+            codigo = (await sql(f"select amazon_crear_codigo('{numero}', '{producto}', 'Pepe') as r"))[0]["r"]["codigo"]
+            amz[clave] = await nuevo_pedido(str(uuid.uuid4()), producto, nombre, tel, pagado=False, cupon=codigo)
+        for clave in ("amz_guia", "amz_camino"):
+            await paso(f"select logistica_revisar('{amz[clave]}', 'Lupita', null)")
+        await paso(f"select logistica_enviado('{amz['amz_camino']}', 'Amazon', 'MX0123456789', null, 'Lupita')")
 
     def ok(que):
         print("✓", que)
@@ -265,8 +279,9 @@ async def principal(solo_servir: bool):
         s = (await c.get("/salud")).json()
         assert s["listo"] and not s["faltan"] and s["base_de_datos"] == "ok" and s["tablero"] == "ok", s
         assert s["logistica_y_avisos_automaticos"] == "ok" and s["pagina_logistica"] is True, s
+        assert s["pedidos_de_amazon"] == "ok", s
         assert CLAVE_LOG not in json.dumps(s) and CLAVE not in json.dumps(s)
-        ok("/salud dice que está listo (también logística y avisos automáticos)")
+        ok("/salud dice que está listo (también logística, avisos automáticos y pedidos de Amazon)")
 
         r = await twilio_manda({"From": f"whatsapp:{ANA}", "To": f"whatsapp:{NUMERO}", "Body": "hola"}, firma="falsa")
         assert r.status_code == 403 and not await sql("select 1 from wa_mensajes")
@@ -288,7 +303,8 @@ async def principal(solo_servir: bool):
         ok("un mensaje repetido por Twilio no se contesta otra vez")
         sistema = peticiones[-1]["system"][0]["text"]
         assert "$1,798 MXN" in sistema and "5 a 7 días hábiles" in sistema and "{" not in sistema
-        ok("el asistente recibe los precios y tiempos de la tabla")
+        assert "ORTOSTEP también vende en Amazon México" in sistema
+        ok("el asistente recibe los precios y tiempos de la tabla (y sabe que también se vende en Amazon)")
         # El 2x1 va en la nota de cada turno (system[1]), nunca en el texto que se guarda en caché (system[0]).
         nota = peticiones[-1]["system"][1]["text"]
         assert "2x1" not in sistema and "cache_control" not in peticiones[-1]["system"][1]
@@ -356,8 +372,11 @@ async def principal(solo_servir: bool):
         assert d["pedidos"] == [{"folio": fa, "producto": "2 pares (2x1 de apertura): Plantilla Clásica y Plantilla Deportiva",
                                  "fecha_del_pedido": d["pedidos"][0]["fecha_del_pedido"], "etapa": "esperando_pago",
                                  "segundo": {"folio": fa + "-2", "producto": "Plantilla Deportiva", "etapa": "esperando_pago"}}], d["pedidos"]
-        # Sin la función de la v11, el WhatsApp usa la de la v10 (igual, sin guía); sin esa, la de la v4: sigue funcionando
-        # (el -2 se ve como otro pedido).
+        # Con la v12 trae además canal (pedidos_por_whatsapp_v4); en un pedido de la página no cambia lo que se ve.
+        assert [x["canal"] for x in await app.state.servicio.base.pedidos_de(ANA)] == ["pagina"]
+        # Sin la función de la v11 (y entonces sin la v12, que la necesita), el WhatsApp usa la de la v10 (igual, sin
+        # guía); sin esa, la de la v4: sigue funcionando (el -2 se ve como otro pedido).
+        await sql("alter function pedidos_por_whatsapp_v4(text) rename to pedidos_por_whatsapp_v4_x")
         await sql("alter function pedidos_por_whatsapp_v3(text) rename to pedidos_por_whatsapp_v3_x")
         try:
             sin_v11 = (await panel("GET", f"chats/{ANA}")).json()["pedidos"]
@@ -368,6 +387,7 @@ async def principal(solo_servir: bool):
                 await sql("alter function pedidos_por_whatsapp_v2_x(text) rename to pedidos_por_whatsapp_v2")
         finally:
             await sql("alter function pedidos_por_whatsapp_v3_x(text) rename to pedidos_por_whatsapp_v3")
+            await sql("alter function pedidos_por_whatsapp_v4_x(text) rename to pedidos_por_whatsapp_v4")
         assert sin_v11 == d["pedidos"], sin_v11
         assert sorted((x["folio"], x["producto"]) for x in viejos) == [(fa, "Plantilla Clásica"), (fa + "-2", "Plantilla Deportiva")], viejos
         assert all(set(x) == {"folio", "producto", "fecha_del_pedido", "etapa"} for x in viejos)
@@ -578,6 +598,7 @@ async def principal(solo_servir: bool):
         # «pares» cuenta cada par que hay que hacer: Ana 2 (Clásica + Deportiva), Bruno 1, Diana 2 (Deportivas).
         assert (p["nuevos"], p["pagados"], p["ventas_mxn"], p["ticket_promedio_mxn"], p["cortesias"], p["cancelados"], p["desde_whatsapp"],
                 p["pedidos_2x1"], p["pares"]) == (3, 2, venta + venta_d, round((venta + venta_d) / 2), 0, 0, 1, 2, 5), p
+        assert p["amazon"] == 0, p   # wa_tablero_amazon (schema_v12): los pedidos de Amazon van aparte
         assert p["por_producto"] == [{"producto": "clasica", "pedidos": 0, "pagados": 0, "ventas_mxn": 0, "pares": 1},
                                      {"producto": "deportiva", "pedidos": 3, "pagados": 2, "ventas_mxn": venta + venta_d, "pares": 4},
                                      {"producto": "sandalia", "pedidos": 0, "pagados": 0, "ventas_mxn": 0, "pares": 0},
@@ -689,6 +710,10 @@ async def principal(solo_servir: bool):
                                 "y su 2.º par OS-2-2 (Plantilla Clásica, algo nuevo)"], r
         ok("el panel nombra los 2 pares de un 2x1 en Últimos pedidos y en el chat")
 
+        # Sin la v12 el Resumen usa el de la v11 (sin «amazon»). Sin la v9 tampoco hay v12.
+        await sql("alter function wa_tablero_amazon(integer) rename to wa_tablero_amazon_x")
+        r = await panel("GET", "tablero?dias=7")
+        assert r.status_code == 200 and "amazon" not in r.json()["pedidos"] and "cortesias" in r.json()["pedidos"], r.text
         await sql("alter table wa_respuestas_rapidas rename to wa_respuestas_rapidas_x")
         await sql("alter function wa_tablero(integer) rename to wa_tablero_x")
         try:
@@ -700,7 +725,8 @@ async def principal(solo_servir: bool):
         finally:
             await sql("alter table wa_respuestas_rapidas_x rename to wa_respuestas_rapidas")
             await sql("alter function wa_tablero_x(integer) rename to wa_tablero")
-        assert (await panel("GET", "rapidas")).status_code == 200
+            await sql("alter function wa_tablero_amazon_x(integer) rename to wa_tablero_amazon")
+        assert (await panel("GET", "rapidas")).status_code == 200 and "amazon" in (await tablero(7))["pedidos"]
         ok("si falta el SQL del tablero, el panel lo dice claro y lo demás sigue funcionando")
 
         await panel("POST", f"chats/{ANA}/borrar")
@@ -1135,6 +1161,189 @@ async def principal(solo_servir: bool):
             assert r["faltan"] == [[], ["colonia", "ciudad", "estado", "el código postal no tiene 5 números", "la calle no trae número", "nombre",
                                         "el teléfono no tiene 10 números"]], r["faltan"]
             ok("la página de logística propone la liga oficial de rastreo, avisa si falta algo de la dirección y muestra el mensaje como la base")
+
+            # ---------- Pedidos de Amazon (schema_v12) ----------
+            AMZ1, AMZ2 = "702-1234567-1234567", "701-7654321-7654321"
+            pide_amz = {"amazon_pedido": AMZ1, "producto": "clasica", "quien": "Lupita"}
+            for metodo, ruta in (("POST", "amazon/codigo"), ("GET", "amazon/codigos")):
+                cuerpo = pide_amz if metodo == "POST" else None
+                assert (await nadie.request(metodo, "/logistica/api/" + ruta, headers={"X-Logistica": "1"}, json=cuerpo)).status_code == 401, ruta
+                for galleta in (f"ortostep_logistica={galleta_panel}", f"ortostep_panel={galleta_panel}"):
+                    r = await nadie.request(metodo, "/logistica/api/" + ruta, headers={"X-Logistica": "1", "Cookie": galleta}, json=cuerpo)
+                    assert r.status_code == 401, (ruta, galleta, r.text)
+            assert (await log_c.post("/logistica/api/amazon/codigo", json=pide_amz)).status_code == 403   # sin la cabecera X-Logistica
+            assert not await sql("select 1 from cupones where amazon_pedido is not null")
+            ok("los códigos de Amazon piden la sesión de logística y su cabecera (la sesión del panel no sirve)")
+
+            for cambio, dice in (({"amazon_pedido": "  "}, "Escribe el número de pedido de Amazon (por ejemplo 702-1234567-1234567)"),
+                                 ({"amazon_pedido": "702-123456-1234567"}, "El número de pedido de Amazon tiene 17 números"),
+                                 ({"amazon_pedido": "702-1234567-12345678"}, "El número de pedido de Amazon tiene 17 números"),
+                                 ({"producto": "sandalia"}, "La plantilla debe ser clasica (Plantilla Clásica) o deportiva"),
+                                 ({"producto": ""}, "La plantilla debe ser clasica"),
+                                 ({"quien": " "}, "Escribe tu nombre"), ({"quien": "x" * 61}, "Tu nombre puede tener hasta 60 letras")):
+                r = await logistica("POST", "amazon/codigo", json={**pide_amz, **cambio})
+                assert r.status_code == 400 and r.json()["detail"].startswith(dice), (cambio, r.text)
+            assert not await sql("select 1 from cupones where amazon_pedido is not null")
+            ok("crear el código de Amazon explica cada error (número, plantilla, nombre) y no crea nada")
+
+            r = await logistica("POST", "amazon/codigo", json={"amazon_pedido": " #702 1234567 1234567 ", "producto": "Plantilla Clásica",
+                                                               "quien": " Lupita "})
+            assert r.status_code == 200, r.text
+            c1 = r.json()
+            assert (c1["amazon_pedido"], c1["producto"], c1["nuevo"], c1["usado"], c1["folio"]) == (AMZ1, "clasica", True, False, None), c1
+            assert re.fullmatch(r"AMZ[A-HJKMNP-Z2-9]{10}", c1["codigo"]) and c1["liga"] == "https://ortostep.com.mx/?codigo=" + c1["codigo"], c1
+            assert c1["mensaje"] == mensaje_amazon(c1["liga"], "clasica", AMZ1) and c1["liga"] in c1["mensaje"], c1["mensaje"]
+            assert c1["mensaje"].startswith(f"Hola,\n\nPedido de Amazon {AMZ1}: para hacer tu Plantilla Clásica a tu medida"), c1["mensaje"]
+            assert c1["recordatorio"] == recordatorio_amazon(c1["liga"], "clasica", AMZ1) and f"Pedido de Amazon {AMZ1}: te recordamos" in c1["recordatorio"]
+            # Otra vez (otra persona, sin guiones): el mismo código, no otro. Con la otra plantilla: error y nada cambia.
+            r = await logistica("POST", "amazon/codigo", json={"amazon_pedido": "70212345671234567", "producto": "clasica", "quien": "Pepe"})
+            assert r.status_code == 200 and r.json()["codigo"] == c1["codigo"] and r.json()["nuevo"] is False, r.text
+            assert r.json()["mensaje"] == c1["mensaje"] and r.json()["usado"] is False
+            r = await logistica("POST", "amazon/codigo", json={**pide_amz, "producto": "deportiva", "quien": "Pepe"})
+            assert r.status_code == 400 and r.json()["detail"].startswith(f"El pedido de Amazon {AMZ1} ya tiene su código para Plantilla Clásica."), r.text
+            assert await sql(f"select codigo, producto, creado_por, usos_max, vence from cupones where amazon_pedido = '{AMZ1}'") == [
+                {"codigo": c1["codigo"], "producto": "clasica", "creado_por": "Lupita", "usos_max": 1, "vence": None}]
+            c2 = (await logistica("POST", "amazon/codigo", json={"amazon_pedido": AMZ2, "producto": "deportiva", "quien": "Pepe"})).json()
+            assert c2["nuevo"] and c2["codigo"] != c1["codigo"] and f"Pedido de Amazon {AMZ2}: para hacer tu Plantilla Deportiva" in c2["mensaje"], c2
+            ok("el código de Amazon se crea una sola vez por pedido: pedirlo otra vez da el mismo, y con la otra plantilla no se deja")
+
+            r = await logistica("GET", "amazon/codigos")
+            assert r.status_code == 200, r.text
+            codigos_amz = r.json()["codigos"]
+            assert [x["amazon_pedido"] for x in codigos_amz] == [AMZ2, AMZ1], codigos_amz   # el más nuevo primero
+            x1 = codigos_amz[1]
+            assert (x1["codigo"], x1["producto"], x1["quien"], x1["activo"], x1["usado"], x1["folio"], x1["estado_pedido"], x1["usado_en"]) == (
+                c1["codigo"], "clasica", "Lupita", True, False, None, None, None), x1
+            assert x1["liga"] == c1["liga"] and x1["mensaje"] == c1["mensaje"] and x1["recordatorio"] == c1["recordatorio"] and x1["creado"], x1
+            ok("la lista de códigos de Amazon dice cuáles siguen sin usar, con su liga y el mensaje para el comprador")
+
+            # El comprador hace su escaneo con el código (en minúsculas, y aunque la página mande 2x1): pedido de Amazon, $0, 1 par.
+            await panel("PUT", "ajustes/avisos_whatsapp", json={"valor": "si"})   # encendidos: aun así, nada para Amazon
+            iz, ih = "a3000000-0000-0000-0000-000000000009", "a4000000-0000-0000-0000-00000000000a"
+            ZOE, HUGO = "+5215590001111", "+5215591112222"
+            flz = await nuevo_pedido(iz, "clasica", "Zoe Amazon", "5590001111", segundo="clasica", pagado=False, cupon=c1["codigo"].lower())
+            flh = await nuevo_pedido(ih, "deportiva", "Hugo Página", "5591112222")
+            l = await lista_log()
+            z, h = ficha(l, flz), ficha(l, flh)
+            assert (z["canal"], z["amazon_pedido"], z["pares"], z["segundo"], z["pago"], z["total_mxn"]) == ("amazon", AMZ1, 1, None, "cortesia", 0), z
+            assert (h["canal"], h["amazon_pedido"]) == ("pagina", None) and en(l, flz) == en(l, flh) == ["por_revisar"], h
+            assert all(x["canal"] == "pagina" and x["amazon_pedido"] is None for s in ("por_revisar", "listos_para_guia", "en_camino", "entregados")
+                       for x in l[s] if x["folio"] != flz), l
+            r = await logistica("POST", "amazon/codigo", json={**pide_amz, "quien": "Pepe"})
+            assert (r.json()["usado"], r.json()["folio"], r.json()["liga"], r.json()["mensaje"], r.json()["nuevo"]) == (True, flz, None, None, False), r.text
+            ok("el pedido hecho con el código de Amazon llega a logística con canal «amazon» y su número (1 par, $0); los demás, «pagina»")
+
+            # El Resumen del panel no lo cuenta como cortesía sino como pedido de Amazon, y el asistente sabe que es de Amazon.
+            t = await tablero(1)
+            assert t["pedidos"]["amazon"] == 1 and t["pedidos"]["cortesias"] == await uno(
+                "select count(*) from pedidos where gratis and canal <> 'amazon' and not de_prueba and pedido_principal is null "
+                "and creado >= (now() at time zone 'America/Mexico_City')::date::timestamp at time zone 'America/Mexico_City'"), t["pedidos"]
+            pago_de = {x["folio"]: x["pago"] for x in t["ultimos_pedidos"]}
+            assert pago_de[flz] == "amazon" and pago_de[flh] != "amazon", pago_de
+            del_bot = await srv.base.pedidos_de(ZOE)
+            assert [(x["folio"], x["canal"]) for x in del_bot] == [(flz, "amazon")], del_bot
+            assert describir_pedidos(del_bot)[0]["que_decir"].startswith("Lo compró en Amazon México"), describir_pedidos(del_bot)
+            assert [x["canal"] for x in await srv.base.pedidos_de(HUGO)] == ["pagina"]
+            ok("el Resumen cuenta el pedido de Amazon aparte (no como cortesía) y el asistente sabe que se compró en Amazon")
+
+            # Logística lo revisa, lo marca enviado (guía de la etiqueta de Amazon) y entregado: nunca nace un aviso por WhatsApp.
+            # Un pedido de la página que va igual sí lleva los suyos.
+            for folio, guia in ((flz, "MX0123456789"), (flh, "JD0146000555")):
+                assert (await logistica("POST", "revisar", json={"folio": folio, "quien": "Lupita"})).status_code == 200
+                r = await logistica("POST", "enviado", json={"folio": folio, "quien": "Lupita", "paqueteria": "Amazon" if folio == flz else "DHL",
+                                                             "guia": guia})
+                assert r.status_code == 200 and r.json()["seccion"] == "en_camino", r.text
+                if folio == flz:
+                    assert (r.json()["canal"], r.json()["amazon_pedido"], r.json()["paqueteria"]) == ("amazon", AMZ1, "Amazon"), r.text
+                    assert r.json()["avisos"]["pedido_enviado"] is None and r.json()["avisos"]["va_en_camino_mandados"] == 0, r.text
+            assert not await sql(f"select 1 from avisos where pedido = '{iz}'")
+            assert (await aviso_de(ih, "pedido_enviado"))["estado"] == "pendiente"
+            await ya_toca(ih, "pedido_enviado")
+            n_antes = len(tw.plantillas)
+            await srv.mandar_avisos()
+            mandados_a = [x[0] for x in tw.plantillas[n_antes:]]
+            assert HUGO in mandados_a and ZOE not in mandados_a, mandados_a
+            for folio in (flz, flh):
+                r = await logistica("POST", "entregado", json={"folio": folio, "quien": "Pepe"})
+                assert r.status_code == 200 and r.json()["seccion"] == "entregados", r.text
+            assert not await sql(f"select 1 from avisos where pedido = '{iz}'") and (await aviso_de(ih, "pedido_entregado"))["estado"] == "pendiente"
+            await ya_toca(ih, "pedido_entregado")
+            n_antes = len(tw.plantillas)
+            await srv.mandar_avisos()
+            assert HUGO in [x[0] for x in tw.plantillas[n_antes:]] and ZOE not in [x[0] for x in tw.plantillas], tw.plantillas[n_antes:]
+            assert not await sql(f"select 1 from wa_mensajes where telefono = '{ZOE}'") and not await sql(f"select 1 from wa_conversaciones where telefono = '{ZOE}'")
+            z = ficha(await lista_log(), flz)
+            assert z["avisos"] == {"va_en_camino_mandados": 0, "pedido_enviado": None, "pedido_entregado": None}, z["avisos"]
+            ok("un pedido de Amazon se revisa, se envía y se entrega sin ningún aviso por WhatsApp (con los avisos encendidos); "
+               "los de la página sí salen")
+
+            # Si alguien vuelve a ejecutar la v11 después de la v12, la base podría dar un aviso de un pedido de Amazon: el
+            # servicio pregunta cuáles son de Amazon (amazon_avisos_descartar) y no lo manda.
+            await sql("alter table avisos disable trigger avisos_sin_amazon")
+            try:
+                await sql(f"insert into avisos (pedido, tipo, clave, telefono, variables, enviar_desde) values ('{iz}', 'pedido_entregado', "
+                          f"'v11-otra-vez', '{ZOE}', '{{\"1\": \"Zoe\"}}', now() - interval '1 minute')")
+            finally:
+                await sql("alter table avisos enable trigger avisos_sin_amazon")
+            n_antes = len(tw.plantillas)
+            await srv.mandar_avisos()
+            assert ZOE not in [x[0] for x in tw.plantillas], tw.plantillas[n_antes:]
+            assert [(a["estado"], a["error"]) for a in await sql(f"select estado, error from avisos where pedido = '{iz}'")] == [
+                ("cancelado", "Pedido de Amazon: Amazon le avisa al comprador")]
+            await sql(f"delete from avisos where pedido = '{iz}'")
+            ok("aunque la base diera un aviso de un pedido de Amazon (la v11 otra vez), el servicio no lo manda y queda cancelado")
+
+            x1 = next(x for x in (await logistica("GET", "amazon/codigos")).json()["codigos"] if x["amazon_pedido"] == AMZ1)
+            assert (x1["usado"], x1["folio"], x1["estado_pedido"], x1["liga"], x1["mensaje"]) == (True, flz, "entregado", None, None), x1
+            assert x1["usado_en"]
+            for dias, estado in (("1", 200), ("3650", 200), ("0", 400), ("3651", 400), ("9999", 400), ("treinta", 400)):
+                r = await logistica("GET", f"amazon/codigos?dias={dias}")
+                assert r.status_code == estado, (dias, r.text)
+                if estado == 400:
+                    assert r.json()["detail"] == "Periodo no válido: de 1 a 3650 días", (dias, r.text)
+            # Un código apagado (Amazon canceló el pedido) ya no da liga ni mensaje, y pedirlo otra vez lo explica.
+            await sql(f"select apagar_cortesia('{c2['codigo']}')")
+            x2 = next(x for x in (await logistica("GET", "amazon/codigos")).json()["codigos"] if x["amazon_pedido"] == AMZ2)
+            assert (x2["activo"], x2["usado"], x2["liga"], x2["mensaje"]) == (False, False, None, None), x2
+            r = await logistica("POST", "amazon/codigo", json={"amazon_pedido": AMZ2, "producto": "deportiva", "quien": "Pepe"})
+            assert r.status_code == 400 and r.json()["detail"].startswith(f"El código del pedido de Amazon {AMZ2} está apagado o venció"), r.text
+            ok("la lista de códigos de Amazon dice con qué folio se usó cada uno y en qué va el pedido; un código apagado ya no da mensaje")
+
+            # Sin el SQL v12, la pestaña de Amazon dice qué falta y lo demás de logística sigue igual.
+            await sql("alter function amazon_crear_codigo(text, text, text) rename to amazon_crear_codigo_x")
+            await sql("alter function amazon_codigos(integer) rename to amazon_codigos_x")
+            try:
+                for metodo, ruta, cuerpo in (("POST", "amazon/codigo", pide_amz), ("GET", "amazon/codigos", None)):
+                    r = await logistica(metodo, ruta, json=cuerpo)
+                    assert r.status_code == 503 and r.json()["detail"] == "Falta ejecutar schema_v12_amazon.sql en Supabase.", (ruta, r.text)
+                assert (await logistica("GET", "pedidos")).status_code == 200
+            finally:
+                await sql("alter function amazon_crear_codigo_x(text, text, text) rename to amazon_crear_codigo")
+                await sql("alter function amazon_codigos_x(integer) rename to amazon_codigos")
+            ok("sin el SQL v12, crear o ver códigos de Amazon dice «Falta ejecutar schema_v12_amazon.sql» y lo demás sigue funcionando")
+
+            # Lo que hace la página con esos datos (sin navegador): el número, la búsqueda y el estado de cada código.
+            r = probar_en_node(funciones_de("logistica", "numeroAmazon", "const esAmazon =", "coincideCodigo", "const MX =", "fecha",
+                                            "const ESTADOS =", "const estadoPedido =", "estadoCodigo", "diasDesde", "const DIAS_PARA_RECORDAR =",
+                                            "coincide") + """
+                const c = { amazon_pedido: '702-1234567-1234567', codigo: 'AMZABCDEFGH23', folio: 'OS-261221-ABCDE', quien: 'Lupita' };
+                const p = { folio: 'OS-1', nombre: 'Zoe', whatsapp: '5590001111', canal: 'amazon', amazon_pedido: '702-1234567-1234567' };
+                console.log(JSON.stringify({
+                  numeros: ['702-1234567-1234567', ' 702 1234567 1234567 ', '#70212345671234567', '702-123456-1234567', '', null,
+                            '7021234567123456789'].map(numeroAmazon),
+                  amazon: [{ canal: 'amazon' }, { canal: 'pagina' }, {}, null].map(esAmazon),
+                  codigos: ['', '1234567', 'amzabc', 'os-261221', 'lupita', '9999', 'zz'].map((q) => coincideCodigo(c, q)),
+                  pedidos: ['702-1234567', '70212345', '9999', 'zoe'].map((q) => coincide(p, q)),
+                  estados: [{ usado: true, folio: 'OS-1', estado_pedido: 'enviado', usado_en: null }, { usado: false, activo: false },
+                            { usado: false, activo: true, liga: null }, { usado: false, activo: true, liga: 'https://x' }].map(estadoCodigo)
+                }));""")
+            assert r["numeros"] == [AMZ1, AMZ1, AMZ1, "", "", "", ""], r["numeros"]
+            assert r["amazon"] == [True, False, False, False] and r["codigos"] == [True, True, True, True, True, False, False], r
+            assert r["pedidos"] == [True, True, False, True], r["pedidos"]
+            assert [x[:2] for x in r["estados"]] == [["Usado", "usado"], ["Apagado", "apagado"], ["Vencido", "apagado"], ["Sin usar", "sin-usar"]], r
+            assert r["estados"][0][2] == "Ya hizo su escaneo: pedido OS-1 (enviado).", r["estados"]
+            assert not any(w in x[2].lower() for x in r["estados"] for w in ("dolor", "médic", "pacient", "diagnóstic", "cupón")), r["estados"]
+            ok("la página de logística acomoda el número de Amazon, lo encuentra al buscar y dice el estado de cada código")
         finally:
             await log_c.aclose()
             await nadie.aclose()

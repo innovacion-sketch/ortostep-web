@@ -2046,5 +2046,475 @@ await ok('v11: un chat que abrió un aviso automático no cuenta como persona nu
   esperar(T3.whatsapp.personas === T2.whatsapp.personas + 1 && T3.whatsapp.personas_nuevas === T2.whatsapp.personas_nuevas, JSON.stringify(T3.whatsapp));
 });
 
+// ==========================================================
+// v12: pedidos de Amazon (un código de un solo uso por cada pedido de Amazon)
+// ==========================================================
+const V12 = fs.readFileSync(RAIZ + 'schema_v12_amazon.sql', 'utf8');
+const crearAmz = (num, prod = 'clasica', quien = 'Lupita Ventas') => uno11('select amazon_crear_codigo($1, $2, $3) r', [num, prod, quien]);
+const codigosAmz = (dias) => dias === undefined ? uno11('select amazon_codigos() r') : uno11('select amazon_codigos($1) r', [dias]);
+const v2 = async (c, rol = 'anon') => (await como(rol, () => q('select validar_cupon_v2($1) r', [c])))[0].r;
+// El código de error de Postgres y el mensaje («P0001 …»), o '' si no falló.
+const errorConCodigo = async (fn) => { try { await fn(); } catch (e) { return e.code + ' ' + e.message; } return ''; };
+let n12 = 0;
+const amz = () => { n12++; return `702-${1000000 + n12}-${2000000 + n12}`; };   // un número de pedido de Amazon distinto cada vez
+const NO_SIRVE = { valido: false, producto: null, amazon: false };
+const CLAVES_AMZ = ['amazon_pedido', 'codigo', 'folio', 'liga', 'nuevo', 'producto', 'usado'];
+const CLAVES_LISTA = ['activo', 'amazon_pedido', 'codigo', 'creado', 'estado_pedido', 'folio', 'liga', 'producto', 'quien', 'usado', 'usado_en'];
+const ligaAmz = (codigo) => 'https://ortostep.com.mx/?codigo=' + codigo;
+const otroProducto = (nombre) => `P0001 CODIGO_OTRO_PRODUCTO: el código de tu pedido es para ${nombre}. Elige ${nombre} y envía tu pedido otra vez.`;
+// Un pedido de Amazon como lo hace el comprador: código del equipo y escaneo en la página. e1: el estado al que se pasa.
+const pedidoAmz = async (nombre, { producto = 'clasica', e1 = 'stl_listo', tel = tel11() } = {}) => {
+  const num = amz(), c = await crearAmz(num, producto), id = nuevoId();
+  const r = await pide(id, producto, datos10(nombre, { whatsapp: tel, entrega: ENTREGA }), c.codigo);
+  if (e1 !== 'nuevo') await q('update pedidos set estado = $2 where id = $1', [id, e1]);
+  return { id, folio: r.folio, tel, num, codigo: c.codigo, r };
+};
+// El texto de una función tal como está en el archivo SQL, y sin el bloque [v12] … [/v12].
+const funcionDe = (texto, nombre) => {
+  const t = texto.replace(/\r\n/g, '\n'), i = t.indexOf(`create or replace function public.${nombre}(`), f = t.indexOf('\nend; $$;', i);
+  esperar(i >= 0 && f > i, 'no encontré ' + nombre); return t.slice(i, f + 9);
+};
+const sinV12 = (t) => t.replace(/\n[ \t]*-- \[v12\][\s\S]*?-- \[\/v12\][^\n]*/g, '');
+
+await ok('schema_v12_amazon.sql se ejecuta dos veces', async () => {
+  await db.exec(V12);
+  const r = (await db.exec(V12)).at(-1).rows[0];
+  igual([r.codigos_amazon, r.codigos_amazon_sin_usar, r.pedidos_amazon].map(Number), [0, 0, 0], JSON.stringify(r));
+});
+await ok('v12: los pedidos y códigos de antes quedan igual: canal «pagina», sin plantilla ni pedido de Amazon; los códigos nuevos guardan cuándo se crearon', async () => {
+  esperar((await q(`select count(*)::int n from pedidos where canal <> 'pagina' or amazon_pedido is not null`))[0].n === 0, 'cambió un pedido');
+  esperar((await q(`select count(*)::int n from pedidos`))[0].n > 50, 'pocos pedidos');
+  esperar((await q(`select count(*)::int n from cupones where producto is not null or amazon_pedido is not null or creado is not null or creado_por is not null`))[0].n === 0, 'cambió un código');
+  const d = (await q(`select column_default d from information_schema.columns where table_name = 'pedidos' and column_name = 'canal'`))[0].d;
+  esperar(/'pagina'/.test(d), d);
+  esperar((await cortesia('ZAPATOVERDE512', 10)) === 'ZAPATOVERDE512: sirve para 10 pedidos, sin fecha de vencimiento', 'crear_cortesia');
+  const c = await cupon('ZAPATOVERDE512'); esperar(c.creado && +c.creado > Date.now() - 60000 && c.producto === null && c.amazon_pedido === null, JSON.stringify(c));
+  igual(await v2('zapato verde 512'), { valido: true, producto: null, amazon: false }, 'una cortesía');
+});
+await ok('v12: el número de pedido de Amazon se acomoda como 702-1234567-1234567 (espacios, sin guiones, otros guiones); si no tiene 17 números, ninguno', async () => {
+  const N = '702-1234567-1234567';
+  for (const [t, e] of [[N, N], [' 702 1234567 1234567 ', N], ['70212345671234567', N], ['#702\u20131234567\u20141234567', N], ['Pedido n.º 702-1234567-1234567', N],
+    ['702-123456-1234567', null], ['702-1234567-12345678', null], ['702-1234567-1234567 702', null], ['ABC-DEFGHIJ-KLMNOPQ', null], ['', null], [null, null]])
+    esperar((await q('select amazon_numero($1) n', [t]))[0].n === e, `${JSON.stringify(t)} → ${(await q('select amazon_numero($1) n', [t]))[0].n}`);
+  for (const [t, e] of [['clasica', 'clasica'], [' Clásica ', 'clasica'], ['PLANTILLA CLÁSICA', 'clasica'], ['Plantilla Deportiva', 'deportiva'], ['deportiva', 'deportiva'],
+    ['sandalia', null], ['bostoniana', null], ['clasica deportiva', null], ['', null], [null, null]])
+    esperar((await q('select amazon_producto($1) p', [t]))[0].p === e, `${JSON.stringify(t)} → ${(await q('select amazon_producto($1) p', [t]))[0].p}`);
+});
+
+// --- Crear el código ---
+let AZ;  // el pedido de Amazon de las pruebas: {num, r (lo que devolvió amazon_crear_codigo)}
+await ok('v12: amazon_crear_codigo crea UN código de un solo uso, sin vencimiento, para esa plantilla, con su liga', async () => {
+  const num = amz(), r = await crearAmz(' ' + num.replace(/-/g, ' ') + ' ', 'Clásica', '  Lupita   Ventas ');
+  igual(Object.keys(r).sort(), CLAVES_AMZ, 'claves');
+  esperar(/^AMZ[A-HJKMNP-Z2-9]{10}$/.test(r.codigo) && r.producto === 'clasica' && r.amazon_pedido === num && r.nuevo === true && r.usado === false
+    && r.folio === null && r.liga === ligaAmz(r.codigo), JSON.stringify(r));
+  const c = await cupon(r.codigo);
+  esperar(c.usos_max === 1 && c.usos === 0 && !c.usado && c.activo && c.vence === null && c.pedido === null && c.producto === 'clasica' && c.amazon_pedido === num
+    && c.nota === `amazon ${num} · Lupita Ventas` && c.creado_por === 'Lupita Ventas' && +c.creado > Date.now() - 60000, JSON.stringify(c));
+  AZ = { num, r };
+});
+await ok('v12: el mismo pedido de Amazon otra vez (escrito de otra forma, por otra persona) devuelve EL MISMO código y no crea otro', async () => {
+  for (const [n, quien] of [[AZ.num, 'Lupita Ventas'], [AZ.num.replace(/-/g, ''), 'Beto'], ['  ' + AZ.num + '  ', 'Otra Persona']])
+    igual(await crearAmz(n, 'plantilla clásica', quien), { ...AZ.r, nuevo: false }, n);
+  const c = await q('select nota, creado_por from cupones where amazon_pedido = $1', [AZ.num]);
+  esperar(c.length === 1 && c[0].nota === `amazon ${AZ.num} · Lupita Ventas` && c[0].creado_por === 'Lupita Ventas', JSON.stringify(c));
+});
+await ok('v12: el mismo pedido de Amazon con la OTRA plantilla es un error claro (P0001) y no cambia el código', async () => {
+  const m = await errorConCodigo(() => crearAmz(AZ.num, 'deportiva', 'Beto'));
+  esperar(m.startsWith(`P0001 El pedido de Amazon ${AZ.num} ya tiene su código para Plantilla Clásica. Revisa en Amazon qué plantilla compró`), m);
+  const c = await q('select codigo, producto from cupones where amazon_pedido = $1', [AZ.num]);
+  esperar(c.length === 1 && c[0].codigo === AZ.r.codigo && c[0].producto === 'clasica', JSON.stringify(c));
+});
+const cuantosAmz = async () => (await q('select count(*)::int n from cupones where amazon_pedido is not null'))[0].n;
+const amzAntes = await cuantosAmz();
+for (const [que, args, por] of [
+  ['sin número', [null], 'P0001 Escribe el número de pedido de Amazon \\(por ejemplo 702-1234567-1234567\\)'], ['con el número en blanco', [' \t '], 'Escribe el número de pedido de Amazon'],
+  ['con 16 números', ['702-123456-1234567'], 'P0001 El número de pedido de Amazon tiene 17 números, como 702-1234567-1234567\\. Revisa «702-123456-1234567»'],
+  ['con 18 números', ['702-1234567-12345678'], 'tiene 17 números'], ['con letras en lugar de números', ['ABC-DEFGHIJ-KLMNOPQ'], 'tiene 17 números'],
+  ['de la Sandalia', ['702-3000001-3000001', 'sandalia'], 'P0001 La plantilla debe ser clasica \\(Plantilla Clásica\\) o deportiva \\(Plantilla Deportiva\\)'],
+  ['de la Bostoniana', ['702-3000001-3000001', 'bostoniana'], 'La plantilla debe ser clasica'], ['sin plantilla', ['702-3000001-3000001', null], 'La plantilla debe ser clasica'],
+  ['sin decir quién', ['702-3000001-3000001', 'clasica', ' '], 'P0001 Escribe tu nombre'], ['con un nombre de 61 letras', ['702-3000001-3000001', 'clasica', 'x'.repeat(61)], 'hasta 60 letras']])
+  await ok(`v12: amazon_crear_codigo no crea código ${que}`, async () => {
+    const [num, prod = 'clasica', quien = 'Lupita'] = args, m = await errorConCodigo(() => crearAmz(num, prod, quien));
+    esperar(m.startsWith('P0001 ') && new RegExp(por).test(m), m);
+  });
+await ok('v12: los intentos rechazados no crearon códigos', async () => { esperar(await cuantosAmz() === amzAntes, 'creó alguno'); });
+for (const n of ['000-0000000-0000000', '111 1111111 1111111', '99999999999999999'])
+  await ok(`v12: amazon_crear_codigo no acepta un número de puros números iguales (${n})`, async () => {
+    const m = await errorConCodigo(() => crearAmz(n));
+    esperar(/^P0001 El número de pedido de Amazon \d{3}-\d{7}-\d{7} no es de un pedido real\. Cópialo del pedido en Seller Central\.$/.test(m), m);
+    esperar(await cuantosAmz() === amzAntes, 'creó uno');
+  });
+const tope = (v) => q(`update ajustes set valor = $1 where clave = 'amazon_codigos_por_dia'`, [v]);
+const en24h = async () => (await q(`select count(*)::int n from cupones where amazon_pedido is not null and creado > now() - interval '24 hours'`))[0].n;
+await ok('v12: tope de códigos nuevos en 24 horas (ajuste amazon_codigos_por_dia, 20 de entrada): al llegar no crea más; pedir otra vez uno que ya existe sí sirve; los de hace más de 24 horas no cuentan; con 0 no crea ninguno', async () => {
+  igual((await q(`select valor, publico, orden from ajustes where clave = 'amazon_codigos_por_dia'`))[0], { valor: '20', publico: false, orden: 80 }, 'el ajuste');
+  const hoy = await en24h();
+  try {
+    await tope(String(hoy + 1));
+    const X = await crearAmz(amz());
+    esperar(X.nuevo, 'no creó el que cabía');
+    const m = await errorConCodigo(() => crearAmz(amz()));
+    esperar(m === `P0001 Ya se crearon ${hoy + 1} códigos de Amazon en las últimas 24 horas y el tope es ${hoy + 1}. Revisa en Seller Central que cada uno sea de un pedido real. Si de verdad hay más pedidos, pídele al dueño que suba el tope en el panel del WhatsApp (pestaña Datos: «Tope de códigos de Amazon por día»).`, m);
+    igual(await crearAmz(X.amazon_pedido, 'clasica', 'Otra Vez'), { ...X, nuevo: false }, 'el que ya existe');
+    esperar(await en24h() === hoy + 1, 'creó otro');
+    await q(`update cupones set creado = now() - interval '25 hours' where codigo = $1`, [X.codigo]);
+    const Y = await crearAmz(amz()); esperar(Y.nuevo, 'contó uno de hace más de 24 horas');
+    await q(`update cupones set creado = now() where codigo = $1`, [X.codigo]);
+    await tope('0');
+    const m0 = await errorConCodigo(() => crearAmz(amz()));
+    esperar(m0 === 'P0001 Crear códigos de Amazon está apagado: el tope por día está en 0. Si hay pedidos nuevos en Seller Central, pídele al dueño que lo suba en el panel del WhatsApp (pestaña Datos: «Tope de códigos de Amazon por día»).', m0);
+    igual(await crearAmz(Y.amazon_pedido), { ...Y, nuevo: false }, 'con 0, el que ya existe');
+    await falla('v12: el tope de códigos de Amazon por día solo acepta números', () => tope('veinte'), 'ajustes_amazon_tope_valido');
+    await falla('v12: el tope de códigos de Amazon por día no acepta vacío', () => tope(''), 'ajustes_amazon_tope_valido');
+  } finally { await tope('1000'); }   // las pruebas que siguen crean muchos códigos
+  await db.exec(V12);
+  esperar((await q(`select valor from ajustes where clave = 'amazon_codigos_por_dia'`))[0].valor === '1000', 'la v12 pisó el tope');
+});
+
+// --- La página: validar_cupon_v2 ---
+await ok('v12: validar_cupon_v2 (la página) dice si sirve, para qué plantilla y si es de Amazon; nunca el número de Amazon', async () => {
+  for (const c of [AZ.r.codigo, AZ.r.codigo.toLowerCase(), ` *${AZ.r.codigo}* `]) {
+    const r = await v2(c); igual(r, { valido: true, producto: 'clasica', amazon: true }, c);
+    esperar(!JSON.stringify(r).includes(AZ.num.slice(4, 11)) && !JSON.stringify(r).includes(AZ.num.slice(-7)), 'dio el número de Amazon');
+  }
+  for (const c of [null, '', '   ', 'NOEXISTE', 'AMZ0000000000', AZ.num, AZ.num.replace(/-/g, '')]) igual(await v2(c), NO_SIRVE, 'aceptó ' + c);
+  esperar(await sirve(AZ.r.codigo), 'validar_cupon (la de la v7, páginas viejas) ya no lo acepta');
+  for (const rol of ['authenticated', 'service_role']) igual(await v2(AZ.r.codigo, rol), { valido: true, producto: 'clasica', amazon: true }, rol);
+});
+
+// --- Registrar el pedido con el código ---
+await ok('v12: con la OTRA plantilla (u otro producto) el código no sirve: error P0001 claro, no se registra nada y el código sigue sin usar', async () => {
+  for (const [producto, extra] of [['deportiva', {}], ['sandalia', {}], ['bostoniana', {}], ['deportiva', par2('clasica')]]) {
+    const id = nuevoId(), m = await errorConCodigo(() => pide(id, producto, datos10('AMAZON EQUIVOCADO', extra), AZ.r.codigo));
+    esperar(m === otroProducto('Plantilla Clásica'), producto + ': ' + m);
+    esperar(!(await fila(id)) && !(await fila(idHermano(id))), 'registró el pedido');
+  }
+  const c = await cupon(AZ.r.codigo); esperar(c.usos === 0 && !c.usado && c.pedido === null, JSON.stringify(c));
+  igual(await v2(AZ.r.codigo), { valido: true, producto: 'clasica', amazon: true }, 'ya no sirve');
+});
+await ok('v12: con su plantilla el pedido queda en $0, de 1 par (aunque pida el 2x1), con canal «amazon» y su número; el código queda usado', async () => {
+  const id = nuevoId(), r = await pide(id, 'clasica', datos10('AMAZON BIEN', { entrega: ENTREGA, ...par2('deportiva') }), ' ' + AZ.r.codigo.toLowerCase() + ' ');
+  igual(r, { folio: r.folio, gratis: true, total: 0, pares: 1, promo: null, folio2: null }, 'respuesta');
+  const p = await fila(id);
+  esperar(p.canal === 'amazon' && p.amazon_pedido === AZ.num && p.cupon === AZ.r.codigo && p.gratis && p.total_mxn === 0 && p.precio_mxn === 1598 && p.producto === 'clasica'
+    && p.producto2 === null && p.promo === null && !p.pagado && p.estado === 'nuevo' && p.datos.segundo_par_descartado && !p.datos.segundo_par, JSON.stringify(p));
+  esperar(!(await hermanos(id)).length && !(await fila(idHermano(id))), 'creó el 2.º par');
+  const c = await cupon(AZ.r.codigo); esperar(c.usado && c.usos === 1 && c.pedido === id && c.usado_en, JSON.stringify(c));
+  igual(await v2(AZ.r.codigo), NO_SIRVE, 'sigue sirviendo'); esperar(!(await sirve(AZ.r.codigo)), 'validar_cupon lo sigue aceptando');
+  AZ.id = id; AZ.folio = r.folio;
+});
+await ok('v12: amazon_crear_codigo de un pedido de Amazon cuyo código ya se usó: el mismo código, usado, con el folio y sin liga', async () => {
+  igual(await crearAmz(AZ.num, 'clasica', 'Beto'), { codigo: AZ.r.codigo, producto: 'clasica', amazon_pedido: AZ.num, nuevo: false, usado: true, folio: AZ.folio, liga: null }, 'respuesta');
+  esperar(/ya tiene su código para Plantilla Clásica/.test(await errorDe(() => crearAmz(AZ.num, 'deportiva'))), 'con la otra plantilla');
+});
+await ok('v12: un código de Amazon ya usado no vuelve a servir: otro pedido queda con su precio normal y canal «pagina»', async () => {
+  const id = nuevoId(), r = await pide(id, 'clasica', datos10('REUSO AMAZON'), AZ.r.codigo);
+  esperar(!r.gratis && r.total === 1598, JSON.stringify(r));
+  const p = await fila(id); esperar(p.canal === 'pagina' && p.amazon_pedido === null && p.cupon === null, JSON.stringify(p));
+  esperar((await cupon(AZ.r.codigo)).pedido === AZ.id, 'cambió el pedido del código');
+});
+await ok('v12: reintentar el mismo pedido no gasta nada ni cambia nada', async () => {
+  igual(await pide(AZ.id, 'clasica', datos10('AMAZON BIEN'), AZ.r.codigo), { folio: AZ.folio, gratis: true, total: 0, pares: 1, promo: null, folio2: null }, 'reintento');
+  const p = await fila(AZ.id); esperar(p.canal === 'amazon' && p.amazon_pedido === AZ.num && (await cupon(AZ.r.codigo)).usos === 1, JSON.stringify(p));
+});
+await ok('v12: el código agregado al reintentar (el 1.er envío llegó sin código) solo se aplica con su plantilla', async () => {
+  const id = nuevoId(), d = datos10('REINTENTO AMAZON'), r0 = await pide(id, 'deportiva', d);
+  esperar(!r0.gratis && r0.total === 1798, JSON.stringify(r0));
+  const C = await crearAmz(amz(), 'clasica'), D = await crearAmz(amz(), 'deportiva');
+  esperar((await errorConCodigo(() => pide(id, 'deportiva', d, C.codigo))) === otroProducto('Plantilla Clásica'), 'con la otra plantilla');
+  let p = await fila(id); esperar(!p.gratis && p.total_mxn === 1798 && p.canal === 'pagina' && p.cupon === null && (await cupon(C.codigo)).usos === 0, JSON.stringify(p));
+  igual(await pide(id, 'deportiva', d, D.codigo), { folio: r0.folio, gratis: true, total: 0, pares: 1, promo: null, folio2: null }, 'con su plantilla');
+  p = await fila(id); esperar(p.gratis && p.canal === 'amazon' && p.amazon_pedido === D.amazon_pedido && p.cupon === D.codigo, JSON.stringify(p));
+});
+await ok('v12: un 2x1 registrado sin código al que se le agrega uno de Amazon queda de 1 par, en $0, canal «amazon», y su -2 se cancela', async () => {
+  const id = nuevoId(), d = datos10('DOS PARES AMAZON', par2('deportiva')), r0 = await pide(id, 'clasica', d);
+  esperar(r0.pares === 2, JSON.stringify(r0));
+  const C = await crearAmz(amz(), 'clasica');
+  igual(await pide(id, 'clasica', d, C.codigo), { folio: r0.folio, gratis: true, total: 0, pares: 1, promo: null, folio2: null }, 'respuesta');
+  const p = await fila(id), h = await fila(idHermano(id));
+  esperar(p.canal === 'amazon' && p.producto2 === null && h.estado === 'cancelado' && h.canal === 'pagina', JSON.stringify([p.canal, p.producto2, h.estado]));
+});
+await ok('v12: los códigos de cortesía siguen sirviendo para cualquier producto y su pedido queda «pagina»; uno con plantilla puesta a mano solo sirve para ella', async () => {
+  const id = nuevoId(), r = await pide(id, 'bostoniana', datos10('CORTESIA NORMAL'), 'ZAPATOVERDE512');
+  const p = await fila(id); esperar(r.gratis && p.canal === 'pagina' && p.amazon_pedido === null && p.cupon === 'ZAPATOVERDE512', JSON.stringify(p));
+  await q(`update cupones set producto = 'deportiva' where codigo = 'ZAPATOVERDE512'`);
+  igual(await v2('ZAPATOVERDE512'), { valido: true, producto: 'deportiva', amazon: false }, 'v2');
+  esperar((await errorConCodigo(() => pide(nuevoId(), 'clasica', datos10('CORTESIA OTRA'), 'ZAPATOVERDE512'))) === otroProducto('Plantilla Deportiva'), 'con otra plantilla');
+  const id2 = nuevoId(), r2 = await pide(id2, 'deportiva', datos10('CORTESIA BIEN'), 'ZAPATOVERDE512');
+  esperar(r2.gratis && (await fila(id2)).canal === 'pagina', JSON.stringify(r2));
+  await q(`update cupones set producto = null where codigo = 'ZAPATOVERDE512'`);
+});
+await ok('v12: un pedido agregado a mano con un código de Amazon también respeta la plantilla y queda «amazon»; reactivar el código (usado = false) deja usarlo otra vez', async () => {
+  const num = amz(), C = await crearAmz(num, 'deportiva'), mete = (id, producto) => q(`insert into pedidos (id, folio, producto, precio_mxn, total_mxn, gratis, cupon, datos, archivos)
+    values ($1, $2, $3, 0, 0, true, $4, '{}', '{}')`, [id, 'OS-V12-' + id.slice(0, 5), producto, C.codigo]);
+  esperar((await errorConCodigo(() => mete(nuevoId(), 'clasica'))) === otroProducto('Plantilla Deportiva'), 'a mano con otra plantilla');
+  const id = nuevoId(); await mete(id, 'deportiva');
+  let p = await fila(id); esperar(p.canal === 'amazon' && p.amazon_pedido === num, JSON.stringify(p));
+  // El pedido del comprador se canceló: el equipo reactiva el código y el comprador lo usa en un pedido nuevo.
+  await q(`update cupones set usos = 1, usado_en = now(), pedido = $2 where codigo = $1`, [C.codigo, id]);
+  esperar((await crearAmz(num, 'deportiva')).usado, 'no quedó usado');
+  await q(`update pedidos set estado = 'cancelado' where id = $1`, [id]);
+  await q(`update cupones set usado = false where amazon_pedido = $1`, [num]);
+  igual(await v2(C.codigo), { valido: true, producto: 'deportiva', amazon: true }, 'reactivado');
+  const id2 = nuevoId(), r = await pide(id2, 'deportiva', datos10('OTRA VEZ AMAZON'), C.codigo);
+  p = await fila(id2); esperar(r.gratis && p.canal === 'amazon' && p.amazon_pedido === num && (await cupon(C.codigo)).pedido === id2, JSON.stringify(p));
+  igual(await crearAmz(num, 'deportiva'), { codigo: C.codigo, producto: 'deportiva', amazon_pedido: num, nuevo: false, usado: true, folio: r.folio, liga: null }, 'el folio nuevo');
+});
+await ok('v12: un código de Amazon apagado (Amazon canceló el pedido) no sirve, y amazon_crear_codigo lo dice en lugar de darlo', async () => {
+  const num = amz(), C = await crearAmz(num, 'deportiva');
+  esperar((await q('select apagar_cortesia($1) r', [C.codigo.toLowerCase()]))[0].r === C.codigo + ': apagado', 'apagar');
+  igual(await v2(C.codigo), NO_SIRVE, 'v2'); esperar(!(await sirve(C.codigo)), 'validar_cupon');
+  const m = await errorConCodigo(() => crearAmz(num, 'deportiva'));
+  esperar(m.startsWith(`P0001 El código del pedido de Amazon ${num} está apagado o venció`), m);
+  const id = nuevoId(); esperar(!(await pide(id, 'deportiva', datos10('APAGADO'), C.codigo)).gratis && (await fila(id)).canal === 'pagina', 'sirvió apagado');
+  await q(`update cupones set activo = true, vence = now() - interval '1 minute' where codigo = $1`, [C.codigo]);
+  esperar(/está apagado o venció/.test(await errorDe(() => crearAmz(num, 'deportiva'))) && !(await v2(C.codigo)).valido, 'vencido');
+  await q(`update cupones set vence = null where codigo = $1`, [C.codigo]);
+  igual(await crearAmz(num, 'deportiva'), { codigo: C.codigo, producto: 'deportiva', amazon_pedido: num, nuevo: false, usado: false, folio: null, liga: ligaAmz(C.codigo) }, 'encendido otra vez');
+});
+for (const [que, sql, por] of [
+  ['un código con otra plantilla', `update cupones set producto = 'sandalia' where codigo = 'ZAPATOVERDE512'`, 'cupones_producto_valido'],
+  ['un número de Amazon mal escrito', `update cupones set producto = 'clasica', amazon_pedido = '70212345671234567' where codigo = 'ZAPATOVERDE512'`, 'cupones_amazon_pedido_valido'],
+  ['un código de Amazon sin plantilla', `insert into cupones (codigo, amazon_pedido) values ('AMZPRUEBA', '702-9000001-9000001')`, 'cupones_amazon_con_producto'],
+  ['dos códigos para el mismo pedido de Amazon', () => `insert into cupones (codigo, producto, amazon_pedido) values ('AMZOTRO', 'clasica', '${AZ.num}')`, 'cupones_un_codigo_por_amazon'],
+  ['un pedido con otro canal', `update pedidos set canal = 'tienda' where folio = 'OS-V11-T1'`, 'pedidos_canal_valido'],
+  ['un pedido sin canal', `update pedidos set canal = null where folio = 'OS-V11-T1'`, 'null value in column "canal"'],
+  ['un pedido con un número de Amazon mal escrito', `update pedidos set canal = 'amazon', amazon_pedido = '702-1234567' where folio = 'OS-V11-T1'`, 'pedidos_amazon_pedido_valido'],
+  ['un número de Amazon en un pedido de la página', `update pedidos set amazon_pedido = '702-9000001-9000001' where folio = 'OS-V11-T1'`, 'pedidos_amazon_coherente']])
+  await falla(`v12: la tabla no acepta ${que}`, () => q(typeof sql === 'function' ? sql() : sql), por);
+
+// --- Logística y avisos ---
+const CLAVES_FICHA11 = ['avisos', 'color', 'creado', 'de_prueba', 'direccion', 'diseno_terminado', 'entregado_en', 'entregado_por', 'enviado_en', 'enviado_por',
+  'envio_nota', 'envio_revisado_en', 'envio_revisado_por', 'estado', 'folio', 'gratis', 'guia', 'id', 'liga_rastreo', 'nombre', 'pagado', 'pagado_en', 'pago', 'paqueteria',
+  'pares', 'producto', 'producto2', 'producto_nombre', 'promo', 'rastreo_token', 'rastreo_url', 'seccion', 'segundo', 'talla', 'total_mxn', 'whatsapp'];
+await ok('v12: la ficha de logística es la de la v11 y además canal y amazon_pedido (también en un pedido de la página)', async () => {
+  const P = await pedido11('Pagina Con Canal'), f = await ficha11(P.folio);
+  igual(Object.keys(f).sort(), [...CLAVES_FICHA11, 'amazon_pedido', 'canal'].sort(), 'claves');
+  esperar(f.canal === 'pagina' && f.amazon_pedido === null, JSON.stringify(f));
+});
+await ok('v12: un pedido de Amazon pasa por logística como cualquiera (con canal y su número) y NUNCA crea avisos, aunque estén encendidos; los de la página sí', async () => {
+  await interruptor('si'); await plantilla('pedido_enviado', SID_ENV); await plantilla('pedido_entregado', SID_ENT);
+  try {
+    await q(`update avisos set estado = 'cancelado', error = 'limpieza de la prueba' where estado in ('pendiente', 'enviando')`);
+    const X = await pedidoAmz('Compra En Amazon', { producto: 'deportiva' });
+    let f = (await lista11()).por_revisar.find((x) => x.folio === X.folio);
+    esperar(f && f.canal === 'amazon' && f.amazon_pedido === X.num && f.gratis && f.total_mxn === 0 && f.pago === 'cortesia' && f.producto === 'deportiva' && f.pares === 1, JSON.stringify(f));
+    esperar(!JSON.stringify(await lista11()).includes(X.codigo), 'la lista de logística muestra el código');
+    f = await revisar(X.folio); esperar(f.seccion === 'listos_para_guia' && f.canal === 'amazon', JSON.stringify(f));
+    f = await enviar(X.folio, 'Amazon', 'AMZMX0012345678');
+    esperar(f.seccion === 'en_camino' && f.canal === 'amazon' && f.amazon_pedido === X.num && f.avisos.pedido_enviado === null, JSON.stringify(f));
+    await corregir(X.folio, 'Estafeta', 'AMZMX0012345679');
+    f = await entregar(X.folio); esperar(f.seccion === 'entregados' && f.avisos.pedido_entregado === null && f.avisos.va_en_camino_mandados === 0, JSON.stringify(f.avisos));
+    esperar((await avisos11(X.id)).length === 0, 'creó avisos: ' + JSON.stringify(await avisos11(X.id)));
+    // A mano también: de entregado a enviado con otra guía, y otra vez entregado.
+    await q(`update pedidos set estado = 'enviado', guia = 'AMZMX0099999999' where id = $1`, [X.id]);
+    await q(`update pedidos set estado = 'entregado' where id = $1`, [X.id]);
+    esperar((await avisos11(X.id)).length === 0, 'creó avisos a mano');
+    // Uno de la página, al mismo tiempo, sí tiene su aviso.
+    const P = await enviado11('Pagina Con Aviso', 'PAG-AMZ-0001'); await ya(P.aviso.id);
+    esperar(P.aviso.estado === 'pendiente' && P.aviso.tipo === 'pedido_enviado', JSON.stringify(P.aviso));
+    await entregar(P.folio); esperar((await avisos11(P.id)).some((a) => a.tipo === 'pedido_entregado' && a.estado === 'pendiente'), 'el de la página no tuvo su aviso de gracias');
+  } finally {
+    await q(`update avisos set estado = 'cancelado', error = 'limpieza de la prueba' where estado in ('pendiente', 'enviando')`);
+    await interruptor('no'); await plantilla('pedido_enviado', ''); await plantilla('pedido_entregado', '');
+  }
+});
+await ok('v12: si un pedido de la página con un aviso esperando se pasa a mano a Amazon, el aviso se cancela y ya no nacen otros', async () => {
+  const P = await enviado11('Se Pasa A Amazon', 'PASA-AMZ-0001');
+  esperar(P.aviso.estado === 'pendiente', JSON.stringify(P.aviso));
+  await q(`update pedidos set canal = 'amazon', amazon_pedido = $2 where id = $1`, [P.id, amz()]);
+  const a = await aviso11(P.aviso.id); esperar(a.estado === 'cancelado' && a.error === 'Pedido de Amazon: Amazon le avisa al comprador', JSON.stringify(a));
+  await entregar(P.folio); esperar((await avisos11(P.id)).length === 1, 'nació otro aviso');
+});
+await ok('v12: la función de los avisos y la ficha de logística son las de la v11, más solo el bloque [v12]', async () => {
+  for (const f of ['pedido_avisos_al_dia', 'logistica_ficha']) {
+    const de12 = funcionDe(V12, f), de11 = funcionDe(V11, f);
+    esperar(de12 !== de11 && /-- \[v12\]/.test(de12), f + ': no tiene el bloque [v12]');
+    esperar(sinV12(de12) === de11, f + ': cambió algo más que el bloque [v12]');
+  }
+  // El disparador es el de la v11, y además se revisa cuando cambia el canal.
+  const t = (await q(`select pg_get_triggerdef(oid) d from pg_trigger where tgname = 'pedidos_avisos_envio'`))[0].d;
+  esperar(/old\.canal IS DISTINCT FROM new\.canal/i.test(t) && /old\.whatsapp IS DISTINCT FROM new\.whatsapp/i.test(t) && /pedido_principal IS NULL/i.test(t), t);
+});
+
+// --- La lista de códigos (para el equipo) ---
+await ok('v12: amazon_codigos da los códigos de Amazon (del más nuevo al más viejo), quién los creó, si se usaron y en qué pedido; nunca las cortesías', async () => {
+  const Z = await crearAmz(amz(), 'clasica', 'Para Apagar'); await q('select apagar_cortesia($1)', [Z.codigo]);   // Amazon canceló ese pedido
+  const l = await codigosAmz();
+  esperar(Array.isArray(l) && l.length === await cuantosAmz() && l.every((x) => isDeepStrictEqual(Object.keys(x).sort(), CLAVES_LISTA)), JSON.stringify(l[0]));
+  esperar(!l.some((x) => x.codigo === 'ZAPATOVERDE512'), 'salió una cortesía');
+  const fechas = l.map((x) => +new Date(x.creado)); esperar(fechas.every((f, i) => i === 0 || fechas[i - 1] >= f), 'orden');
+  const u = l.find((x) => x.codigo === AZ.r.codigo);
+  igual({ ...u, creado: null, usado_en: null }, { codigo: AZ.r.codigo, producto: 'clasica', amazon_pedido: AZ.num, creado: null, quien: 'Lupita Ventas', activo: true, usado: true,
+    usado_en: null, folio: AZ.folio, estado_pedido: 'nuevo', liga: null }, 'el usado');
+  esperar(u.creado && u.usado_en, 'fechas');
+  const s = l.find((x) => !x.usado && x.activo);
+  esperar(s && s.folio === null && s.estado_pedido === null && s.usado_en === null && s.liga === ligaAmz(s.codigo), JSON.stringify(s));
+  const z = l.find((x) => x.codigo === Z.codigo);
+  esperar(z && !z.activo && !z.usado && z.liga === null && z.quien === 'Para Apagar' && z.folio === null, JSON.stringify(z));
+  igual(await codigosAmz(null), l, 'null = 90 días'); igual(await codigosAmz(90), l, '90 días');
+});
+await ok('v12: amazon_codigos(p_dias): los usados o apagados más viejos que p_dias no salen; los que siguen sin usar salen siempre', async () => {
+  const s = (await codigosAmz()).find((x) => !x.usado && x.activo), apagado = (await codigosAmz()).find((x) => !x.activo);
+  await q(`update cupones set creado = now() - interval '120 days' where codigo in ($1, $2, $3)`, [AZ.r.codigo, s.codigo, apagado.codigo]);
+  try {
+    const l90 = (await codigosAmz(90)).map((x) => x.codigo), l150 = (await codigosAmz(150)).map((x) => x.codigo);
+    esperar(!l90.includes(AZ.r.codigo) && !l90.includes(apagado.codigo) && l90.includes(s.codigo), 'con 90 días');
+    esperar(l150.includes(AZ.r.codigo) && l150.includes(apagado.codigo) && l150.includes(s.codigo), 'con 150 días');
+    esperar((await codigosAmz(1)).length >= 1 && (await codigosAmz(3650)).length === await cuantosAmz(), '1 y 3650 días');
+  } finally { await q(`update cupones set creado = now() where codigo in ($1, $2, $3)`, [AZ.r.codigo, s.codigo, apagado.codigo]); }
+});
+for (const d of [0, -1, 3651])
+  await falla(`v12: amazon_codigos no acepta ${d} días`, () => codigosAmz(d), 'Periodo no válido: de 1 a 3650 días');
+
+// --- Permisos ---
+for (const rol of ['anon', 'authenticated'])
+  for (const [que, sql] of [['leer los códigos', 'select * from cupones'], ['leer los números de Amazon de los códigos', 'select amazon_pedido from cupones'],
+    ['agregar códigos', `insert into cupones (codigo) values ('HACKEADO123')`], ['cambiar códigos', 'update cupones set activo = true'],
+    ['crear el código de un pedido de Amazon', `select amazon_crear_codigo('702-1234567-1234567', 'clasica', 'yo')`],
+    ['ver los códigos de Amazon', 'select amazon_codigos()'], ['ver los códigos de Amazon de un periodo', 'select amazon_codigos(3650)'],
+    ['inventar un código', 'select amazon_codigo_nuevo()'], ['usar los ayudantes de Amazon', `select amazon_numero('702-1234567-1234567')`],
+    ['usar el ayudante de plantillas', `select amazon_producto('clasica')`], ['descartar avisos', 'select amazon_avisos_descartar(array[1]::bigint[])'],
+    ['ver la salud de la v12', 'select amazon_salud()'], ['ver los pedidos de un número', `select pedidos_por_whatsapp_v4('+5215566099001')`],
+    ['ver el Resumen con Amazon', 'select wa_tablero_amazon(7)']])
+    await falla(`v12: ${rol === 'anon' ? 'la página (anon)' : 'un usuario con sesión (authenticated)'} no puede ${que}`, () => como(rol, () => q(sql)), 'permission denied');
+await ok('v12: la página (anon) solo puede validar_cupon_v2 (y lo de antes); el servidor (service_role) llama lo suyo y lee los códigos', async () => {
+  const puede = async (rol, f) => (await q(`select has_function_privilege($1, $2, 'execute') v`, [rol, 'public.' + f]))[0].v;
+  const fuera = ['amazon_numero(text)', 'amazon_producto(text)', 'amazon_codigo_nuevo()', 'pedido_cupon_al_dia()', 'pedido_avisos_al_dia()', 'logistica_ficha(uuid)',
+    'aviso_sin_amazon()'];
+  const servicio = ['amazon_crear_codigo(text, text, text)', 'amazon_codigos(integer)', 'amazon_avisos_descartar(bigint[])', 'amazon_salud()',
+    'pedidos_por_whatsapp_v4(text)', 'wa_tablero_amazon(integer)'];
+  for (const rol of ['anon', 'authenticated', 'public']) for (const f of [...fuera, ...servicio]) esperar(!(await puede(rol, f)), `${rol} puede ${f}`);
+  for (const f of [...servicio, 'validar_cupon_v2(text)']) esperar(await puede('service_role', f), 'el servidor no puede ' + f);
+  for (const rol of ['anon', 'authenticated']) for (const f of ['validar_cupon_v2(text)', 'validar_cupon(text)', 'crear_pedido(uuid, text, jsonb, jsonb, text)'])
+    esperar(await puede(rol, f), `${rol} no puede ${f}`);
+  esperar(!(await puede('public', 'validar_cupon_v2(text)')), 'public puede validar_cupon_v2');
+  const n = (await srv11('select count(*)::int n from cupones where amazon_pedido is not null'))[0].n; esperar(n === await cuantosAmz(), 'el servidor no lee los códigos');
+  const C = await crearAmz(amz(), 'deportiva', 'Servidor'); esperar(C.nuevo, 'el servidor no crea códigos');
+  igual(await v2(C.codigo), { valido: true, producto: 'deportiva', amazon: true }, 'la página no lo valida');
+});
+
+// --- Volver a ejecutar ---
+await ok('v12: volver a ejecutar la v7 y la v10 no quita la regla de la plantilla ni el canal (los pone un disparador)', async () => {
+  await db.exec(V7); await db.exec(V10);
+  const C = await crearAmz(amz(), 'clasica');
+  esperar((await errorConCodigo(() => pide(nuevoId(), 'deportiva', datos10('DESPUES DE LA V7'), C.codigo))) === otroProducto('Plantilla Clásica'), 'con la otra plantilla');
+  const id = nuevoId(); esperar((await pide(id, 'clasica', datos10('DESPUES DE LA V7'), C.codigo)).gratis && (await fila(id)).canal === 'amazon', 'con su plantilla');
+  await db.exec(V11); await db.exec(V12);
+});
+const salud12 = () => uno11('select amazon_salud() r');
+const descartar = (ids) => uno11('select amazon_avisos_descartar($1::bigint[]) r', [ids]);
+await ok('v12: amazon_salud dice que todo está al día', async () => {
+  igual(await salud12(), { ok: true, avisos: true, ficha: true, disparadores: true }, 'salud');
+});
+await ok('v12: si se vuelve a ejecutar la v11 sin la v12, el aviso de un pedido de Amazon nace cancelado (disparador avisos_sin_amazon) y amazon_salud lo dice; al ejecutar otra vez la v12 queda todo al día', async () => {
+  await db.exec(V11);
+  igual(await salud12(), { ok: false, avisos: false, ficha: false, disparadores: false }, 'con la v11 sola');
+  const X = await pedidoAmz('Sin La V12'); await revisar(X.folio); await enviar(X.folio, 'Amazon', 'AMZMX0055555555');
+  const a = await avisos11(X.id);
+  esperar(a.length === 1 && a[0].estado === 'cancelado' && a[0].error === 'Pedido de Amazon: Amazon le avisa al comprador', 'con la v11 sola: ' + JSON.stringify(a));
+  esperar(!('canal' in (await ficha11(X.folio))), 'la v11 sola ya tenía canal en la ficha');
+  // Lo que la v11 sola no cuida: un aviso que ya esperaba y cuyo pedido se pasa a mano a Amazon. tomar_avisos lo da (ya
+  // cancelado por el disparador) y amazon_avisos_descartar le dice al servicio que no lo mande.
+  await interruptor('si'); await plantilla('pedido_enviado', SID_ENV); await fingirHora(true);
+  try {
+    await q(`update avisos set estado = 'cancelado', error = 'limpieza de la prueba' where estado in ('pendiente', 'enviando')`);
+    const P = await enviado11('Pasa A Amazon Sin V12', 'PASA-AMZ-0002'), Q = await enviado11('Pagina Sin V12', 'PAG-SINV12-0001');
+    await ya(P.aviso.id); await ya(Q.aviso.id);   // antes de pasarlo a Amazon: después, cualquier cambio al aviso lo cancela
+    await q(`update pedidos set canal = 'amazon', amazon_pedido = $2 where id = $1`, [P.id, amz()]);
+    esperar((await aviso11(P.aviso.id)).estado === 'pendiente', 'la v11 sola lo canceló');
+    const t = await tomar();
+    igual(t.map((x) => x.id).sort(), [P.aviso.id, Q.aviso.id].sort(), 'tomados');
+    esperar((await aviso11(P.aviso.id)).estado === 'cancelado' && (await aviso11(Q.aviso.id)).estado === 'enviando', 'estados');
+    igual(await descartar(t.map((x) => x.id)), [P.aviso.id], 'descartados');
+    igual(await descartar([]), [], 'vacío'); igual(await descartar(null), [], 'null');
+    esperar((await aviso11(Q.aviso.id)).estado === 'enviando', 'canceló el de la página');
+    await resultado(Q.aviso.id, true, 'SM' + 'c9'.repeat(16));
+    // Si Twilio dijera después que el de Amazon falló, no queda «fallido» (no pide avisarle por el chat).
+    await q(`update avisos set estado = 'fallido' where id = $1`, [P.aviso.id]);
+    esperar((await aviso11(P.aviso.id)).estado === 'cancelado', 'quedó fallido');
+  } finally {
+    await q(`update avisos set estado = 'cancelado', error = 'limpieza de la prueba' where estado in ('pendiente', 'enviando')`);
+    await interruptor('no'); await plantilla('pedido_enviado', '');
+  }
+  await db.exec(V12);
+  igual(await salud12(), { ok: true, avisos: true, ficha: true, disparadores: true }, 'con la v12 otra vez');
+  const b = await avisos11(X.id); esperar(b.length === 1 && b[0].estado === 'cancelado' && /Pedido de Amazon/.test(b[0].error), JSON.stringify(b));
+  await entregar(X.folio); esperar((await avisos11(X.id)).length === 1 && (await ficha11(X.folio)).canal === 'amazon', 'nació otro aviso');
+});
+await ok('v12: al ejecutarla, los avisos de pedidos de Amazon que no salieron (pendiente, enviando o fallido) se cancelan; los que ya salieron no cambian', async () => {
+  const X = await pedidoAmz('Avisos Viejos'), ids = [];
+  await q('alter table avisos disable trigger avisos_sin_amazon');   // como si se hubieran creado antes de la v12
+  try {
+    for (const [estado, clave] of [['pendiente', 'G1'], ['enviando', 'G2'], ['fallido', 'G3'], ['enviado', 'G4']])
+      ids.push((await q(`insert into avisos (pedido, tipo, clave, telefono, estado) values ($1, 'pedido_enviado', $2, '+5215566000001', $3) returning id`, [X.id, clave, estado]))[0].id);
+  } finally { await q('alter table avisos enable trigger avisos_sin_amazon'); }
+  await db.exec(V12);
+  igual((await avisos11(X.id)).map((a) => a.estado), ['cancelado', 'cancelado', 'cancelado', 'enviado'], 'estados');
+});
+await ok('v12: pedidos_por_whatsapp_v4 es lo mismo que la v3 y además canal en cada pedido', async () => {
+  const X = await pedidoAmz('Pregunta Por WhatsApp', { tel: '5566099001' });
+  const P = await pedido11('Pagina Mismo Numero', { tel: '5566099001' });
+  const v3r = await v3('+5215566099001'), v4r = await uno11('select pedidos_por_whatsapp_v4($1) r', ['+5215566099001']);
+  esperar(v3r.length === 2 && v4r.length === 2, JSON.stringify(v4r));
+  igual(v4r.map(({ canal, ...resto }) => resto), v3r, 'lo de la v3');
+  igual(Object.fromEntries(v4r.map((p) => [p.folio, p.canal])), { [X.folio]: 'amazon', [P.folio]: 'pagina' }, 'canal');
+  igual(await uno11('select pedidos_por_whatsapp_v4($1) r', ['+5215500000000']), [], 'sin pedidos');
+});
+await ok('v12: wa_tablero_amazon es el Resumen de la v11, pero los pedidos de Amazon van en «amazon» y no en cortesías; en los últimos pedidos su pago dice «amazon»', async () => {
+  const T = await tablero(7), A = await uno11('select wa_tablero_amazon(7) r');
+  const amzHoy = (await q(`select count(*)::int n, count(*) filter (where gratis)::int g from pedidos where canal = 'amazon' and not de_prueba and pedido_principal is null and creado >= ($1::date)::timestamp at time zone 'America/Mexico_City'`, [T.desde]))[0];
+  esperar(amzHoy.n >= 5, 'pocos pedidos de Amazon: ' + amzHoy.n);
+  esperar(A.pedidos.amazon === amzHoy.n && A.pedidos.cortesias === T.pedidos.cortesias - amzHoy.g, JSON.stringify([A.pedidos, T.pedidos.cortesias, amzHoy]));
+  const { amazon, cortesias, ...restoA } = A.pedidos, { cortesias: c2, ...restoT } = T.pedidos;
+  igual(restoA, restoT, 'lo demás de pedidos'); igual(A.whatsapp, T.whatsapp, 'whatsapp');
+  const folios = new Set((await q(`select folio from pedidos where canal = 'amazon'`)).map((x) => x.folio));
+  esperar(A.ultimos_pedidos.length === T.ultimos_pedidos.length && A.ultimos_pedidos.every((x, i) =>
+    isDeepStrictEqual(x, folios.has(x.folio) ? { ...T.ultimos_pedidos[i], pago: 'amazon' } : T.ultimos_pedidos[i])), JSON.stringify(A.ultimos_pedidos.slice(0, 3)));
+  await falla('v12: wa_tablero_amazon no acepta 0 días', () => uno11('select wa_tablero_amazon(0) r'), 'Periodo no válido');
+});
+await ok('v12: ejecutar otra vez todo en orden (schema.sql … v11) y al final la v12 conserva códigos, pedidos de Amazon y avisos, y sigue funcionando', async () => {
+  const foto = async () => ({
+    cupones: await q('select codigo, producto, amazon_pedido, usos, usos_max, usado, activo, vence, pedido, nota, creado, creado_por from cupones order by codigo'),
+    pedidos: await q(`select folio, canal, amazon_pedido, gratis, cupon, total_mxn, estado, guia from pedidos order by folio`),
+    avisos: await q('select id, estado, error from avisos order by id') });
+  const antes = await foto();
+  esperar(antes.pedidos.filter((p) => p.canal === 'amazon').length >= 7 && antes.cupones.filter((c) => c.amazon_pedido).length >= 10, 'pocos datos de Amazon');
+  for (const f of ['schema.sql', 'schema_v3_integracion.sql', 'schema_v4_whatsapp.sql', 'schema_v5_diseno_automatico.sql', 'schema_v6_pagos.sql',
+    'schema_v7_cortesia.sql', 'schema_v8_textos.sql', 'schema_v9_tablero.sql', 'schema_v10_2x1_apertura.sql', 'schema_v11_logistica_avisos.sql', 'schema_v12_amazon.sql'])
+    await db.exec(fs.readFileSync(RAIZ + f, 'utf8'));
+  igual(await foto(), antes, 'cambió algo');
+  esperar((await q(`select count(*)::int n from pg_trigger where tgrelid = 'public.pedidos'::regclass
+    and tgname in ('pedidos_cupon_al_dia', 'pedidos_avisos_envio', 'pedidos_envio_al_dia', 'pedidos_hermano_al_dia')`))[0].n === 4, 'disparadores');
+  const C = await crearAmz(amz(), 'deportiva'), id = nuevoId();
+  esperar((await errorConCodigo(() => pide(nuevoId(), 'clasica', datos10('TODO OTRA VEZ'), C.codigo))) === otroProducto('Plantilla Deportiva'), 'regla de la plantilla');
+  const r = await pide(id, 'deportiva', datos10('TODO OTRA VEZ', { entrega: ENTREGA }), C.codigo);
+  esperar(r.gratis && (await fila(id)).canal === 'amazon', JSON.stringify(r));
+  await q(`update pedidos set estado = 'stl_listo' where id = $1`, [id]); await revisar(r.folio); await enviar(r.folio, 'Amazon', 'AMZMX0077777777');
+  esperar((await avisos11(id)).length === 0 && (await ficha11(r.folio)).canal === 'amazon', 'avisos o ficha');
+  igual(await v2(C.codigo), NO_SIRVE, 'v2'); await falla('v12: después de todo, la página (anon) sigue sin leer los códigos', () => como('anon', () => q('select * from cupones')), 'permission denied');
+});
+await ok('v12: en una base nueva, ejecutarla antes de la v11 avisa y no cambia nada; en orden (schema.sql … v12) funciona', async () => {
+  const db2 = new PGlite();
+  try {
+    await db2.exec(`create role anon; create role authenticated; create role service_role bypassrls; create schema storage;
+      create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+      create table storage.objects (id uuid default gen_random_uuid(), bucket_id text, name text);`);
+    for (const f of ['schema.sql', 'schema_v3_integracion.sql', 'schema_v4_whatsapp.sql', 'schema_v5_diseno_automatico.sql', 'schema_v6_pagos.sql',
+      'schema_v7_cortesia.sql', 'schema_v8_textos.sql', 'schema_v9_tablero.sql', 'schema_v10_2x1_apertura.sql'])
+      await db2.exec(fs.readFileSync(RAIZ + f, 'utf8'));
+    let m = ''; try { await db2.exec(V12); } catch (e) { m = e.message; }
+    esperar(m === 'Primero ejecuta schema_v11_logistica_avisos.sql (y antes, en orden, las anteriores). No se cambió nada.', m);
+    esperar((await db2.query(`select count(*)::int n from information_schema.columns where table_name in ('cupones', 'pedidos') and column_name in ('canal', 'amazon_pedido', 'producto', 'creado_por')`)).rows[0].n === 1,
+      'cambió algo (solo debía estar pedidos.producto)');
+    await db2.exec(fs.readFileSync(RAIZ + 'schema_v11_logistica_avisos.sql', 'utf8')); await db2.exec(V12);
+    const c = (await db2.query(`select amazon_crear_codigo('702 7000001 7000001', 'clasica', 'Nueva') r`)).rows[0].r;
+    const r = (await db2.query(`select crear_pedido('7a120000-0000-4000-8000-000000000001', 'clasica', '{"nombre": "BASE NUEVA", "whatsapp": "5512345678"}'::jsonb, '{}'::jsonb, $1) r`, [c.codigo])).rows[0].r;
+    const p = (await db2.query(`select canal, amazon_pedido, gratis from pedidos where folio = $1`, [r.folio])).rows[0];
+    igual(p, { canal: 'amazon', amazon_pedido: '702-7000001-7000001', gratis: true }, 'pedido');
+  } finally { await db2.close(); }
+});
+
 console.log(`\n${pasos} correctas, ${fallos} con fallo`);
 process.exit(fallos ? 1 : 0);

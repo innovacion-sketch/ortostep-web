@@ -27,6 +27,7 @@ supabase/schema_v8_textos.sql     Respuestas de WhatsApp que hablan de comodidad
 supabase/schema_v9_tablero.sql    Resumen (estadísticas) y respuestas rápidas del panel de WhatsApp (después de la v8)
 supabase/schema_v10_2x1_apertura.sql  2x1 de apertura: 2 pares (Clásica o Deportiva) por el precio del más caro, hasta el día de promo_2x1_hasta (después de la v9)
 supabase/schema_v11_logistica_avisos.sql  Logística (revisar datos, guía, enviado, entregado) y avisos automáticos por WhatsApp, apagados hasta que los enciendas (después de la v10)
+supabase/schema_v12_amazon.sql    Pedidos de Amazon México: un código de un solo uso por cada pedido de Amazon, para una sola plantilla; sin avisos por WhatsApp (después de la v11)
 whatsapp/               WhatsApp con asistente y panel del equipo. Ver whatsapp/README.md
 ```
 
@@ -52,7 +53,8 @@ En ningún modo los códigos aparecen en el código de la página.
    - La clave **anon public** (o **publishable**) → `supabaseAnonKey`
 4. Pégalas en `assets/js/config.js`. Esa clave es pública por diseño; lo que protege tus datos es `schema.sql`, que impide leer, listar o borrar desde la página.
 5. Para ver pedidos: **Table Editor → pedidos**. Los videos y fotos están en **Storage → expedientes → (id del pedido)**.
-6. Para crear códigos de cortesía (el pedido queda en $0 y no pide pago), ejecuta `supabase/schema_v7_cortesia.sql` una vez y luego, en el SQL Editor: `select crear_cortesia('TUPALABRA', 100, null, 'general');` (la misma palabra para todos, hasta 100 pedidos, sin vencimiento). Para apagarla: `select apagar_cortesia('TUPALABRA');`. Si vuelves a ejecutar `schema.sql`, la v3 o la v4, ejecuta otra vez la v7, después la v10 y al final la v11.
+6. Para crear códigos de cortesía (el pedido queda en $0 y no pide pago), ejecuta `supabase/schema_v7_cortesia.sql` una vez y luego, en el SQL Editor: `select crear_cortesia('TUPALABRA', 100, null, 'general');` (la misma palabra para todos, hasta 100 pedidos, sin vencimiento). Para apagarla: `select apagar_cortesia('TUPALABRA');`. Si vuelves a ejecutar `schema.sql`, la v3 o la v4, ejecuta otra vez la v7, después la v10, la v11 y al final la v12.
+7. Pedidos de Amazon (el comprador ya pagó en Amazon): ejecuta `supabase/schema_v12_amazon.sql` una vez. Por cada pedido de Amazon, en el SQL Editor: `select amazon_crear_codigo('702-1234567-1234567', 'clasica', 'tu nombre');` (o `'deportiva'`). Devuelve el código y su liga (`https://ortostep.com.mx/?codigo=…`): mándasela al comprador por los mensajes de Amazon, sin teléfono, correo, WhatsApp ni promociones. Si lo pides otra vez para el mismo pedido, devuelve el mismo código. Más detalles al principio de ese archivo.
 
 > **Límite de tamaño:** en el plan gratis cada archivo puede pesar hasta 50 MB. Los videos se graban dentro de la página y pesan unos 10 a 15 MB. Solo si el navegador no deja grabar ahí se usa la cámara del celular, y un video en 4K puede pasarse: la página avisa y pide repetirlo. Si necesitas más, sube de plan y cambia `maxUploadMB` en `config.js` y `file_size_limit` en Storage.
 
@@ -67,7 +69,7 @@ En ningún modo los códigos aparecen en el código de la página.
 ## Antes de publicar: pendientes
 
 - [ ] Completa lo marcado en amarillo en `aviso-privacidad.html` y `terminos.html` (razón social, domicilio, RFC, plazos) y pide a un abogado que los revise.
-- [ ] Ejecuta `supabase/schema_v4_whatsapp.sql`, la v7, `supabase/schema_v8_textos.sql`, `supabase/schema_v9_tablero.sql`, `supabase/schema_v10_2x1_apertura.sql` y `supabase/schema_v11_logistica_avisos.sql`, en ese orden. Si vuelves a ejecutar alguno de los anteriores, ejecuta otra vez la v10 y la v11 al final. Desde ahí, los precios y tiempos se cambian en el panel de WhatsApp (pestaña Datos), no en el código.
+- [ ] Ejecuta `supabase/schema_v4_whatsapp.sql`, la v7, `supabase/schema_v8_textos.sql`, `supabase/schema_v9_tablero.sql`, `supabase/schema_v10_2x1_apertura.sql`, `supabase/schema_v11_logistica_avisos.sql` y `supabase/schema_v12_amazon.sql`, en ese orden. Si vuelves a ejecutar alguno de los anteriores, ejecuta otra vez la v10, la v11 y la v12 al final. Desde ahí, los precios y tiempos se cambian en el panel de WhatsApp (pestaña Datos), no en el código.
 - [ ] Despliega el WhatsApp y conecta el número en Twilio (ver whatsapp/README.md).
 - [ ] Si la página anterior estuvo publicada, sus códigos gratis quedaron expuestos: desactívalos en la tabla `cupones` (`activo = false`) y crea nuevos.
 - [x] Conecta Supabase.

@@ -267,7 +267,7 @@ body.flow-open .wa-float{display:none}
 .flow-help{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 12px;border-radius:999px;color:#178A45;font-weight:800;font-size:.9rem;text-decoration:none;margin-left:auto}
 .flow-help:hover{background:var(--teal-pale)}
 @media (prefers-color-scheme: dark){ .flow-help{color:#5FD38D} }
-.flow-help + .flow-close{margin-left:0}
+.flow-help ~ .flow-close{margin-left:0}
 
 /* ---------- Modal (escritorio) ---------- */
 body.flow-open{overflow:hidden}
@@ -731,3 +731,19 @@ mark.pendiente{background:#FFE58F;color:#3A2E00;padding:0 4px;border-radius:4px}
 .opt-cards.dos{grid-template-columns:1fr}
 @media(min-width:520px){ .opt-cards.dos{grid-template-columns:1fr 1fr} }
 .totals .row.promo{color:var(--teal-texto);font-weight:700}
+
+/* ---------- Pedidos de Amazon (liga con ?codigo=) ----------
+   Lo que lleva data-amazon="si" solo se ve con el código de un pedido de Amazon; lo que lleva data-amazon="no" se
+   oculta con ese código. app.js lo cambia. Las reglas con display no deben ganarle al atributo hidden. */
+[data-amazon][hidden],.codigo-aviso[hidden],.prod-switch[hidden],.prod-fijo[hidden]{display:none!important}
+/* En modo Amazon, en lugar del WhatsApp de la barra del pedido: solo texto, sin enlace (puede ocupar dos renglones). */
+.flow-help.flow-help-amazon{white-space:normal;color:var(--ink-soft);font-weight:600;font-size:.8rem;line-height:1.25;text-align:right;min-height:0;padding:4px 0;max-width:15rem}
+.flow-help.flow-help-amazon:hover{background:none}
+.codigo-aviso{display:flex;flex-direction:column;gap:2px;margin:0 0 22px;padding:14px 16px;border-radius:14px;background:rgba(46,168,165,.16);border:1.5px solid var(--teal-light);color:#fff;font-size:1rem;line-height:1.45;max-width:34rem}
+.codigo-aviso strong{color:#BFE9E8;font-weight:800;font-size:1.06rem}
+.codigo-aviso.is-err{background:rgba(201,138,27,.16);border-color:#C98A1B}
+.codigo-aviso.is-err strong{color:#F1D9A0}
+.codigo-aviso-claro{max-width:none;margin:14px 0 0;background:var(--teal-pale);border:2px solid var(--teal);color:var(--ink)}
+.codigo-aviso-claro strong{color:var(--teal-texto)}
+.prod-fijo{margin:0;flex-basis:100%;font-size:.92rem;font-weight:700;color:var(--ink-soft)}
+.coupon-row input[readonly]{background:var(--teal-pale);border-color:var(--teal);color:var(--teal-texto);font-weight:800}

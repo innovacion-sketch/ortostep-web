@@ -3,7 +3,7 @@
 -- Ejecuta este archivo en Supabase → SQL Editor → New query → Run
 -- (después de schema.sql). Incluye todo lo de schema_v2_disenos.sql.
 -- Es seguro ejecutarlo más de una vez, pero después ejecuta otra vez la v5, la v6 y la v7: esta repone funciones viejas.
--- Y después ejecuta otra vez la v10 (2x1 de apertura) y la v11 (logística y avisos).
+-- Y después ejecuta otra vez la v10 (2x1 de apertura), la v11 (logística y avisos) y la v12 (pedidos de Amazon).
 --
 -- Flujo (decisiones del usuario, 2026-11-24):
 --   1. El programa de extracción deja la ficha:      disenos.estado = 'ficha_lista'

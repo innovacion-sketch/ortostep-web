@@ -16,7 +16,7 @@
   <form id="formEntrar" class="tarjeta">
     <p class="marca">ORTOSTEP</p>
     <h1>Logística</h1>
-    <p class="ayuda">Aquí revisas los pedidos antes de hacer la guía y los marcas como enviados y entregados.</p>
+    <p class="ayuda">Aquí revisas los pedidos antes de hacer la guía y los marcas como enviados y entregados. También creas los códigos de los pedidos de Amazon.</p>
     <label for="clave">Contraseña de logística</label>
     <input id="clave" type="password" autocomplete="current-password" required>
     <label for="nombreEntrar">¿Cómo te llamas?</label>
@@ -39,15 +39,45 @@
   <main class="contenido">
     <p id="avisosApagados" class="avisos-apagados" role="note" hidden></p>
     <div class="herramientas">
-      <input id="buscar" type="search" placeholder="Buscar folio, nombre, teléfono o guía" aria-label="Buscar pedido">
+      <input id="buscar" type="search" placeholder="Buscar folio, nombre, teléfono, guía o Amazon" aria-label="Buscar pedido">
       <div class="herramientas-fila">
-        <label class="casilla"><input id="pruebas" type="checkbox"> Mostrar pedidos de prueba</label>
+        <label id="casillaPruebas" class="casilla"><input id="pruebas" type="checkbox"> Mostrar pedidos de prueba</label>
         <button id="actualizar" type="button">Actualizar</button>
       </div>
     </div>
     <p id="ayudaSeccion" class="ayuda"></p>
     <p id="estado" class="estado" role="status">Cargando…</p>
     <div id="lista" class="lista"></div>
+
+    <!-- Pedidos de Amazon: un código de un solo uso por pedido, para que el comprador haga su escaneo en la página. -->
+    <section id="amazon" class="amazon" aria-labelledby="aTitulo" hidden>
+      <form id="formAmazon" class="pedido" novalidate>
+        <h2 id="aTitulo">Código para un pedido de Amazon</h2>
+        <ol class="pasos-amazon">
+          <li>Copia el número del pedido en Seller Central (o en la app Amazon Seller).</li>
+          <li>Elige la plantilla que compró.</li>
+          <li>Crea el código y manda el mensaje al comprador por los mensajes de Amazon («Contactar al comprador»), a más tardar 30 días después de la compra.</li>
+        </ol>
+        <div class="campo">
+          <label for="aNumero">Número de pedido de Amazon</label>
+          <input id="aNumero" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="40" placeholder="702-1234567-1234567">
+          <p id="aPista" class="pista">Son 17 números. Puedes pegarlo con o sin guiones.</p>
+        </div>
+        <fieldset class="opciones">
+          <legend>Plantilla que compró</legend>
+          <div class="opciones-fila">
+            <label class="opcion"><input type="radio" name="aProducto" value="clasica"> Plantilla Clásica</label>
+            <label class="opcion"><input type="radio" name="aProducto" value="deportiva"> Plantilla Deportiva</label>
+          </div>
+        </fieldset>
+        <button id="aCrear" class="principal" type="submit">Crear código</button>
+        <p class="pista">Si ese pedido ya tenía código, aparece el mismo: no se crea otro.</p>
+      </form>
+      <div id="aResultado" class="pedido resultado-amazon" role="status" tabindex="-1" hidden></div>
+      <h2 class="subtitulo">Códigos de Amazon recientes</h2>
+      <p id="aEstado" class="estado" role="status" hidden></p>
+      <div id="aLista" class="lista"></div>
+    </section>
   </main>
 </div>
 

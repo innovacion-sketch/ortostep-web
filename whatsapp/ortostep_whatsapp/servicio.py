@@ -273,6 +273,20 @@ class Servicio:
                     self._falta_v11 = True
                     return total
                 self._falta_v11 = False
+                # Los pedidos de Amazon nunca llevan aviso por WhatsApp (Amazon le avisa al comprador). La base ya no los
+                # crea (schema_v12), pero si alguien vuelve a ejecutar la v11 después de la v12, tomar_avisos podría dar
+                # uno: se le pregunta a la base cuáles son de Amazon y esos no se mandan (la base los cancela). Si la
+                # base no contesta, no se manda ninguno en esta vuelta: vuelven a salir en 15 minutos.
+                tomados = len(avisos)
+                if avisos:
+                    try:
+                        de_amazon = await self.base.amazon_avisos_descartar([a["id"] for a in avisos if a.get("id") is not None])
+                    except Exception as e:
+                        log.warning("no se mandan avisos en esta vuelta: no se pudo revisar si son de Amazon (%s)", e)
+                        return total
+                    if de_amazon:
+                        log.info("avisos de pedidos de Amazon que no se mandan: %s", sorted(de_amazon))
+                        avisos = [a for a in avisos if a.get("id") not in de_amazon]
                 for a in avisos:
                     if self._parar:
                         # Se apaga: los que faltan quedan «enviando» y la base los vuelve a dar en 15 minutos
@@ -284,8 +298,8 @@ class Servicio:
                     except Exception:
                         # Queda «enviando»: la base lo vuelve a dar en 15 minutos (hasta 3 intentos).
                         log.exception("no se pudo mandar el aviso %s", a.get("id"))
-                total += len(avisos)
-                if len(avisos) < limite:
+                total += tomados
+                if tomados < limite:
                     break
         return total
 

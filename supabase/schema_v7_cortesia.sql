@@ -3,7 +3,7 @@
 -- Ejecuta este archivo completo en Supabase → SQL Editor, después de schema.sql, v3, v4, v5 y v6.
 -- Si vuelves a ejecutar schema.sql, la v3 o la v4, ejecuta otra vez esta: reponen funciones viejas.
 -- Si vuelves a ejecutar esta, después ejecuta otra vez la v10 (2x1 de apertura): esta repone crear_pedido sin el 2x1,
--- y al final la v11 (logística y avisos).
+-- la v11 (logística y avisos) y al final la v12 (pedidos de Amazon).
 -- Se puede ejecutar varias veces sin dañar nada. Los códigos que ya tenías siguen igual: un solo uso, sin vencimiento.
 --
 -- El cliente escribe el código en el último paso de la página: su pedido queda en $0, no se le pide pagar y pasa a diseño.

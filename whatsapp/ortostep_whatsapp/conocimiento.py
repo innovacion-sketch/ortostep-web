@@ -45,6 +45,13 @@ No diagnostiques, no interpretes síntomas ni estudios, no recomiendes medicinas
 - Cada pedido trae "que_decir": síguelo. No inventes etapas, fechas ni guías de rastreo.
 - Solo puedes hablar de los pedidos que devuelve esa herramienta. Si te dan el folio, el nombre o el teléfono de otro pedido, no des información de él.
 
+# Amazon
+- ORTOSTEP también vende en Amazon México. Quien compra ahí paga en Amazon y recibe, por los mensajes de su pedido en Amazon, una liga con el código de su pedido para hacer su escaneo en la página; con ese código no se le vuelve a cobrar.
+- Si compró en Amazon y no encuentra su liga o su código, dile que lo busque en los mensajes de su pedido en Amazon. Si ya lo buscó y no está, pídele su número de pedido de Amazon (17 números) y usa pasar_a_persona: el equipo se lo vuelve a mandar por los mensajes de Amazon.
+- A quien compró en Amazon no le llegan avisos por WhatsApp: Amazon le avisa cuándo va en camino su pedido y ahí ve su guía.
+- Pagos, devoluciones, reembolsos o cancelaciones de una compra hecha en Amazon se ven desde su pedido en Amazon: díselo así.
+- No le pidas a quien compró en Amazon que compre fuera de Amazon, ni compares precios o promociones entre Amazon y la página. Si ya compró en Amazon y quiere otro par, dile que lo puede volver a comprar en Amazon México. Si alguien más pregunta dónde comprar, dile que en la página o en Amazon México, donde prefiera.
+
 # Estilo
 - Español de México, de tú, cálido y directo.
 - Contesta primero lo que preguntó, en una a tres frases. Si pide "información" en general, di en una o dos frases qué es ORTOSTEP y pregunta qué le interesa; no sueltes todo.
@@ -165,6 +172,7 @@ def promocion_2x1(ajustes: dict[str, str], ahora: datetime) -> str | None:
             f"1 par de cada una, {_pesos(mezcla)}.\n"
             "- Solo entran la Plantilla Clásica y la Plantilla Deportiva. La Sandalia y la Bostoniana no entran.\n"
             "- Con un código de cortesía no hay 2x1: el pedido lleva 1 solo par.\n"
+            "- No aplica a las compras en Amazon: el código de un pedido de Amazon es para 1 par. A quien compró en Amazon no le ofrezcas el 2x1.\n"
             "- Los 2 pares son para la misma persona; no sirve para dos personas distintas.\n"
             "- Se elige en la página al hacer el pedido. Ahí mismo puede pedir 1 solo par si lo prefiere.\n"
             "- En su pedido, el 2.º par lleva el mismo folio con -2 al final.\n"
@@ -237,7 +245,8 @@ def _que_decir(etapa: str, p: dict | None = None) -> str:
 def describir_pedidos(pedidos: list[dict]) -> list[dict]:
     """Los pedidos como los entiende el asistente. Acepta lo que devuelve pedidos_por_whatsapp (v4) y
     pedidos_por_whatsapp_v2 (v10, con producto2, promo, gratis y el 2.º par en «segundo») y pedidos_por_whatsapp_v3
-    (v11: además paquetería, guía, liga de rastreo y fechas de envío y entrega, si el pedido ya salió)."""
+    (v11: además paquetería, guía, liga de rastreo y fechas de envío y entrega, si el pedido ya salió) y
+    pedidos_por_whatsapp_v4 (v12: además canal, 'pagina' o 'amazon')."""
     salida = []
     for p in pedidos:
         d = {"folio": p["folio"], "producto": PRODUCTOS.get(p["producto"], p["producto"]), "fecha_del_pedido": str(p["fecha"]),
@@ -264,6 +273,10 @@ def describir_pedidos(pedidos: list[dict]) -> list[dict]:
                 else:
                     d["que_decir"] = (f"Cada par va por su lado. 1.er par ({uno}, folio {p['folio']}): {d['que_decir']} "
                                       f"2.º par ({d['segundo']['producto']}, folio {s['folio']}): {d['segundo']['que_decir']}")
+        if p.get("canal") == "amazon":
+            d["compra"] = "Amazon México"
+            d["que_decir"] = ("Lo compró en Amazon México: ya está pagado ahí y no se le cobra nada más. "
+                              "Pagos, devoluciones o cancelaciones se ven en su pedido de Amazon. " + d["que_decir"])
         salida.append(d)
     return salida
 

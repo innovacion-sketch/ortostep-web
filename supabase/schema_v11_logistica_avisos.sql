@@ -5,6 +5,8 @@
 -- Se puede ejecutar varias veces sin dañar nada: NO pisa los ajustes que hayas editado ni borra avisos ni guías.
 -- La v9 y la v10 reponen wa_tablero (el Resumen del panel) sin el cambio de aquí: si vuelves a ejecutar cualquiera
 -- de los anteriores (y después la v10, como dice su cabecera), ejecuta también esta al final para dejar todo al día.
+-- Si vuelves a ejecutar esta, después ejecuta otra vez la v12 (pedidos de Amazon): esta repone los avisos y la ficha
+-- de logística sin lo de Amazon.
 --
 -- Qué crea:
 --   · ajustes (pestaña Datos del panel): avisos_whatsapp (interruptor), plantilla_pedido_enviado y

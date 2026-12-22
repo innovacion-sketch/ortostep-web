@@ -35,6 +35,14 @@
     ['entregados', 'Entregados', 'Entregados en los últimos 30 días.'],
     ['en_diseno', 'En diseño', 'Pagados que todavía se diseñan. Solo para que veas lo que viene: aún no se envían.']
   ];
+  /* Pestaña de Amazon: no es una lista de pedidos, sino los códigos de cada pedido de Amazon (schema_v12). */
+  const AMAZON = ['amazon', 'Amazon', 'Por cada pedido de Amazon, crea su código y mándale al comprador la liga por los mensajes de Amazon. ' +
+    'Cuando haga su escaneo, su pedido aparece en las otras pestañas con la etiqueta «Amazon».'];
+  const PLANTILLAS_AMAZON = { clasica: 'Plantilla Clásica', deportiva: 'Plantilla Deportiva' };
+  const EASY_SHIP = 'Envíalo con Easy Ship: en Seller Central (o la app Amazon Seller) programa la recolección e imprime la etiqueta de Amazon. ' +
+    'Aquí captura la paquetería y la guía de esa etiqueta. Después revisa en Seller Central que el pedido quede como enviado.';
+  const REVISA_EN_AMAZON = 'Revisa en Seller Central (o la app Amazon Seller) que la recolección esté programada y el pedido quede como enviado.';
+  const SIN_WHATSAPP_AMAZON = 'No se manda WhatsApp al cliente: Amazon le avisa.';
   const ESTADOS = {
     nuevo: 'por entrar a diseño', ficha_lista: 'por entrar a diseño', pagado: 'por entrar a diseño', en_revision: 'en revisión',
     requiere_revision: 'el equipo revisa algo del pedido', error_ficha: 'el equipo revisa algo del pedido',
@@ -54,6 +62,8 @@
     return e;
   };
   let datos = null, seccion = null, sucio = false, reloj = null;
+  // Códigos de Amazon: null mientras no se han traído; errorCodigos, si la última vez no se pudo.
+  let codigos = null, errorCodigos = '', pidiendoCodigos = null;
 
   /* ---------- Lo que se recuerda en este celular ---------- */
   function leer(clave) { try { return localStorage.getItem(clave) || ''; } catch (e) { return ''; } }
@@ -145,6 +155,13 @@
   }
   const folios = (p) => p.segundo ? `${p.folio} y ${p.segundo.folio}` : p.folio;
   const esLiga = (u) => /^https:\/\/[^/\s<>"]+[^\s<>"]*$/.test(String(u || ''));
+  // Pedido de Amazon (schema_v12): ya se pagó en Amazon, se envía con Easy Ship y Amazon le avisa al cliente.
+  const esAmazon = (p) => !!p && p.canal === 'amazon';
+  // «702 1234567 1234567», «7021234567…» o «#702-…» → «702-1234567-1234567». '' si no son 17 números.
+  function numeroAmazon(texto) {
+    const d = String(texto || '').replace(/\D/g, '');
+    return d.length === 17 ? `${d.slice(0, 3)}-${d.slice(3, 10)}-${d.slice(10)}` : '';
+  }
 
   // La dirección como se escribe en una guía. Si la página agrega datos nuevos, también salen.
   const CONOCIDOS = ['calle', 'colonia', 'cp', 'ciudad', 'estado', 'referencias'];
@@ -315,7 +332,19 @@
     datos = await api('pedidos' + (pruebas ? '?pruebas=1' : ''));
     sucio = false;
     if (saltar) seccion = null;
+    // Los códigos se piden siempre: la pestaña Amazon dice cuántos siguen sin usar. Solo se espera en esa pestaña.
+    if ((seccion || seccionInicial()) === 'amazon') { errorCodigos = ''; await cargarCodigos(); } else cargarCodigos();
     pintar();
+  }
+  // Los códigos de Amazon. Un error no detiene la página: se muestra en la pestaña de Amazon.
+  function cargarCodigos() {
+    if (!pidiendoCodigos) {
+      pidiendoCodigos = api('amazon/codigos')
+        .then((d) => { codigos = Array.isArray(d.codigos) ? d.codigos : []; errorCodigos = ''; },
+          (e) => { errorCodigos = e.message || ''; })
+        .finally(() => { pidiendoCodigos = null; if (datos && !$('app').hidden) pintar(); });
+    }
+    return pidiendoCodigos;
   }
   async function refrescarSolo() {
     // No se vuelve a pintar mientras alguien escribe o tiene una ventana abierta: se perdería lo que lleva.
@@ -334,40 +363,69 @@
   }
   function seccionInicial() {
     const guardada = leer(RECUERDO.seccion);
-    if (SECCIONES.some((x) => x[0] === guardada)) return guardada;
+    if (SECCIONES.some((x) => x[0] === guardada) || guardada === AMAZON[0]) return guardada;
     const con = SECCIONES.find((x) => (datos[x[0]] || []).length && x[0] !== 'entregados' && x[0] !== 'en_diseno');
     return con ? con[0] : 'por_revisar';
   }
   function coincide(p, q) {
     if (!q) return true;
-    const texto = [p.folio, p.segundo && p.segundo.folio, p.nombre, p.whatsapp, p.guia].filter(Boolean).join(' ').toLowerCase();
+    const texto = [p.folio, p.segundo && p.segundo.folio, p.nombre, p.whatsapp, p.guia, p.amazon_pedido].filter(Boolean).join(' ').toLowerCase();
     const digitos = q.replace(/\D/g, '');
-    return texto.includes(q) || (digitos.length >= 4 && String(p.whatsapp || '').includes(digitos));
+    return texto.includes(q) || (digitos.length >= 4 && [p.whatsapp, p.amazon_pedido].some((x) => String(x || '').replace(/\D/g, '').includes(digitos)));
   }
+  function coincideCodigo(c, q) {
+    if (!q) return true;
+    const texto = [c.amazon_pedido, c.codigo, c.folio, c.quien].filter(Boolean).join(' ').toLowerCase();
+    const digitos = q.replace(/\D/g, '');
+    return texto.includes(q) || (digitos.length >= 4 && String(c.amazon_pedido || '').replace(/\D/g, '').includes(digitos));
+  }
+  // Los códigos que el comprador todavía puede usar (aún no hace su escaneo).
+  const sinUsar = () => (codigos || []).filter((c) => !c.usado && c.liga).length;
   function pintar() {
     if (!datos) return;
     if (!seccion) seccion = seccionInicial();
+    const enAmazon = seccion === AMAZON[0];
     const nav = $('pestanas');
-    nav.replaceChildren(...SECCIONES.map(([clave, nombre]) => {
-      const b = el('button'), n = (datos[clave] || []).length;
+    nav.replaceChildren(...SECCIONES.concat([AMAZON]).map(([clave, nombre]) => {
+      const b = el('button');
       b.type = 'button'; b.dataset.seccion = clave;
-      b.append(document.createTextNode(nombre), el('span', 'n' + (n && (clave === 'por_revisar' || clave === 'listos_para_guia') ? ' hay' : ''), String(n)));
+      b.append(document.createTextNode(nombre));
+      if (clave === AMAZON[0]) {
+        if (sinUsar()) {
+          const viejos = (codigos || []).filter((c) => pendiente(c) && diasDesde(c.creado) >= DIAS_PARA_RECORDAR).length;
+          const n = el('span', 'n' + (viejos ? ' hay' : ''), String(sinUsar()));
+          n.title = 'Códigos que el comprador todavía no usa' + (viejos ? ` (${viejos} con ${DIAS_PARA_RECORDAR} días o más: mándales el recordatorio)` : '');
+          b.append(n);
+        }
+      } else {
+        const n = (datos[clave] || []).length;
+        b.append(el('span', 'n' + (n && (clave === 'por_revisar' || clave === 'listos_para_guia') ? ' hay' : ''), String(n)));
+      }
       if (clave === seccion) b.setAttribute('aria-current', 'page');
       b.addEventListener('click', () => elegirSeccion(clave));
       return b;
     }));
     const apagados = avisoApagado('pedido_enviado') || avisoApagado('pedido_entregado');
     const a = $('avisosApagados');
-    a.textContent = !datos.avisos || !datos.avisos.encendidos ? 'Los mensajes automáticos aún no están encendidos: el cliente no recibirá WhatsApp.'
+    a.textContent = enAmazon ? '' : !datos.avisos || !datos.avisos.encendidos ? 'Los mensajes automáticos aún no están encendidos: el cliente no recibirá WhatsApp.'
       : apagados ? 'Un mensaje automático aún no está encendido (falta su plantilla en el panel): ' +
         [!datos.avisos.plantilla_pedido_enviado && '«va en camino»', !datos.avisos.plantilla_pedido_entregado && '«se entregó»'].filter(Boolean).join(' y ') +
         '. El cliente no recibirá ese WhatsApp.' : '';
     a.hidden = !a.textContent;
-    $('ayudaSeccion').textContent = (SECCIONES.find((x) => x[0] === seccion) || [])[2] || '';
+    $('ayudaSeccion').textContent = (SECCIONES.concat([AMAZON]).find((x) => x[0] === seccion) || [])[2] || '';
+    $('casillaPruebas').hidden = enAmazon;
+    $('amazon').hidden = !enAmazon;
+    $('lista').hidden = enAmazon;
 
     const q = $('buscar').value.trim().toLowerCase();
-    const todos = datos[seccion] || [], visibles = todos.filter((p) => coincide(p, q));
     const estado = $('estado');
+    if (enAmazon) {
+      estado.hidden = true;
+      $('lista').replaceChildren();
+      pintarAmazon(q);
+      return;
+    }
+    const todos = datos[seccion] || [], visibles = todos.filter((p) => coincide(p, q));
     estado.className = 'estado';
     estado.textContent = !todos.length ? 'No hay pedidos aquí por ahora.' : !visibles.length ? 'Ningún pedido coincide con la búsqueda.' : '';
     estado.hidden = !estado.textContent;
@@ -405,29 +463,44 @@
     }
   }
   function tarjeta(p, sec) {
-    const t = el('article', 'pedido' + (p.de_prueba ? ' prueba' : ''));
+    const amazon = esAmazon(p);
+    const t = el('article', 'pedido' + (p.de_prueba ? ' prueba' : '') + (amazon ? ' de-amazon' : ''));
     t.dataset.folio = p.folio;
 
     const cab = el('div', 'cabeza'), pildoras = el('div', 'pildoras');
     cab.append(el('h2', 'folios', folios(p)));
+    if (amazon) pildoras.append(el('span', 'pildora amazon', 'Amazon ' + (p.amazon_pedido || '')));
     if (p.pares === 2) pildoras.append(el('span', 'pildora dos', '2 pares'));
-    pildoras.append(el('span', 'pildora ' + p.pago, { pagado: 'Pagado', cortesia: 'Cortesía', pendiente: 'Sin pagar' }[p.pago] || p.pago));
+    // Un pedido de Amazon ya se pagó en Amazon (en la base sale como «cortesía»: $0 en la página).
+    if (amazon) pildoras.append(el('span', 'pildora pagado', 'Pagado en Amazon'));
+    else pildoras.append(el('span', 'pildora ' + p.pago, { pagado: 'Pagado', cortesia: 'Cortesía', pendiente: 'Sin pagar' }[p.pago] || p.pago));
     if (p.de_prueba) pildoras.append(el('span', 'pildora prueba', 'Prueba'));
     cab.append(pildoras);
     t.append(cab);
+    if (amazon && sec !== 'en_camino' && sec !== 'entregados') t.append(notaAmazon());
 
     const dl = el('dl', 'datos');
     dato(dl, 'Nombre', limpiarNombre(p.nombre) || 'Sin nombre', 'fuerte');
     const tel = String(p.whatsapp || '').replace(/\D/g, '');
-    if (tel.length === 10) {
+    if (amazon) {
+      // Reglas de Amazon: al comprador solo se le escribe por los mensajes de Amazon (ni WhatsApp ni llamadas).
+      const caja = el('div', '');
+      caja.append(el('div', '', tel.length === 10 ? telefono(tel) : (p.whatsapp || 'Sin teléfono')),
+        el('p', 'pista', 'Si necesitas algo del comprador, escríbele solo por los mensajes de Amazon.'));
+      dato(dl, 'Celular (no lo uses: escríbele por Amazon)', caja);
+    } else if (tel.length === 10) {
       const a = el('a', '', telefono(tel)); a.href = 'tel:+52' + tel;
       dato(dl, 'WhatsApp', a);
     } else dato(dl, 'WhatsApp', p.whatsapp || 'Sin teléfono');
 
     const lineas = direccionLineas(p.direccion);
     const caja = el('div', 'direccion');
-    caja.append(el('div', 'lineas', lineas.length ? lineas.join('\n') : 'El pedido no trae dirección.'));
-    if (lineas.length) {
+    if (amazon) {
+      // Con Easy Ship, Amazon imprime la etiqueta con la dirección del pedido de Amazon.
+      caja.append(el('div', 'fuerte', 'La del pedido en Amazon: sale en la etiqueta de Easy Ship.'));
+      if (lineas.length) caja.append(el('p', 'pista', 'En la página escribió (solo como referencia): ' + lineas.join(' · ')));
+    } else caja.append(el('div', 'lineas', lineas.length ? lineas.join('\n') : 'El pedido no trae dirección.'));
+    if (lineas.length && !amazon) {
       const b = el('button', '', 'Copiar dirección'); b.type = 'button';
       b.addEventListener('click', async () => {
         const texto = [limpiarNombre(p.nombre), ...lineas, tel.length === 10 ? 'Tel. ' + telefono(tel) : ''].filter(Boolean).join('\n');
@@ -454,7 +527,8 @@
     dato(dl, p.segundo ? 'Productos (2 pares)' : 'Producto', pares, '', true);
     const extra = [p.talla ? 'Talla ' + p.talla + (p.segundo ? ' (los 2 pares)' : '') : 'Sin talla', p.color ? 'Color: ' + p.color : ''].filter(Boolean).join(' · ');
     dato(dl, 'Talla', extra);
-    dato(dl, 'Pago', p.pago === 'cortesia' ? 'Cortesía (sin costo)' : p.pago === 'pagado' ? 'Pagado' + (p.pagado_en ? ' el ' + fecha(p.pagado_en, false) : '') : 'Sin pagar');
+    dato(dl, 'Pago', amazon ? `Pagado en Amazon (pedido ${p.amazon_pedido || '—'})`
+      : p.pago === 'cortesia' ? 'Cortesía (sin costo)' : p.pago === 'pagado' ? 'Pagado' + (p.pagado_en ? ' el ' + fecha(p.pagado_en, false) : '') : 'Sin pagar');
     t.append(dl);
 
     if (p.envio_revisado_en) {
@@ -473,11 +547,16 @@
   function pasoRevisar(p) {
     const f = el('form', 'paso');
     f.append(el('h3', '', 'Antes de hacer la guía, revisa:'));
-    const faltan = faltantes(p);
+    const amazon = esAmazon(p);
+    // En Amazon la dirección y el teléfono no se usan (la etiqueta es de Amazon) y al comprador no se le pide nada por fuera.
+    const faltan = amazon ? [] : faltantes(p);
     if (faltan.length) f.append(el('p', 'falta', 'Ojo, revisa: ' + faltan.join(', ') + '. Si algo falta, pídeselo al cliente antes de hacer la guía.'));
-    const puntos = ['El nombre está completo.', 'La dirección está completa: calle y número, colonia, código postal, ciudad y estado.',
-      'El teléfono tiene 10 números.', 'El producto y la talla son correctos.',
-      p.pares === 2 ? 'Son 2 pares y los dos tienen su diseño terminado: van juntos en el mismo paquete.' : 'Es 1 par.'];
+    const puntos = amazon
+      ? [`El pedido ${p.amazon_pedido || ''} sigue activo en Seller Central (no lo cancelaron).`, 'El producto es el que compró en Amazon y la talla es la correcta.',
+        p.pares === 2 ? 'Son 2 pares.' : 'Es 1 par.', 'La dirección de envío es la del pedido en Amazon: sale en la etiqueta de Easy Ship.']
+      : ['El nombre está completo.', 'La dirección está completa: calle y número, colonia, código postal, ciudad y estado.',
+        'El teléfono tiene 10 números.', 'El producto y la talla son correctos.',
+        p.pares === 2 ? 'Son 2 pares y los dos tienen su diseño terminado: van juntos en el mismo paquete.' : 'Es 1 par.'];
     const ul = el('ul', 'revision'), casillas = [];
     puntos.forEach((texto) => {
       const li = el('li'), l = el('label'), c = el('input');
@@ -487,7 +566,7 @@
     f.append(ul);
     const campo = el('div', 'campo'), nota = el('textarea'), id = 'nota-' + p.id;
     const l = el('label', '', 'Nota (opcional)'); l.htmlFor = id; nota.id = id; nota.maxLength = 500; nota.rows = 2;
-    nota.placeholder = 'Por ejemplo: confirmé el código postal con el cliente';
+    nota.placeholder = amazon ? 'Por ejemplo: revisé en Seller Central que sigue activo' : 'Por ejemplo: confirmé el código postal con el cliente';
     campo.append(l, nota);
     f.append(campo);
     const b = el('button', 'principal', 'Datos revisados'); b.type = 'submit'; b.disabled = true;
@@ -516,12 +595,17 @@
   function pasoGuia(p, corregir) {
     const f = el('form', 'paso');
     f.noValidate = true;
-    if (!corregir) {
+    const amazon = esAmazon(p);
+    if (corregir) f.append(el('h3', '', 'Corregir la guía'));
+    else if (amazon) {
+      // Easy Ship: la etiqueta la da Amazon (Seller Central o la app Amazon Seller), no Envíos Internacionales.
+      f.append(el('h3', '', 'Captura la guía de la etiqueta de Amazon'));
+    } else {
       f.append(el('h3', '', 'Haz la guía y captúrala'));
       const ir = el('a', 'boton-liga', 'Abrir Envíos Internacionales ↗');
       ir.href = DONDE_HACER_GUIAS; ir.target = '_blank'; ir.rel = 'noopener noreferrer';
       f.append(ir);
-    } else f.append(el('h3', '', 'Corregir la guía'));
+    }
 
     const campos = el('div', 'campos');
     const crear = (texto, control, clase) => {
@@ -530,8 +614,10 @@
       return c;
     };
     const sel = el('select');
-    sel.append(new Option('Elige la paquetería', ''));
-    PAQUETERIAS.forEach((x) => sel.append(new Option(x, x)));
+    // En Amazon, la paquetería la pone Amazon y sale en la etiqueta (muchas veces, Amazon misma).
+    const paqueterias = amazon ? ['Amazon'].concat(PAQUETERIAS) : PAQUETERIAS;
+    sel.append(new Option(amazon ? 'La que sale en la etiqueta' : 'Elige la paquetería', ''));
+    paqueterias.forEach((x) => sel.append(new Option(x, x)));
     sel.append(new Option('Otra', 'Otra'));
     crear('Paquetería', sel);
     const otra = el('input'); otra.maxLength = 40; otra.placeholder = 'Nombre de la paquetería'; otra.autocomplete = 'off';
@@ -544,10 +630,11 @@
     const cLiga = crear('Liga de rastreo de la paquetería (opcional)', liga, 'ancho');
     const pista = el('p', 'pista');
     cLiga.append(pista);
+    cLiga.hidden = amazon;   // al cliente de Amazon no se le manda liga: Amazon le avisa
     f.append(campos);
 
     if (corregir) {
-      const conocida = PAQUETERIAS.includes(p.paqueteria);
+      const conocida = paqueterias.includes(p.paqueteria);
       sel.value = conocida ? p.paqueteria : 'Otra';
       otra.value = conocida ? '' : (p.paqueteria || '');
       guia.value = p.guia || '';
@@ -594,7 +681,7 @@
 
     f.addEventListener('submit', (ev) => {
       ev.preventDefault();
-      const paq = paqueteria(), g = guiaLimpia(), url = liga.value.trim();
+      const paq = paqueteria(), g = guiaLimpia(), url = amazon ? '' : liga.value.trim();
       if (!paq) { aviso(sel.value === 'Otra' ? 'Escribe el nombre de la paquetería.' : 'Elige la paquetería.', true); (sel.value === 'Otra' ? otra : sel).focus(); return; }
       if (paq.length < 2 || paq.length > 40 || !/\p{L}/u.test(paq)) { aviso('Escribe la paquetería (de 2 a 40 letras).', true); otra.focus(); return; }
       if (!PAQUETERIA.test(paq)) { aviso('La paquetería solo lleva letras, números, espacios, & o guiones (sin puntos, diagonales ni ligas).', true); otra.focus(); return; }
@@ -607,13 +694,15 @@
         const resumen = el('dl', 'datos');
         dato(resumen, 'Paquetería', paq, 'fuerte');
         dato(resumen, 'Número de guía', g, 'guia');
-        dato(resumen, 'Liga de rastreo', url || 'Sin liga: el cliente verá la paquetería y el número de guía.', '', true);
+        if (!amazon) dato(resumen, 'Liga de rastreo', url || 'Sin liga: el cliente verá la paquetería y el número de guía.', '', true);
         partes.push(resumen);
         const apagado = avisoApagado('pedido_enviado');
         const anterior = p.avisos && p.avisos.pedido_enviado;
         const mandados = (p.avisos && p.avisos.va_en_camino_mandados) || 0;
         let saleWhatsApp = false;
-        if (p.de_prueba) {
+        if (amazon) {
+          partes.push(el('p', 'ayuda', SIN_WHATSAPP_AMAZON + ' ' + REVISA_EN_AMAZON));
+        } else if (p.de_prueba) {
           partes.push(el('p', 'ayuda', 'Pedido de prueba: no se manda WhatsApp.'));
         } else if (corregir && g.toUpperCase() !== String(p.guia || '').toUpperCase() && mandados >= 2) {
           partes.push(el('p', 'advertencia', `Al cliente ya le llegaron ${mandados} WhatsApp «va en camino»: esta corrección ya no se le manda. Avísale por el chat.`));
@@ -637,6 +726,7 @@
         const r = await api('enviado', 'POST', { folio: p.folio, paqueteria: paq, guia: g, rastreo_url: url || null, quien: nombre, corregir: !!corregir });
         const av = r.avisos && r.avisos.pedido_enviado;
         aviso(`Listo: ${folios(p)} quedó ${corregir ? 'con la guía corregida' : 'como enviado'}.` +
+          (amazon && !corregir ? ' ' + REVISA_EN_AMAZON : '') +
           (saleWhatsApp && av && av.estado === 'pendiente' && av.guia === r.guia
             ? ` El WhatsApp al cliente sale ${new Date(av.enviar_desde) > new Date() ? diaYHora(av.enviar_desde) : siguienteHorario(new Date()) || 'en un momento'}.` : ''));
         await cargar(false);
@@ -650,11 +740,13 @@
     const caja = el('div', 'envio-datos'), dl = el('dl', 'datos');
     dato(dl, 'Paquetería', p.paqueteria || '—', 'fuerte');
     dato(dl, 'Número de guía', p.guia || '—', 'guia');
-    if (esLiga(p.rastreo_url)) {
+    if (esAmazon(p)) {
+      // Con Easy Ship no se captura liga de rastreo: el seguimiento está en Seller Central.
+    } else if (esLiga(p.rastreo_url)) {
       const a = el('a', '', 'Abrir el rastreo ↗'); a.href = p.rastreo_url; a.target = '_blank'; a.rel = 'noopener noreferrer';
       dato(dl, 'Liga de la paquetería', a);
     } else dato(dl, 'Liga de la paquetería', 'Sin liga');
-    if (esLiga(p.liga_rastreo)) {
+    if (esLiga(p.liga_rastreo) && !esAmazon(p)) {   // al cliente de Amazon no se le manda esta liga
       const a = el('a', '', p.liga_rastreo); a.href = p.liga_rastreo; a.target = '_blank'; a.rel = 'noopener noreferrer';
       dato(dl, 'Liga que recibe el cliente', a, '', true);
     }
@@ -668,8 +760,10 @@
   }
   function pasoEnCamino(p) {
     const caja = el('div', 'paso');
+    const amazon = esAmazon(p);
     caja.append(datosDeEnvio(p));
-    const l = lineaAviso(p.avisos && p.avisos.pedido_enviado, 'pedido_enviado');
+    const l = amazon ? el('p', 'aviso-wa amazon', 'Pedido de Amazon. ' + REVISA_EN_AMAZON + ' ' + SIN_WHATSAPP_AMAZON)
+      : lineaAviso(p.avisos && p.avisos.pedido_enviado, 'pedido_enviado');
     if (l) caja.append(l);
     const acciones = el('div', 'acciones');
     const corregir = el('button', '', 'Corregir guía'); corregir.type = 'button';
@@ -686,9 +780,11 @@
     entregado.addEventListener('click', () => ocupado(entregado, async () => {
       const nombre = await nombreParaPaso();
       if (!nombre) throw new Error('Escribe tu nombre para continuar.');
-      const partes = [el('p', '', `Márcalo solo si la paquetería ya lo muestra como entregado (guía ${p.guia || '—'}).`)];
+      const partes = [el('p', '', amazon ? `Márcalo solo si en Seller Central el pedido ya aparece como entregado (pedido ${p.amazon_pedido || '—'}).`
+        : `Márcalo solo si la paquetería ya lo muestra como entregado (guía ${p.guia || '—'}).`)];
       const apagado = avisoApagado('pedido_entregado');
-      if (p.de_prueba) partes.push(el('p', 'ayuda', 'Pedido de prueba: no se manda WhatsApp.'));
+      if (amazon) partes.push(el('p', 'ayuda', SIN_WHATSAPP_AMAZON));
+      else if (p.de_prueba) partes.push(el('p', 'ayuda', 'Pedido de prueba: no se manda WhatsApp.'));
       else if (apagado) partes.push(el('p', 'advertencia', apagado));
       else partes.push(el('p', '', `Esto le llegará al cliente por WhatsApp ${cuandoLlega(30)}:`), mensajeCliente('pedido_entregado', p));
       if (!(await confirmar(`¿Marcar entregado ${folios(p)}?`, partes, 'Sí, marcar entregado'))) return;
@@ -704,12 +800,160 @@
     const caja = el('div', 'paso');
     caja.append(el('p', 'fuerte', `Entregado el ${fecha(p.entregado_en) || '—'}${p.entregado_por ? ' (lo marcó ' + p.entregado_por + ')' : ''}.`));
     caja.append(datosDeEnvio(p));
+    if (esAmazon(p)) {
+      caja.append(el('p', 'aviso-wa amazon', 'Sin avisos por WhatsApp: Amazon le avisa al cliente.'));
+      return caja;
+    }
     [['pedido_enviado', p.avisos && p.avisos.pedido_enviado], ['pedido_entregado', p.avisos && p.avisos.pedido_entregado]].forEach(([tipo, a]) => {
       const l = lineaAviso(a, tipo);
       if (l) caja.append(l);
     });
     return caja;
   }
+
+  /* ---------- Pedidos de Amazon ---------- */
+  function notaAmazon() {
+    const caja = el('div', 'amazon-nota');
+    caja.append(el('p', '', EASY_SHIP), el('p', '', SIN_WHATSAPP_AMAZON));
+    return caja;
+  }
+  const estadoPedido = (e) => ESTADOS[e] || String(e || '').replace(/_/g, ' ');
+  // [texto de la pastilla, clase, explicación] de un código de Amazon.
+  function estadoCodigo(c) {
+    if (c.usado) {
+      return ['Usado', 'usado', c.folio ? `Ya hizo su escaneo: pedido ${c.folio} (${estadoPedido(c.estado_pedido) || 'sin estado'})` +
+        (c.usado_en ? `, el ${fecha(c.usado_en)}.` : '.') : 'Ya se usó.'];
+    }
+    if (!c.activo) return ['Apagado', 'apagado', 'Este código ya no sirve (se apagó, por ejemplo porque Amazon canceló el pedido).'];
+    if (!c.liga) return ['Vencido', 'apagado', 'Este código ya no sirve: venció.'];
+    const dias = diasDesde(c.creado);
+    return ['Sin usar', 'sin-usar', 'El comprador todavía no hace su escaneo' + (dias >= 1 ? ` (lleva ${dias === 1 ? '1 día' : dias + ' días'}).` : '.') +
+      (dias >= DIAS_PARA_RECORDAR ? ' Mándale el recordatorio por los mensajes de Amazon (a más tardar 30 días después de la compra).' : '')];
+  }
+  // Días completos desde que se creó el código (0 si es de hoy o no hay fecha).
+  function diasDesde(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? 0 : Math.max(0, Math.floor((Date.now() - d) / 86400000));
+  }
+  const DIAS_PARA_RECORDAR = 2;
+  const pendiente = (c) => !c.usado && !!c.liga;
+  function botonCopiar(texto, cuanto, clase) {
+    const b = el('button', clase || '', { liga: 'Copiar liga', recordatorio: 'Copiar recordatorio' }[cuanto] || 'Copiar mensaje'); b.type = 'button';
+    b.addEventListener('click', async () => {
+      aviso((await copiar(texto)) ? (cuanto === 'liga' ? 'Liga copiada.' : (cuanto === 'recordatorio' ? 'Recordatorio' : 'Mensaje') + ' copiado. Pégalo en los mensajes de Amazon.')
+        : 'No se pudo copiar: mantén presionado el texto para copiarlo.', false);
+    });
+    return b;
+  }
+  const DONDE_PEGAR = 'En Seller Central (o en la app Amazon Seller) abre el pedido, toca «Contactar al comprador», pega el mensaje y envíalo. ' +
+    'Mándalo a más tardar 30 días después de la compra. No le agregues teléfono, correo, WhatsApp ni promociones: Amazon no lo permite.';
+  function tarjetaCodigo(c) {
+    const atrasado = pendiente(c) && diasDesde(c.creado) >= DIAS_PARA_RECORDAR;
+    const t = el('article', 'pedido codigo-amazon' + (atrasado ? ' atrasado' : ''));
+    const cab = el('div', 'cabeza'), pildoras = el('div', 'pildoras');
+    const [texto, clase, explicacion] = estadoCodigo(c);
+    cab.append(el('h2', 'folios', 'Amazon ' + (c.amazon_pedido || '—')));
+    pildoras.append(el('span', 'pildora ' + clase, texto));
+    cab.append(pildoras);
+    t.append(cab);
+    const dl = el('dl', 'datos');
+    dato(dl, 'Plantilla', PLANTILLAS_AMAZON[c.producto] || c.producto || '—', 'fuerte');
+    dato(dl, 'Código del pedido', c.codigo || '—', 'guia');
+    dato(dl, 'Creado', [fecha(c.creado), c.quien ? 'por ' + c.quien : ''].filter(Boolean).join(' ') || '—');
+    t.append(dl, el('p', 'revisado', explicacion));
+    if (c.mensaje) {
+      const ver = el('details', 'ver-mensaje');
+      ver.append(el('summary', '', 'Ver el mensaje para el comprador'), el('div', 'mensaje-amazon', c.mensaje));
+      const acciones = el('div', 'acciones');
+      acciones.append(botonCopiar(c.mensaje, 'mensaje', atrasado ? '' : 'principal'));
+      if (c.recordatorio) acciones.append(botonCopiar(c.recordatorio, 'recordatorio', atrasado ? 'principal' : ''));
+      acciones.append(botonCopiar(c.liga, 'liga'));
+      t.append(ver, acciones, el('p', 'pista', DONDE_PEGAR));
+    }
+    return t;
+  }
+  function pintarAmazon(q) {
+    const estado = $('aEstado');
+    if (codigos === null && !errorCodigos && !pidiendoCodigos && !$('app').hidden) cargarCodigos();
+    const lista = codigos || [];
+    const visibles = lista.filter((c) => pendiente(c) && coincideCodigo(c, q)).sort((a, b) => new Date(a.creado) - new Date(b.creado))
+      .concat(lista.filter((c) => !pendiente(c) && coincideCodigo(c, q)));
+    estado.className = errorCodigos ? 'estado error' : 'estado';
+    estado.textContent = errorCodigos ? errorCodigos + ' Toca «Actualizar» para intentar de nuevo.'
+      : codigos === null ? 'Cargando…'
+      : !lista.length ? 'Todavía no hay códigos de Amazon.'
+      : !visibles.length ? 'Ningún código coincide con la búsqueda.' : '';
+    estado.hidden = !estado.textContent;
+    $('aLista').replaceChildren(...visibles.map(tarjetaCodigo));
+  }
+  // Lo que se ve al crear (o volver a pedir) el código de un pedido de Amazon.
+  function mostrarResultado(r) {
+    const caja = $('aResultado');
+    const titulo = r.usado ? 'Este pedido de Amazon ya usó su código' : r.nuevo ? 'Código creado' : 'Este pedido ya tenía código (es el mismo)';
+    const dl = el('dl', 'datos');
+    dato(dl, 'Pedido de Amazon', r.amazon_pedido || '—', 'fuerte');
+    dato(dl, 'Plantilla', PLANTILLAS_AMAZON[r.producto] || r.producto || '—', 'fuerte');
+    dato(dl, 'Código del pedido', r.codigo || '—', 'codigo-grande', true);
+    const partes = [el('h2', '', titulo), dl];
+    if (r.usado) {
+      partes.push(el('p', 'advertencia', `Ya hizo su escaneo${r.folio ? ': es el pedido ' + r.folio : ''}. No hace falta mandarle otro mensaje.`));
+    } else if (r.mensaje) {
+      if (!r.nuevo) partes.push(el('p', 'ayuda', 'Si ya se lo mandaste, no hace falta mandarlo otra vez.'));
+      // No es un enlace: si alguien del equipo la abre y hace el escaneo, el código se gasta.
+      const liga = el('div', '');
+      liga.append(el('div', 'liga-texto', r.liga), el('p', 'pista', 'No la abras tú: es para el comprador.'));
+      dato(dl, 'Liga para el comprador', liga, '', true);
+      const acciones = el('div', 'acciones');
+      acciones.append(botonCopiar(r.mensaje, 'mensaje', 'principal'), botonCopiar(r.liga, 'liga'));
+      partes.push(el('h3', '', 'Mensaje para el comprador'), el('p', 'pista', DONDE_PEGAR), el('div', 'mensaje-amazon', r.mensaje), acciones);
+    }
+    caja.replaceChildren(...partes);
+    caja.hidden = false;
+    caja.focus({ preventScroll: true });
+    if (caja.scrollIntoView) caja.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  function productoElegido() {
+    const r = document.querySelector('input[name="aProducto"]:checked');
+    return r ? r.value : '';
+  }
+  $('aNumero').addEventListener('input', () => {
+    const d = $('aNumero').value.replace(/\D/g, ''), n = numeroAmazon(d);
+    $('aPista').textContent = n ? `Pedido ${n}.` : d.length ? `Llevas ${d.length} de 17 números.` : 'Son 17 números. Puedes pegarlo con o sin guiones.';
+  });
+  $('formAmazon').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const b = $('aCrear'), escrito = $('aNumero').value, numero = numeroAmazon(escrito), producto = productoElegido();
+    if (!escrito.trim()) { aviso('Escribe el número de pedido de Amazon (por ejemplo 702-1234567-1234567).', true); $('aNumero').focus(); return; }
+    if (!numero) { aviso('El número de pedido de Amazon tiene 17 números, como 702-1234567-1234567. Revísalo en Seller Central.', true); $('aNumero').focus(); return; }
+    if (!producto) { aviso('Elige la plantilla que compró (Plantilla Clásica o Plantilla Deportiva).', true); return; }
+    ocupado(b, async () => {
+      const nombre = await nombreParaPaso();
+      if (!nombre) throw new Error('Escribe tu nombre para continuar.');
+      const resumen = el('dl', 'datos');
+      dato(resumen, 'Pedido de Amazon', numero, 'fuerte');
+      dato(resumen, 'Plantilla', PLANTILLAS_AMAZON[producto], 'fuerte');
+      const si = await confirmar('¿Crear el código de este pedido?', [resumen,
+        el('p', 'ayuda', 'Revisa en Seller Central que sea la plantilla que compró: el código solo sirve para esa plantilla.')], 'Sí, crear código');
+      if (!si) return;
+      let r;
+      try {
+        r = await api('amazon/codigo', 'POST', { amazon_pedido: numero, producto, quien: nombre });
+      } catch (e) {
+        // El error se queda a la vista (algunos explican qué revisar en Amazon) además del aviso de abajo.
+        if (e.message) {
+          $('aResultado').replaceChildren(el('h2', '', 'No se creó el código'), el('p', 'falta', e.message));
+          $('aResultado').hidden = false;
+        }
+        throw e;
+      }
+      $('formAmazon').reset();
+      $('aPista').textContent = 'Son 17 números. Puedes pegarlo con o sin guiones.';
+      mostrarResultado(r);
+      aviso(r.usado ? 'Ese pedido ya hizo su escaneo.' : r.mensaje ? 'Listo. Copia el mensaje y mándalo por los mensajes de Amazon.' : 'Listo.', false);
+      if (pidiendoCodigos) await pidiendoCodigos;   // una lista que se pidió antes no trae el código nuevo
+      await cargarCodigos();
+    }, 'Creando…');
+  });
 
   /* ---------- Arranque: si la sesión sigue abierta, entra directo ---------- */
   (async () => {

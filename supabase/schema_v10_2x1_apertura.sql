@@ -6,7 +6,7 @@
 -- Si vuelves a ejecutar schema.sql, la v3, la v4, la v5, la v6, la v7 o la v9, ejecuta otra vez esta al final:
 -- reponen funciones sin el 2x1 (los pedidos se siguen registrando, pero de 1 par).
 -- Después de esta va la v11 (logística y avisos): si vuelves a ejecutar esta o cualquiera de las anteriores, ejecuta
--- otra vez la v11 al final.
+-- otra vez la v11 al final, y después ejecuta otra vez la v12 (pedidos de Amazon).
 --
 -- Reglas (decididas por el dueño):
 --   · Vale para los pedidos que se REGISTRAN hasta el día que diga promo_2x1_hasta (tabla ajustes), a las 23:59:59

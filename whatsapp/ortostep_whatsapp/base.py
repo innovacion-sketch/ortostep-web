@@ -20,6 +20,7 @@ def ahora() -> str:
 
 class Base:
     def __init__(self, url: str, clave: str):
+        self.url = url
         h = {"apikey": clave}
         if clave.startswith("eyJ"):  # claves antiguas (JWT)
             h["Authorization"] = f"Bearer {clave}"
@@ -66,6 +67,16 @@ class Base:
     async def borrar(self, tabla: str, filtro: dict) -> list[dict]:
         return await self._pedir("DELETE", tabla, params=filtro, devolver=True)
 
+    async def bajar(self, ruta: str) -> bytes:
+        """Un archivo del almacén privado «expedientes» (las fotos y los PDF de las recetas)."""
+        try:
+            r = await self.c.get(f"{self.url}/storage/v1/object/authenticated/expedientes/{ruta}", timeout=60.0)
+        except httpx.HTTPError as e:
+            raise ErrorBase(0, type(e).__name__) from None
+        if r.status_code >= 400:
+            raise ErrorBase(404 if r.status_code in (400, 404) else r.status_code, "no se pudo bajar el archivo")
+        return r.content
+
     # ---------- Conversaciones ----------
     async def registrar_entrante(self, m: dict) -> dict:
         # Se puede reintentar sin duplicar: el identificador de Twilio es único en la tabla.
@@ -110,8 +121,9 @@ class Base:
 
     async def pedidos_de(self, tel: str) -> list[dict]:
         """Los pedidos del número, con el 2.º par de cada 2x1, si ya salió, su paquetería y su guía (schema_v11) y si es
-        de Amazon (canal, schema_v12). Si falta ese SQL usa la función anterior: v11, v10 (sin guía) y, al final, la de la v4."""
-        for funcion in ("pedidos_por_whatsapp_v4", "pedidos_por_whatsapp_v3", "pedidos_por_whatsapp_v2"):
+        de Amazon o de un doctor (canal, schema_v12; receta_estado, schema_v13). Si falta ese SQL usa la función anterior:
+        v12, v11, v10 (sin guía) y, al final, la de la v4."""
+        for funcion in ("pedidos_por_whatsapp_v5", "pedidos_por_whatsapp_v4", "pedidos_por_whatsapp_v3", "pedidos_por_whatsapp_v2"):
             try:
                 return await self.rpc(funcion, reintentar=True, p_telefono=tel) or []
             except ErrorBase as e:

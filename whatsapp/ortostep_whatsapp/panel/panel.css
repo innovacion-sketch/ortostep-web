@@ -211,3 +211,17 @@ details .tabla{max-height:320px;overflow:auto;margin-top:6px}
   .caja{padding:10px}
   .caja .rayo{padding:8px 9px}
 }
+
+/* Doctores */
+#s-doctores h2.grupo{margin:26px 0 0}
+#doctoresAviso{border-color:var(--teal);outline:none}
+.renglon{overflow-wrap:anywhere}
+a.boton{display:inline-flex;align-items:center;min-height:40px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);text-decoration:none;color:inherit}
+a.boton:hover{border-color:var(--teal)}
+#doctoresAviso a.boton{background:var(--teal-dark);border-color:var(--teal-dark);color:#fff;font-weight:600}
+.galeria{display:flex;flex-wrap:wrap;gap:10px}
+.galeria a{display:grid;gap:4px;width:112px;color:inherit;text-decoration:none}
+.galeria img,.galeria .pdf{width:112px;height:112px;object-fit:cover;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.galeria .pdf{display:grid;place-items:center;font-weight:700;color:var(--ink-soft)}
+.galeria small{color:var(--ink-soft)}
+#s-doctores .ayuda a{color:inherit}

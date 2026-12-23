@@ -178,3 +178,6 @@ section.amazon{display:grid;gap:12px}
   .herramientas{grid-template-columns:1fr auto;align-items:center}
   .acciones>*{flex:0 1 auto}
 }
+
+/* Pedidos de doctores */
+.pildora.doctor{background:var(--teal-pale);color:var(--ink)}

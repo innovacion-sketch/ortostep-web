@@ -15,7 +15,8 @@ COLUMNAS_PEDIDO = "id,folio,creado,estado,producto,gratis,pagado,datos,archivos"
 # Columnas del 2x1 de apertura (supabase/schema_v10_2x1_apertura.sql). Si el worker se despliega antes que
 # el SQL, PostgREST responde 400 por la columna que no existe: se sigue con el select de antes y se vuelve a
 # probar cada REINTENTO_COLUMNAS_2X1_S, para no detener los pedidos ni quedarse sin el 2x1 hasta reiniciar.
-COLUMNAS_2X1 = ("producto2", "promo", "pedido_principal")
+# canal (schema_v12_amazon.sql y v13) dice si es de la página, de Amazon o de un doctor.
+COLUMNAS_2X1 = ("producto2", "promo", "pedido_principal", "canal")
 REINTENTO_COLUMNAS_2X1_S = 600
 
 

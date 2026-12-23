@@ -405,6 +405,15 @@ def test_describir_pedidos_con_guia():
     a = describir_pedidos([{**base_p, "etapa": "en_diseno", "canal": "amazon"}])[0]
     assert a["compra"] == "Amazon México" and a["que_decir"].startswith("Lo compró en Amazon México: ya está pagado ahí"), a
     assert a["que_decir"].endswith("el equipo está diseñando sus plantillas.") and sin_palabras_medicas(a["que_decir"]), a
+    # Un pedido de doctor (pedidos_por_whatsapp_v5, schema_v13): si falta corregir o revisar la receta, no dice que ya va a diseño.
+    dr = lambda etapa, receta: describir_pedidos([{**base_p, "etapa": etapa, "canal": "doctor", "receta_estado": receta}])[0]
+    for etapa in ("por_entrar_a_diseno", "esperando_pago"):
+        x = dr(etapa, "devuelta")
+        assert x["etapa"] == "corregir_receta" and "Falta que corrija la receta" in x["que_decir"] and "por entrar a diseño" not in x["que_decir"], x
+    x = dr("por_entrar_a_diseno", "por_revisar")
+    assert x["etapa"] == "revisando_receta" and "está revisando la receta" in x["que_decir"] and "por entrar a diseño" not in x["que_decir"], x
+    assert dr("esperando_pago", "por_revisar")["que_decir"].endswith(ETAPAS["esperando_pago"]) and dr("en_diseno", None)["que_decir"].endswith(ETAPAS["en_diseno"])
+    assert all(sin_palabras_medicas(dr(e, r)["que_decir"]) for e, r in (("por_entrar_a_diseno", "devuelta"), ("por_entrar_a_diseno", "por_revisar")))
     assert "https://ortostep.com.mx/rastreo/" + "a" * 32 in d["que_decir"] and "21 de diciembre de 2026" in d["que_decir"]
     assert "dhl.com" not in d["que_decir"]   # se comparte la liga propia, no la de la paquetería
     assert "No tienes la guía" not in d["que_decir"] and "pasar_a_persona" in d["que_decir"]

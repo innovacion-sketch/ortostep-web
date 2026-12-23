@@ -94,6 +94,29 @@ def promo_2x1(pedido: dict) -> dict | None:
     }
 
 
+def es_de_doctor(pedido: dict) -> bool:
+    """Pedido de la página para doctores (schema_v13_doctores.sql). Lo dice la columna, no los `datos`."""
+    return isinstance(pedido, dict) and pedido.get("canal") == "doctor"
+
+
+def banderas_de_receta(datos: dict) -> list[dict]:
+    """La receta del doctor para la diseñadora. El diseño automático no la aplica. El sistema de plantillas muestra hasta
+    500 letras por bandera, así que una receta larga va en varias: nunca se corta sin avisar."""
+    receta = datos.get("receta") if isinstance(datos.get("receta"), dict) else {}
+    texto = " ".join(str(receta.get("texto") or "").split()) or "Está en los archivos que subió."
+    trozos = []
+    while texto:
+        corte = len(texto) if len(texto) <= 370 else (texto.rfind(" ", 200, 370) if " " in texto[200:370] else 370)
+        trozos.append(texto[:corte].strip())
+        texto = texto[corte:].strip()
+    n = len(trozos)
+    return [{"codigo": "receta_doctor" if i == 1 else f"receta_doctor_{i}", "bloquea": False,
+             "mensaje": (f"RECETA DEL DOCTOR{f' ({i} de {n})' if n > 1 else ''}"
+                         + (": aplícala a mano, el diseño automático no la lleva. " if i == 1 else ": ") + t
+                         + (" Sus fotos y PDF están en el panel, pestaña Doctores." if i == n else ""))}
+            for i, t in enumerate(trozos, 1)]
+
+
 def zona_exacta(d: dict) -> str:
     """La zona de dolor como la lee la diseñadora: la parte exacta y en qué pie. Las reglas usan el
     nombre general («zona»); los pedidos de antes solo traen ese."""
@@ -173,6 +196,7 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
     reglas = reglas or cargar_reglas()
     datos = pedido.get("datos") or {}
     metricas = metricas or {}
+    doctor = es_de_doctor(pedido)
     # Manda la columna que validó el servidor: el par 2 de un 2x1 trae `datos` copiados del principal, y
     # datos.producto lo escribe el navegador. procesar_local no trae columna y usa datos.producto.
     producto = pedido.get("producto") or datos.get("producto")
@@ -211,7 +235,7 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
         bandera("cirugia", "Cirugías o lesiones previas: revisar la nota del cliente.", True)
     if b.get("dolor_dorsal_o_tobillo") and ZONAS_DORSALES & set(zonas):
         bandera("dolor_dorsal", "Dolor o incomodidad en dorso, empeine o tobillo: una plantilla puede no resolverlo; revisar.", True)
-    if b.get("medicion_faltante_o_baja_confianza"):
+    if b.get("medicion_faltante_o_baja_confianza") and not doctor:   # el doctor no hace el escaneo: manda talla y receta
         for lado, p in pies.items():
             if p["fuente"] != "foto_sobre_hoja" or p.get("confianza") == "baja":
                 bandera(f"medicion_{lado}", f"Medición del pie {lado} faltante o de baja confianza ({p['fuente']}). Verificar con las fotos.", True)
@@ -245,7 +269,7 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
     # ---------- validación de los videos en el servidor ----------
     # La página ya los revisó al subirlos; aquí se confirma con el modelo completo y todos los cuadros.
     # Solo se exigen los videos que el pedido dice traer (archivos), para no marcar pedidos de prueba sin videos.
-    archivos = pedido.get("archivos") or {}
+    archivos = {} if doctor else pedido.get("archivos") or {}
     nombres = {"marcha-lateral": "caminando de lado", "marcha": "caminando de frente"}
     # La prueba de movimiento es opcional (decisión del usuario, 2026-12-14: a las personas
     # mayores les cuesta). Si falta o no se pudo medir, se diseña sin el dato de la rodilla y
@@ -377,6 +401,11 @@ def construir_ficha(pedido: dict, metricas: dict | None = None, reglas: dict | N
     if promo:
         banderas.insert(0, {"codigo": promo["codigo"], "mensaje": promo["mensaje"], "bloquea": False})
         justif.insert(0, promo["mensaje"])
+
+    if doctor:
+        receta = banderas_de_receta(datos)
+        banderas[:0] = receta
+        justif.insert(0, "Pedido de doctor: manda su receta, no estas sugerencias. " + receta[0]["mensaje"])
 
     bloquea = any(x["bloquea"] for x in banderas)
     return {

@@ -145,9 +145,9 @@ grant execute on function public.validar_cupon(text) to anon, authenticated;
 grant execute on function public.crear_pedido(uuid, text, jsonb, jsonb, text) to anon, authenticated;
 
 -- 5) Almacenamiento privado para videos y fotos ---------------
--- 50 MB por archivo (máximo del plan gratis). Solo videos e imágenes.
+-- 50 MB por archivo (máximo del plan gratis). Solo videos, imágenes y PDF (las recetas de la página para doctores).
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('expedientes', 'expedientes', false, 52428800, array['video/*', 'image/*'])
+values ('expedientes', 'expedientes', false, 52428800, array['video/*', 'image/*', 'application/pdf'])
 on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 -- La página solo puede SUBIR archivos nuevos. No puede listarlos, verlos, cambiarlos ni borrarlos.

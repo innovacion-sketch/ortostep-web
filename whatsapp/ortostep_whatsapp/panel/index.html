@@ -25,6 +25,7 @@
     <nav aria-label="Secciones">
       <button data-seccion="resumen" aria-current="page">Resumen</button>
       <button data-seccion="chats">Chats <span id="globo" class="globo" hidden></span></button>
+      <button data-seccion="doctores">Doctores <span id="globoDoctores" class="globo" hidden></span></button>
       <button data-seccion="rapidas">Respuestas rápidas</button>
       <button data-seccion="respuestas">Asistente</button>
       <button data-seccion="datos">Datos</button>
@@ -214,6 +215,13 @@
       Escribe <code>{tiempo_envio}</code> o <code>{precio_clasica}</code> para insertar un dato: así lo cambias una sola vez.</p>
     <button id="nueva" class="principal">Agregar pregunta</button>
     <div id="listaRespuestas"></div>
+  </section>
+
+  <section id="s-doctores" class="pagina" hidden>
+    <h1>Doctores</h1>
+    <p class="ayuda">Los doctores se registran en <a href="https://ortostep.com.mx/doctores/" target="_blank" rel="noopener">ortostep.com.mx/doctores</a>. Aquí los apruebas, pones su precio y revisas sus recetas.</p>
+    <div id="doctoresAviso" class="ficha" role="status" tabindex="-1" hidden></div>
+    <div id="doctoresTodo"><p class="estado">Cargando…</p></div>
   </section>
 
   <section id="s-datos" class="pagina" hidden>

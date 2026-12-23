@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from .ficha import promo_2x1, zona_exacta
+from .ficha import es_de_doctor, promo_2x1, zona_exacta
 
 # NO subir: el sistema de plantillas rechaza cualquier versión distinta de 1 («versión de ficha no admitida»).
 # Lo nuevo (como el bloque «promo») va como campo informativo, que ese sistema ignora.
@@ -117,7 +117,7 @@ def para_diseno(pedido: dict, ficha: dict) -> dict:
         "requiere_revision": ficha.get("requiere_revision", True),
         # Sugerencias de reglas de ORTOSTEP (configurables). El sistema de diseño decide si las usa.
         "sugerencias_ortostep": {
-            "densidad_sugerida": _densidad(prod, ficha),
+            "densidad_sugerida": _densidad_recetada(pedido) or _densidad(prod, ficha),
             "por_pie": {lado: _sin_contorno(v) for lado, v in (sugerida.get("por_pie") or {}).items()},
             "justificacion": sugerida.get("justificacion", []),
         },
@@ -141,6 +141,19 @@ def _sin_contorno(d: dict | None) -> dict | None:
     if not d:
         return d
     return {k: v for k, v in d.items() if k != "contorno_pie_mm"}
+
+
+# Lo que elige el doctor en su página (schema_v13_doctores.sql) → vocabulario del sistema de diseño.
+DENSIDAD_RECETADA = {"suave": "SUAVE", "intermedia": "INTERMEDIA", "firme": "RIGIDA"}
+
+
+def _densidad_recetada(pedido: dict) -> dict | None:
+    """La densidad que pidió el doctor manda sobre las reglas de peso y producto. None si no eligió o no es de doctor."""
+    if not es_de_doctor(pedido):
+        return None
+    receta = (pedido.get("datos") or {}).get("receta")
+    valor = DENSIDAD_RECETADA.get(str((receta if isinstance(receta, dict) else {}).get("densidad")))
+    return {"valor": valor, "motivo": "receta del doctor"} if valor else None
 
 
 def _densidad(prod: str | None, ficha: dict) -> dict:

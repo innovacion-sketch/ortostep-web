@@ -95,6 +95,12 @@ ETAPAS = {
     "cancelado": "Su pedido aparece cancelado. Si no lo esperaba, usa pasar_a_persona.",
     "revision": "El equipo está revisando su pedido. No digas por qué ni supongas el motivo: usa pasar_a_persona para que una persona le explique si debe repetir algo.",
 }
+# Pedidos de doctor que todavía no entran a diseño (receta_estado de pedidos_por_whatsapp_v5): etapa y qué decir.
+RECETAS = {
+    "devuelta": ("corregir_receta", "Falta que corrija la receta: en su cuenta ve qué falta y ahí mismo la corrige. El diseño empieza cuando la receta esté "
+                 "aceptada y el pago confirmado. No digas qué hay que corregir ni lo supongas: si pregunta, usa pasar_a_persona."),
+    "por_revisar": ("revisando_receta", "Su pago está confirmado y el equipo está revisando la receta. Después empieza el diseño."),
+}
 PRODUCTOS = {"clasica": "Plantilla Clásica", "deportiva": "Plantilla Deportiva", "sandalia": "Sandalia", "bostoniana": "Bostoniana"}
 PROMOS = {"2x1_apertura": "2x1 de apertura"}
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
@@ -246,7 +252,8 @@ def describir_pedidos(pedidos: list[dict]) -> list[dict]:
     """Los pedidos como los entiende el asistente. Acepta lo que devuelve pedidos_por_whatsapp (v4) y
     pedidos_por_whatsapp_v2 (v10, con producto2, promo, gratis y el 2.º par en «segundo») y pedidos_por_whatsapp_v3
     (v11: además paquetería, guía, liga de rastreo y fechas de envío y entrega, si el pedido ya salió) y
-    pedidos_por_whatsapp_v4 (v12: además canal, 'pagina' o 'amazon')."""
+    pedidos_por_whatsapp_v4 (v12: además canal, 'pagina', 'amazon' o 'doctor') y pedidos_por_whatsapp_v5 (v13: además
+    receta_estado, si es de un doctor y no ha entrado a diseño)."""
     salida = []
     for p in pedidos:
         d = {"folio": p["folio"], "producto": PRODUCTOS.get(p["producto"], p["producto"]), "fecha_del_pedido": str(p["fecha"]),
@@ -277,6 +284,13 @@ def describir_pedidos(pedidos: list[dict]) -> list[dict]:
             d["compra"] = "Amazon México"
             d["que_decir"] = ("Lo compró en Amazon México: ya está pagado ahí y no se le cobra nada más. "
                               "Pagos, devoluciones o cancelaciones se ven en su pedido de Amazon. " + d["que_decir"])
+        if p.get("canal") == "doctor":
+            d["compra"] = "Página para doctores"
+            receta = p.get("receta_estado")
+            if receta == "devuelta" or (receta == "por_revisar" and p["etapa"] != "esperando_pago"):
+                d["etapa"], d["que_decir"] = RECETAS[receta]
+            d["que_decir"] = ("Lo pidió como doctor, para un cliente suyo. En ortostep.com.mx/doctores ve en qué va, lo paga y corrige la "
+                              "receta. No hables de precios de este pedido: si pregunta, usa pasar_a_persona. " + d["que_decir"])
         salida.append(d)
     return salida
 
@@ -302,7 +316,9 @@ class Conocimiento:
         if self._copia and time.monotonic() - self._leido < self.segundos:
             return self._copia
         try:
-            ajustes = {a["clave"]: a["valor"] for a in await self.base.leer("ajustes", select="clave,valor")}
+            # Los precios de doctor no son para los clientes: el asistente ni siquiera los recibe.
+            ajustes = {a["clave"]: a["valor"] for a in await self.base.leer("ajustes", select="clave,valor")
+                       if not a["clave"].startswith("doctor_")}
             respuestas = await self.base.leer("bot_respuestas", select="tema,pregunta,respuesta", activa="is.true",
                                               order="orden.asc,clave.asc")
         except ErrorBase:

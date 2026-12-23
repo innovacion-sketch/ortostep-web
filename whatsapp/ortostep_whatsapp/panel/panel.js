@@ -71,6 +71,7 @@
     if (!reloj) reloj = setInterval(refrescar, 10000);
     abrirSeccion(seccionGuardada());
     cargarRapidas().catch(() => {});   // si falla, la lista de ⚡ dice por qué
+    if (seccionGuardada() !== 'doctores') cargarDoctores().catch(() => {});   // para el número rojo de la pestaña
   }
   $('formEntrar').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -85,7 +86,7 @@
   $('salir').addEventListener('click', async () => { await api('salir', 'POST').catch(() => {}); mostrarEntrada(); });
 
   /* ---------- Secciones ---------- */
-  const SECCIONES = ['resumen', 'chats', 'rapidas', 'respuestas', 'datos', 'probar'], RECUERDO = 'ortostep-panel-seccion';
+  const SECCIONES = ['resumen', 'chats', 'doctores', 'rapidas', 'respuestas', 'datos', 'probar'], RECUERDO = 'ortostep-panel-seccion';
   const botones = Array.from(document.querySelectorAll('[data-seccion]'));
   function seccionGuardada() {
     try {
@@ -101,6 +102,7 @@
     const b = botones.find((x) => x.dataset.seccion === s);
     if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });   // en celular la barra se desliza
     if (s === 'resumen') cargarResumen();
+    if (s === 'doctores') cargarDoctores().catch(falla); else $('doctoresAviso').hidden = true;
     if (s === 'rapidas') abrirRapidas();
     if (s === 'respuestas') cargarRespuestas().catch(falla);
     if (s === 'datos') cargarDatos().catch(falla);
@@ -172,7 +174,9 @@
   }
   $('buscar').addEventListener('input', pintarLista);
 
+  let vueltasChats = 0;
   async function refrescar() {
+    if (++vueltasChats % 6 === 0) cargarDoctores(true).catch(() => {});   // cada minuto: ¿hay recetas o doctores nuevos?
     try {
       lista = await api('chats');
       pintarLista();
@@ -507,7 +511,192 @@
     });
     return f;
   }
-  async function cargarDatos() { $('listaDatos').replaceChildren(...(await api('ajustes')).map(fichaDato)); }
+  // Los precios de doctor se cambian en su pestaña.
+  async function cargarDatos() { $('listaDatos').replaceChildren(...(await api('ajustes')).filter((a) => !a.clave.startsWith('doctor_')).map(fichaDato)); }
+
+  /* ---------- Doctores (schema_v13_doctores.sql) ---------- */
+  const PLANTILLA = { clasica: 'Plantilla Clásica', deportiva: 'Plantilla Deportiva' };
+  const dia = (iso) => new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
+  function externa(texto, url) { const a = el('a', 'boton', texto); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
+  const waDoctor = (tel, texto) => externa('Escribirle por WhatsApp', 'https://wa.me/52' + tel + '?text=' + encodeURIComponent(texto));
+  function renglon(caja, titulo, valor) {
+    if (valor == null || valor === '') return;
+    const p = el('p', 'renglon'); p.append(el('strong', '', titulo + ': '), document.createTextNode(valor)); caja.append(p);
+  }
+  function botonDe(texto, clase, hacer) {
+    const b = el('button', clase, texto); b.type = 'button'; b.addEventListener('click', () => ocupado(b, hacer)); return b;
+  }
+  // Para lo que no conviene tocar sin querer: pide un segundo toque (un doble clic no cuenta como los dos).
+  function conSeguro(texto, seguro, hacer) {
+    const b = el('button', 'peligro', texto); b.type = 'button'; let listo = 0;
+    b.addEventListener('click', () => {
+      if (listo) { if (Date.now() - listo > 500) ocupado(b, hacer); return; }
+      listo = Date.now(); b.textContent = seguro; setTimeout(() => { listo = 0; b.textContent = texto; }, 5000);
+    });
+    return b;
+  }
+  const enLinea = (d) => [d.calle, d.colonia && 'Col. ' + d.colonia, d.cp && 'CP ' + d.cp, d.ciudad, d.estado].filter(Boolean).join(', ') + (d.referencias ? '. Referencias: ' + d.referencias : '');
+
+  // Lo decidido ya quedó en la base. Si solo falla volver a leer la lista, se dice así: que nadie lo repita creyendo que no se guardó.
+  async function yaGuardado(texto) {
+    try { await cargarDoctores(); if (texto) aviso(texto); }
+    catch (e) { if (e.message) aviso((texto || 'Se guardó.') + ' Pero no se pudo actualizar la lista: abre otra vez la pestaña Doctores.', true); }
+  }
+  // Lo que se estaba escribiendo se conserva al volver a pintar la lista (solo lo que cambió la persona: ver cargarDoctores).
+  function conserva(control, clave, valor) { control.dataset.guarda = clave; control.value = control.defaultValue = valor; return control; }
+
+  // Lo que sigue después de decidir: el mensaje listo para mandárselo al doctor.
+  function avisarAlDoctor(titulo, tel, texto, doctor) {
+    const c = $('doctoresAviso'), pie = el('div', 'pie');
+    pie.append(waDoctor(tel, texto), botonDe('Copiar mensaje', '', async () => {
+      try { await navigator.clipboard.writeText(texto); aviso('Mensaje copiado.'); } catch (e) { throw new Error('No se pudo copiar: selecciona el texto y cópialo.'); }
+    }), botonDe('Listo', 'discreto', async () => { c.hidden = true; }));
+    c.replaceChildren(el('h2', '', titulo), el('p', 'desc', 'Se manda desde tu WhatsApp, no desde el del asistente.'), el('p', 'listo', texto), pie);
+    c.dataset.doctor = doctor || ''; c.dataset.tel = tel; c.hidden = false; $('s-doctores').scrollTop = 0; c.focus({ preventScroll: true });
+  }
+
+  function fichaPrecios(d) {
+    const f = el('form', 'ficha'), campos = {}, b = el('button', 'principal', 'Guardar precios'), pie = el('div', 'pie');
+    f.append(el('h2', '', 'Precio para doctores'), el('p', 'desc', 'Lo que te paga el doctor por cada par, con envío incluido. Si lo dejas vacío, nadie puede pedir esa plantilla. Los pedidos ya hechos no cambian.'));
+    Object.keys(PLANTILLA).forEach((k) => {
+      const i = campos[k] = campo(f, `${PLANTILLA[k]} (al público, ${pesos(d.publico[k])})`, el('input'));
+      i.inputMode = 'numeric'; i.maxLength = 12; i.placeholder = 'Sin precio'; conserva(i, 'precio-' + k, d.precios[k] == null ? '' : String(d.precios[k]));
+    });
+    b.type = 'submit'; pie.append(b);
+    if (!Object.values(d.precios).some((x) => x != null)) pie.append(el('span', 'sin', 'Sin precio: los doctores no pueden pedir'));
+    if (!d.pagos_listos) f.append(el('p', 'desc', 'Los pagos en línea no están conectados: los doctores no ven el botón para pagar. Se conectan en la pestaña Datos, en la dirección de pagos.'));
+    f.append(pie);
+    f.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      ocupado(b, async () => {
+        const nuevos = Object.keys(PLANTILLA).map((k) => [k, campos[k].value.replace(/[$,\s]/g, '')]);
+        const caro = nuevos.find(([k, v]) => v && d.publico[k] && Number(v) >= d.publico[k]);
+        if (caro && b.dataset.seguro !== '1') { b.dataset.seguro = '1'; b.textContent = 'Guardar de todos modos'; throw new Error(`El precio de doctor de la ${PLANTILLA[caro[0]]} es igual o mayor que el del público. Si así lo quieres, toca otra vez.`); }
+        for (const [k, v] of nuevos) await api('ajustes/doctor_precio_' + k, 'PUT', { valor: v });
+        Object.values(campos).forEach((i) => { i.defaultValue = i.value; }); await yaGuardado('Precios guardados.');
+      });
+    });
+    return f;
+  }
+
+  function fichaPedidoDoctor(p) {
+    const c = el('article', 'ficha'), pie = el('div', 'pie'), r = p.receta, k = p.cliente, base = 'doctores/pedidos/' + p.id;
+    const cab = el('div', 'pie'); cab.append(el('h2', '', `${k.nombre} · ${p.folio}`), el('span', p.pagado ? 'marca' : 'sin', p.pagado ? 'Pagado' : 'Sin pagar')); if (p.de_prueba) cab.append(el('span', 'sin', 'Prueba')); c.append(cab);
+    renglon(c, 'Doctor', p.doctor);
+    renglon(c, 'Pidió', `${PLANTILLA[p.producto]}, talla ${p.talla}, ${pesos(p.total)}, el ${dia(p.creado)}`);
+    renglon(c, 'Cliente', [k.edad + ' años', k.sexo, k.peso_kg + ' kg', k.estatura_cm && k.estatura_cm + ' cm'].filter(Boolean).join(', '));
+    renglon(c, 'Uso', [p.uso, p.calzado].filter(Boolean).join(', '));
+    c.append(el('p', 'listo', r.texto));
+    if (p.archivos.length) {
+      const g = el('div', 'galeria');
+      p.archivos.forEach((a, i) => {
+        const l = el('a'), tipo = a.clave.split('-')[0], nombre = (tipo === 'receta' ? 'Receta' : 'Foto de sus pies') + ' ' + p.archivos.slice(0, i + 1).filter((x) => x.clave.startsWith(tipo + '-')).length; l.href = 'api/' + base + '/archivo/' + a.clave; l.target = '_blank'; l.rel = 'noopener';
+        if (a.pdf) l.append(el('span', 'pdf', 'PDF')); else { const im = el('img'); im.src = l.href; im.alt = ''; im.loading = 'lazy'; im.onerror = () => im.replaceWith(el('span', 'pdf', 'Descargar')); l.append(im); }   // las fotos HEIC no se ven en todas las computadoras
+        l.append(el('small', '', nombre)); g.append(l);
+      });
+      c.append(g);
+    }
+    renglon(c, 'Se manda a', (p.entrega.para === 'cliente' ? 'la casa del cliente' : 'el consultorio') + `, recibe ${p.entrega.recibe}, ${telefonoBonito('+52' + p.entrega.telefono)}. ${enLinea(p.entrega)}`);
+    if (p.paso === 'devuelta') renglon(c, 'Le pediste corregir', p.nota);
+    // Con la versión de lo que se está leyendo: si el doctor lo cambió mientras tanto, la base no lo acepta y aquí se vuelve a cargar.
+    const decidir = async (accion, nota) => {
+      try { return await api(base + '/receta', 'POST', { accion, nota, version: p.version }); }
+      catch (e) { if (e.message) await cargarDoctores().catch(() => {}); throw e; }
+    };
+    const PEDIR = { por_revisar: 'Si algo falta o no se entiende, escribe qué debe corregir', falta_pago: 'Ya aceptaste la receta. Si el doctor necesita cambiar algo, escribe qué y regrésasela',
+      diseno_detenido: 'Si es por la receta, escribe qué debe corregir el doctor y regrésasela. Cuando la corrija y la aceptes, se diseña otra vez' };
+    if (p.paso === 'diseno_detenido') {
+      const fallo = p.estado === 'error_ficha';   // no llegó al sistema de diseño
+      renglon(c, 'Por qué se detuvo', fallo ? 'el programa no pudo preparar los datos para el diseño' : p.diseno_nota || 'en el sistema de diseño no se escribió el motivo');
+      c.append(el('p', 'desc', fallo ? 'Toca «Intentar otra vez». Si vuelve a salir aquí, avísale a quien lleva el sistema.' : 'Si no es por la receta, resuélvelo en el sistema de diseño.'));
+      if (fallo) pie.append(botonDe('Intentar otra vez', 'principal', async () => { await decidir('reintentar'); await yaGuardado('El pedido volvió a la fila de diseño.'); }));
+    }
+    if (PEDIR[p.paso]) {
+      const nota = conserva(campo(c, PEDIR[p.paso], el('textarea')), 'nota-' + p.id, '');
+      nota.rows = 2; nota.maxLength = 600;
+      if (p.paso === 'por_revisar') pie.append(botonDe('Aceptar receta', 'principal', async () => {
+        const x = await decidir('aceptar');
+        await yaGuardado(x.pagado ? 'Receta aceptada. El pedido ya pasó a diseño.' : 'Receta aceptada. Pasa a diseño en cuanto el doctor pague.');
+      }));
+      pie.append(botonDe('Regresar al doctor', '', async () => {
+        const texto = nota.value.trim(); if (!texto) { nota.focus(); throw new Error('Escribe qué debe corregir el doctor.'); }
+        await decidir('devolver', texto); nota.value = ''; await yaGuardado();
+        avisarAlDoctor('Avísale que falta corregir la receta', p.whatsapp, `Hola. Revisamos el pedido ${p.folio} y falta corregir algo de la receta: ${texto}\nPuedes corregirlo aquí: https://ortostep.com.mx/doctores/`);
+      }));
+    } else if (p.paso === 'falta_aplicar') {
+      c.append(el('p', 'desc', 'El diseño ya está terminado. El programa que diseña solo toma la talla y la densidad: revisa en el sistema de diseño que las plantillas ya llevan lo demás de la receta. Sin esto no se puede hacer la guía.'));
+      pie.append(conSeguro('El diseño ya lleva la receta', 'Sí, ya lo revisé', async () => { await decidir('aplicada'); await yaGuardado('Listo. Ya se puede fabricar y enviar.'); }));
+      pie.lastChild.className = 'principal';
+    }
+    if (p.paso === 'devuelta' || p.paso === 'falta_pago') pie.append(waDoctor(p.whatsapp, `Hola. Sobre tu pedido ${p.folio}: `));
+    if (pie.childElementCount) c.append(pie);
+    return c;
+  }
+
+  const ESTADO_DOCTOR = { pendiente: 'Por aprobar', aprobado: 'Aprobado', rechazado: 'Rechazado', suspendido: 'Suspendido' };
+  function fichaDoctor(d) {
+    const c = el('article', 'ficha' + (d.estado === 'rechazado' || d.estado === 'suspendido' ? ' apagada' : '')), cab = el('div', 'pie'), pie = el('div', 'pie');
+    cab.append(el('h2', '', d.nombre), el('span', d.estado === 'pendiente' ? 'sin' : 'marca', ESTADO_DOCTOR[d.estado])); c.append(cab);
+    renglon(c, 'Cédula', d.cedula); renglon(c, 'Especialidad', d.especialidad); renglon(c, 'Consultorio', d.consultorio); renglon(c, 'Dirección', enLinea(d.direccion));
+    renglon(c, 'WhatsApp', telefonoBonito('+52' + d.whatsapp)); renglon(c, 'Correo', d.correo); renglon(c, 'Se registró', dia(d.creado));
+    if (d.estado === 'aprobado') renglon(c, 'Pedidos', d.pedidos ? `${cifra(d.pedidos)}, ha pagado ${pesos(d.comprado)}` : 'Ninguno todavía');
+    if (d.nota && d.estado !== 'aprobado') {
+      renglon(c, 'Nota', d.nota);
+      if (d.estado === 'pendiente') c.append(el('p', 'desc', 'Mandó sus datos más de una vez. Antes de aprobarlo, confirma que el WhatsApp de arriba sí es suyo.'));
+    }
+    if (d.estado === 'aprobado' && !d.tiene_clave) c.append(el('p', 'desc', 'Todavía no crea su contraseña. La liga vale 7 días: si se venció, mándale otra.'));
+    // Con la versión de lo que se está leyendo: si el doctor se registró otra vez mientras tanto, la base no lo aprueba y aquí se vuelve a cargar.
+    const decidir = async (accion, nota) => {
+      try { return await api('doctores/' + d.id + '/decidir', 'POST', { accion, nota, version: d.version }); }
+      catch (e) { if (e.message) await cargarDoctores().catch(() => {}); throw e; }
+    };
+    // La liga se ve una sola vez: el mensaje sale aunque no se pueda actualizar la lista.
+    const mandarLiga = async (r, titulo, texto) => { await yaGuardado(); avisarAlDoctor(titulo, r.whatsapp, texto + r.liga + '\nLa liga sirve una sola vez y vence en 7 días.', d.id); };
+    const conLiga = async (a, titulo, texto) => mandarLiga(await decidir(a), titulo, texto);
+    if (d.estado !== 'aprobado') pie.append(externa('Buscar su cédula en la SEP', 'https://cedulaprofesional.sep.gob.mx/'), botonDe(d.estado === 'pendiente' ? 'Aprobar' : 'Aprobar de nuevo', 'principal',
+      () => conLiga('aprobar', 'Aprobado. Mándale su acceso', 'Hola, ya aprobamos tu cuenta de doctor en ORTOSTEP. Crea tu contraseña aquí: ')));
+    if (d.estado === 'pendiente') pie.append(conSeguro('Rechazar', 'Sí, rechazar', async () => { await decidir('rechazar'); await yaGuardado('Rechazado.'); }));
+    if (d.estado === 'aprobado') pie.append(botonDe(d.tiene_clave ? 'Olvidó su contraseña' : 'Hacer otra liga', '', () => conLiga('liga', 'Mándale su liga nueva', 'Hola, aquí puedes crear tu contraseña de ORTOSTEP: ')),
+      conSeguro('Suspender', 'Sí, suspender', async () => { await decidir('suspender'); await yaGuardado('Suspendido: ya no puede entrar. Sus pedidos siguen.'); }));
+    // Si lo escribió mal al registrarse, su acceso y sus avisos le llegarían a otra persona.
+    const f = el('form', 'pie'), tel = conserva(campo(f, 'WhatsApp correcto', el('input')), 'wa-' + d.id, ''), g = el('button', 'principal', 'Guardar');
+    f.hidden = true; tel.inputMode = 'tel'; tel.maxLength = 20; tel.placeholder = '10 números'; g.type = 'submit'; f.append(g);
+    f.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      ocupado(g, async () => {
+        const r = await decidir('whatsapp', tel.value); tel.value = '';
+        const m = $('doctoresAviso'); if (m.dataset.tel === d.whatsapp && (!m.dataset.doctor || m.dataset.doctor === d.id)) m.hidden = true;   // ese mensaje era para el número equivocado
+        if (r.liga) await mandarLiga(r, 'WhatsApp cambiado. Mándale su acceso: la liga anterior ya no sirve', 'Hola, aquí puedes crear tu contraseña de ORTOSTEP: ');
+        else await yaGuardado('WhatsApp cambiado.');
+      });
+    });
+    pie.append(botonDe('Cambiar WhatsApp', '', async () => { f.hidden = !f.hidden; if (!f.hidden) tel.focus(); }));
+    c.append(pie, f);
+    return c;
+  }
+
+  // soloContar: actualiza el número rojo de la pestaña sin volver a pintar lo que alguien está leyendo o escribiendo.
+  async function cargarDoctores(soloContar) {
+    let d;
+    try { d = await api('doctores'); }
+    catch (e) {   // sin conexión no se borra lo que ya se estaba viendo (ni lo que se estaba escribiendo)
+      if (e.message && !soloContar && !$('doctoresTodo').querySelector('.ficha')) $('doctoresTodo').replaceChildren(el('p', 'estado error', e.message));
+      throw e;
+    }
+    const de = (...pasos) => d.pedidos.filter((p) => pasos.includes(p.paso)), pend = d.doctores.filter((x) => x.estado === 'pendiente'), resto = d.doctores.filter((x) => x.estado !== 'pendiente');
+    const n = pend.length + de('por_revisar', 'diseno_detenido', 'falta_aplicar').length, g = $('globoDoctores'); g.textContent = n; g.hidden = !n;
+    if (soloContar) return;
+    const escrito = new Map(Array.from(document.querySelectorAll('[data-guarda]')).filter((x) => x.value !== x.defaultValue && !x.closest('form[hidden]')).map((x) => [x.dataset.guarda, x.value]));   // lo que se estaba escribiendo no se pierde
+    const grupo = (titulo, filas, hacer, vacio) => filas.length || vacio ? [el('h2', 'grupo', titulo + (filas.length ? ` (${filas.length})` : '')), ...(filas.length ? filas.map(hacer) : [el('p', 'estado', vacio)])] : [];
+    $('doctoresTodo').replaceChildren(
+      ...grupo('Doctores por aprobar', pend, fichaDoctor), ...grupo('Recetas por revisar', de('por_revisar'), fichaPedidoDoctor), ...grupo('Diseño detenido', de('diseno_detenido'), fichaPedidoDoctor), ...grupo('Diseño terminado: falta confirmar la receta', de('falta_aplicar'), fichaPedidoDoctor),
+      fichaPrecios(d), ...grupo('Esperando al doctor', de('devuelta', 'falta_pago'), fichaPedidoDoctor), ...grupo('En curso', de('en_curso'), fichaPedidoDoctor),
+      ...grupo('Todos los doctores', resto, fichaDoctor, pend.length ? '' : 'Todavía no se registra ningún doctor.'));
+    document.querySelectorAll('[data-guarda]').forEach((x) => {
+      if (!escrito.has(x.dataset.guarda)) return;
+      x.value = escrito.get(x.dataset.guarda); if (x.dataset.guarda.startsWith('wa-')) x.closest('form').hidden = false;
+    });
+  }
 
   /* ---------- Probar ---------- */
   let prueba = [], vuelta = 0;

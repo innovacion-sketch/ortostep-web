@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node probar.mjs",
+    "test": "node probar.mjs && node probar_doctores.mjs",
     "servidor": "node servidor_local.mjs 54399"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.3.14"
+    "@electric-sql/pglite": "0.3.15"
   }
 }

@@ -1,0 +1,78 @@
+/* Página para doctores. Usa los colores y botones de ../assets/css/styles.css. */
+[hidden]{display:none !important}
+.dr{padding:104px 0 64px;min-height:80vh}
+.dr:focus,.dr h1:focus,.dr h2:focus{outline:none}
+.dr h1{font-size:clamp(1.7rem,5vw,2.4rem);line-height:1.15;margin:0 0 8px;text-wrap:balance}
+.dr h2{font-size:1.4rem;margin:0 0 6px}
+.dr h3{font-size:1.02rem;margin:20px 0 10px}
+.dr h3 small{color:var(--ink-soft);font-weight:600}
+.dr-marca{font-weight:800;font-size:.86rem;color:var(--teal-texto);background:var(--teal-pale);padding:5px 12px;border-radius:999px}
+.dr-sub{color:var(--ink-soft);margin:0 0 16px}
+.dr-chico{color:var(--ink-soft);font-size:.92rem;margin:14px 0 0}
+.dr-liga{border:0;background:none;padding:10px 0;font:inherit;font-weight:700;color:var(--teal-texto);text-decoration:underline;cursor:pointer}
+.dr-chico .dr-liga{padding:0}
+.dr-chico a{color:var(--teal-texto);font-weight:700}
+.dr-botones{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}
+.dr-centro{text-align:center}
+.dr-centro .dr-botones{justify-content:center}
+
+.dr-hero{max-width:680px;padding:20px 0 8px}
+.dr-hero p{font-size:1.1rem;color:var(--ink-soft);margin:0}
+.dr-pasos{list-style:none;counter-reset:p;display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin:36px 0;padding:24px 0;border-block:1px solid var(--line)}
+.dr-pasos li{counter-increment:p;display:flex;flex-direction:column;gap:4px}
+.dr-pasos strong::before{content:counter(p) ". ";color:var(--teal-texto)}
+.dr-pasos span{color:var(--ink-soft);font-size:.95rem}
+
+.dr-caja{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px;margin:0 0 20px;max-width:820px;min-width:0}
+.dr-chica{max-width:480px;margin-inline:auto}
+#registro{scroll-margin-top:92px}
+fieldset.dr-caja legend{float:left;width:100%;font-size:1.2rem;font-weight:800;padding:0;margin:0 0 14px}
+fieldset.dr-caja legend + *{clear:both}
+.dr-campos{display:grid;gap:16px;grid-template-columns:1fr;margin-bottom:18px}
+@media(min-width:620px){ .dr-campos{grid-template-columns:1fr 1fr} .dr-campos .full{grid-column:1/-1} }
+.dr-chica .field{margin-bottom:16px}
+.dr .check-card{margin:4px 0 18px}
+.dr .check-card a{color:var(--teal-texto)}
+.dr .field [aria-invalid="true"]{border-color:var(--err-line)}
+.dr .hint{color:var(--ink-soft);font-size:.88rem;margin:6px 0 12px}
+.dr .opt-cards{margin:0}
+.dr-aviso{background:var(--teal-pale);border-radius:12px;padding:12px 16px;margin:0 0 16px;font-weight:600;white-space:pre-line;overflow-wrap:anywhere}
+.dr-aviso.mal{background:var(--err-bg);color:var(--err-ink)}
+.dr-aviso.ojo{background:var(--warn-bg);color:var(--warn-ink)}
+.dr-total{font-size:1.15rem;font-weight:800;margin:0 0 14px}
+
+.dr-encabezado{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;justify-content:space-between;margin-bottom:8px}
+.dr-precios{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0 0 24px;color:var(--ink-soft)}
+.dr-precios b{color:var(--ink);font-variant-numeric:tabular-nums}
+.dr-lista{display:grid;gap:12px}
+.dr-pedido{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;display:grid;gap:4px 20px;grid-template-columns:1fr}
+@media(min-width:720px){ .dr-pedido{grid-template-columns:1fr auto} .dr-pedido>*{grid-column:1} .dr-pedido .dr-acciones{grid-column:2;grid-row:1/span 4;align-self:center;justify-content:flex-end;margin:0} }
+.dr-pedido h2{font-size:1.1rem;margin:0;overflow-wrap:anywhere}
+.dr-pedido p{margin:0;color:var(--ink-soft);font-size:.94rem;overflow-wrap:anywhere}
+.dr-pedido .etapa{color:var(--ink);font-weight:700}
+.dr-pedido .etapa.pendiente{color:var(--warn-ink)}
+.dr-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.dr-vacio{padding:36px 20px;text-align:center;color:var(--ink-soft);border:1.5px dashed var(--line);border-radius:16px}
+
+.dr-pies{display:grid;gap:16px;margin-bottom:18px}
+@media(min-width:620px){ .dr-pies:not(.uno){grid-template-columns:1fr 1fr} }
+.dr-pie{border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:12px;align-content:start}
+.dr-pie h3{margin:0}
+.dr-pies.uno .dr-pie{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.dr-pies.uno .dr-pie h3{grid-column:1/-1}
+.dr-casilla{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:700;font-size:.93rem;cursor:pointer}
+.dr-casilla input{width:22px;height:22px;accent-color:var(--teal);flex-shrink:0}
+.dr-subir h3{margin:0 0 6px}
+.dr-archivos{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.dr-archivos:not(:empty){margin-bottom:12px}
+.dr-archivos li{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;font-weight:600;font-size:.93rem}
+.dr-archivos img{width:44px;height:44px;object-fit:cover;border-radius:8px}
+.dr-archivos span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dr-archivos button{border:0;background:none;color:var(--ink-soft);font:inherit;font-weight:700;min-height:44px;padding:0 6px;cursor:pointer;text-decoration:underline}
+@media(max-width:420px){ .dr-caja{padding:20px 16px} .dr-marca{display:none} }
+.dr-marca + .header-cta{margin-left:auto}
+footer .wrap.footer-bottom{padding-left:20px;padding-right:20px}
+/* Los pasos se numeran solos: al corregir un pedido no se muestra el de la plantilla. */
+#fPedido{counter-reset:paso}
+legend.paso{counter-increment:paso}
+legend.paso::before{content:counter(paso) ". "}

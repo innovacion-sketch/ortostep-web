@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src https://plqrtljatdmisluwurmc.supabase.co; base-uri 'none'; form-action 'none'" />
+<meta name="referrer" content="no-referrer" />
+<meta name="color-scheme" content="light dark" />
+<meta name="theme-color" content="#2B2D42" />
+<title>ORTOSTEP para doctores · Plantillas a la medida para tus clientes</title>
+<meta name="description" content="Sube la receta de tu cliente, paga a precio de doctor y recibe sus plantillas personalizadas impresas en 3D en tu consultorio o en su casa." />
+<link rel="canonical" href="https://ortostep.com.mx/doctores/" />
+<link rel="icon" type="image/png" href="../assets/img/favicon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="../assets/css/styles.css?v=20261225" />
+<link rel="stylesheet" href="doctores.css?v=20261223" />
+</head>
+<body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header class="site-header">
+  <div class="wrap header-in">
+    <a class="brand" href="../" aria-label="ORTOSTEP, ir al inicio">
+      <img class="logo-light" src="../assets/img/logo.png" alt="ORTOSTEP" width="138" height="42" />
+      <img class="logo-dark" src="../assets/img/logo-oscuro.png" alt="ORTOSTEP" width="138" height="42" />
+    </a>
+    <span class="dr-marca">Doctores</span>
+    <div class="header-cta">
+      <button type="button" class="btn btn-outline btn-sm" id="irEntrar">Entrar</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="salir" data-seguro="¿Borrar y salir?" hidden>Salir</button>
+    </div>
+  </div>
+</header>
+
+<main id="contenido" class="dr" tabindex="-1">
+  <noscript><p class="dr-aviso mal">Para usar esta página, activa JavaScript en tu navegador.</p></noscript>
+
+  <!-- PORTADA Y REGISTRO -->
+  <section id="v-portada" class="wrap" hidden>
+    <div class="dr-hero">
+      <h1 tabindex="-1">Plantillas a la medida para tus clientes</h1>
+      <p>Tú mandas la receta, nosotros las diseñamos y las imprimimos en 3D. Las pagas a precio de doctor y tú decides en cuánto las vendes.</p>
+      <div class="dr-botones">
+        <a class="btn btn-teal" href="#registro">Quiero registrarme</a>
+        <button type="button" class="btn btn-outline" data-ir="entrar">Ya tengo cuenta</button>
+      </div>
+    </div>
+    <ol class="dr-pasos">
+      <li><strong>Regístrate</strong><span>Con tu cédula profesional. Revisamos tus datos y te mandamos tu acceso por WhatsApp.</span></li>
+      <li><strong>Sube la receta</strong><span>Una foto, un PDF o llénala aquí mismo, con los datos y la talla de tu cliente.</span></li>
+      <li><strong>Paga en línea</strong><span>A precio de doctor. Con tu pago y la receta revisada, empezamos.</span></li>
+      <li><strong>Recíbelas</strong><span>En tu consultorio o en la casa de tu cliente, como tú elijas en cada pedido.</span></li>
+    </ol>
+
+    <form id="registro" class="dr-caja" novalidate>
+      <h2>Regístrate</h2>
+      <p class="dr-sub">Tus precios los ves cuando aprobemos tu cuenta.</p>
+      <div class="dr-campos">
+        <div class="field full"><label for="r-nombre">Nombre completo</label><input id="r-nombre" autocomplete="name" maxlength="120" required /></div>
+        <div class="field"><label for="r-cedula">Cédula profesional</label><input id="r-cedula" inputmode="numeric" autocomplete="off" maxlength="10" required /><p class="hint">Solo números. La revisamos en el registro oficial.</p></div>
+        <div class="field"><label for="r-especialidad">Especialidad <small>(opcional)</small></label><input id="r-especialidad" maxlength="80" autocomplete="off" /></div>
+        <div class="field"><label for="r-whatsapp">WhatsApp</label><input id="r-whatsapp" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="20" required /><p class="hint">10 números. Ahí te mandamos tu acceso.</p></div>
+        <div class="field"><label for="r-correo">Correo</label><input id="r-correo" type="email" autocomplete="email" maxlength="120" required /></div>
+        <div class="field full"><label for="r-consultorio">Nombre de tu consultorio o clínica <small>(opcional)</small></label><input id="r-consultorio" maxlength="120" autocomplete="organization" /></div>
+      </div>
+      <h3>Dirección de tu consultorio</h3>
+      <div class="dr-campos" data-direccion="r"></div>
+      <label class="check-card"><input type="checkbox" id="r-acepto" /><span>Leí y acepto el <a href="../aviso-privacidad.html#doctores" target="_blank" rel="noopener">aviso de privacidad</a> y los <a href="../terminos.html#doctores" target="_blank" rel="noopener">términos para doctores</a>.</span></label>
+      <p class="dr-aviso mal" role="alert" hidden></p>
+      <button type="submit" class="btn btn-teal btn-block">Enviar mi registro</button>
+    </form>
+    <div id="registroListo" class="dr-caja dr-centro" hidden>
+      <h2 tabindex="-1">Recibimos tu registro</h2>
+      <p>Revisamos tu cédula y te mandamos tu acceso por WhatsApp. Si ya tenías una cuenta con ese correo, entra con tu contraseña de siempre.</p>
+    </div>
+  </section>
+
+  <!-- ENTRAR -->
+  <section id="v-entrar" class="wrap" hidden>
+    <form id="fEntrar" class="dr-caja dr-chica" novalidate>
+      <h1 tabindex="-1">Entrar</h1>
+      <p class="dr-aviso" id="entrarNota" hidden></p>
+      <div class="field"><label for="e-correo">Correo</label><input id="e-correo" type="email" autocomplete="username" maxlength="120" required /></div>
+      <div class="field"><label for="e-clave">Contraseña</label><input id="e-clave" type="password" autocomplete="current-password" maxlength="72" required /></div>
+      <label class="check-card"><input type="checkbox" id="e-recordar" /><span>Mantener mi sesión en este dispositivo<small>Márcala solo si nadie más lo usa.</small></span></label>
+      <p class="dr-aviso mal" role="alert" hidden></p>
+      <button type="submit" class="btn btn-teal btn-block">Entrar</button>
+      <p class="dr-chico">¿Olvidaste tu contraseña? <a data-wa="Hola, soy doctor y olvidé mi contraseña de ORTOSTEP. ¿Me mandan una liga nueva?" target="_blank" rel="noopener">Pídenos una liga nueva por WhatsApp</a>.</p>
+      <p class="dr-chico">¿No tienes cuenta? <button type="button" class="dr-liga" data-ir="portada">Regístrate</button></p>
+    </form>
+  </section>
+
+  <!-- CREAR CONTRASEÑA -->
+  <section id="v-activar" class="wrap" hidden>
+    <form id="fActivar" class="dr-caja dr-chica" novalidate>
+      <h1 tabindex="-1">Crea tu contraseña</h1>
+      <p class="dr-sub">Con ella y tu correo vas a entrar a tu cuenta.</p>
+      <div class="field"><label for="a-clave">Contraseña nueva</label><input id="a-clave" type="password" autocomplete="new-password" maxlength="72" required /><p class="hint">Al menos 10 letras o números.</p></div>
+      <div class="field"><label for="a-clave2">Escríbela otra vez</label><input id="a-clave2" type="password" autocomplete="new-password" maxlength="72" required /></div>
+      <p class="dr-aviso mal" role="alert" hidden></p>
+      <button type="submit" class="btn btn-teal btn-block">Guardar y entrar</button>
+      <p class="dr-chico">¿Ya creaste tu contraseña? <button type="button" class="dr-liga" id="yaTengo">Entra a tu cuenta</button></p>
+    </form>
+  </section>
+
+  <!-- MI CUENTA -->
+  <section id="v-cuenta" class="wrap" hidden>
+    <div class="dr-encabezado">
+      <div><h1 tabindex="-1">Tus pedidos</h1><p class="dr-sub" id="saludo"></p></div>
+      <button type="button" class="btn btn-teal" id="nuevo">Nuevo pedido</button>
+    </div>
+    <p class="dr-aviso" id="sinPrecio" hidden>Todavía no hay precios para doctores. Te avisamos por WhatsApp cuando puedas hacer pedidos.</p>
+    <p class="dr-aviso mal" id="cuentaError" role="alert" hidden></p>
+    <div id="precios" class="dr-precios"></div>
+    <div id="pedidos" class="dr-lista" aria-live="polite"></div>
+  </section>
+
+  <!-- PEDIDO -->
+  <section id="v-pedido" class="wrap" hidden>
+    <button type="button" class="dr-liga" id="volver" data-seguro="Se borra lo que llevas. Toca otra vez para salir">← Volver a tus pedidos</button>
+    <form id="fPedido" novalidate>
+      <h1 tabindex="-1" id="pedidoTitulo">Nuevo pedido</h1>
+      <p class="dr-aviso ojo" id="pedidoNota" hidden></p>
+
+      <fieldset class="dr-caja" id="cajaProducto"><legend class="paso">Plantilla</legend>
+        <div class="opt-cards dos" id="productos"></div>
+      </fieldset>
+
+      <fieldset class="dr-caja"><legend class="paso">Tu cliente</legend>
+        <div class="dr-campos">
+          <div class="field full"><label for="p-nombre">Nombre completo</label><input id="p-nombre" maxlength="120" autocomplete="off" required /></div>
+          <div class="field"><label for="p-edad">Edad</label><input id="p-edad" inputmode="numeric" maxlength="3" autocomplete="off" required /></div>
+          <div class="field"><label for="p-sexo">Sexo <small>(opcional)</small></label><select id="p-sexo"><option value="">Selecciona</option><option>Mujer</option><option>Hombre</option></select></div>
+          <div class="field"><label for="p-peso">Peso <small>(kg)</small></label><input id="p-peso" inputmode="decimal" maxlength="6" autocomplete="off" required /></div>
+          <div class="field"><label for="p-estatura">Estatura <small>(cm, opcional)</small></label><input id="p-estatura" inputmode="numeric" maxlength="3" autocomplete="off" /></div>
+          <div class="field"><label for="p-talla">Talla de calzado <small>(MX)</small></label><select id="p-talla" required></select></div>
+          <div class="field"><label for="p-uso">¿Para qué las va a usar?</label><select id="p-uso"><option>Todos los días</option><option>Trabajo, muchas horas de pie</option><option>Correr</option><option>Otro deporte</option></select></div>
+          <div class="field full"><label for="p-calzado">¿En qué zapatos? <small>(opcional)</small></label><input id="p-calzado" maxlength="80" autocomplete="off" placeholder="Tenis, zapato de vestir, bota…" /></div>
+        </div>
+      </fieldset>
+
+      <fieldset class="dr-caja"><legend class="paso">La receta</legend>
+        <p class="dr-sub">Sube la receta, llénala aquí o haz las dos cosas.</p>
+        <div class="dr-campos">
+          <div class="dr-subir full"><h3>Receta <small>(foto o PDF)</small></h3><ul class="dr-archivos" data-archivos="receta"></ul>
+            <label class="upload-btn"><input type="file" data-subir="receta" accept="image/*,application/pdf" multiple /><span>Agregar receta</span></label></div>
+        </div>
+        <label class="check-card"><input type="checkbox" id="p-igual" checked /><span>Lo mismo en los dos pies</span></label>
+        <div class="dr-pies" id="pies"></div>
+        <div class="dr-campos">
+          <div class="field"><label for="p-densidad">Densidad</label><select id="p-densidad"><option value="">Que la elija el equipo de diseño</option><option value="suave">Suave</option><option value="intermedia">Intermedia</option><option value="firme">Firme</option></select></div>
+          <div class="field full"><label for="p-indicaciones">Indicaciones</label><textarea id="p-indicaciones" maxlength="2000" rows="4" placeholder="Todo lo que debamos tomar en cuenta para el diseño"></textarea></div>
+          <div class="dr-subir full"><h3>Fotos de sus pies <small>(opcional)</small></h3><p class="hint">Ayudan al diseño: la planta de cada pie y el pie de lado.</p><ul class="dr-archivos" data-archivos="pie"></ul>
+            <label class="upload-btn"><input type="file" data-subir="pie" accept="image/*" multiple /><span>Agregar fotos</span></label></div>
+        </div>
+      </fieldset>
+
+      <fieldset class="dr-caja"><legend class="paso">¿A dónde las mandamos?</legend>
+        <div class="radio-row">
+          <label class="radio-pill"><input type="radio" name="envio" value="consultorio" checked /><span>A mi consultorio</span></label>
+          <label class="radio-pill"><input type="radio" name="envio" value="cliente" /><span>A la casa de mi cliente</span></label>
+        </div>
+        <p class="hint" id="envioNota"></p>
+        <div class="dr-campos">
+          <div class="field"><label for="p-recibe">¿Quién recibe?</label><input id="p-recibe" maxlength="120" autocomplete="off" required /></div>
+          <div class="field"><label for="p-telefono">Teléfono de quien recibe</label><input id="p-telefono" type="tel" inputmode="tel" maxlength="20" autocomplete="off" required /></div>
+        </div>
+        <div class="dr-campos" data-direccion="p"></div>
+      </fieldset>
+
+      <div class="dr-caja">
+        <label class="check-card"><input type="checkbox" id="p-permiso" /><span>Mi cliente me dio permiso de compartir sus datos y su receta con ORTOSTEP para hacer sus plantillas.</span></label>
+        <p class="dr-total" id="total"></p>
+        <p class="dr-aviso mal" role="alert" hidden></p>
+        <p class="dr-aviso" id="avance" role="status" hidden></p>
+        <button type="submit" class="btn btn-teal btn-block" id="enviar">Enviar pedido</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- PEDIDO ENVIADO -->
+  <section id="v-listo" class="wrap" hidden>
+    <div class="dr-caja dr-chica dr-centro">
+      <h1 tabindex="-1" id="listoTitulo"></h1>
+      <p id="listoTexto"></p>
+      <div class="dr-botones" id="listoBotones"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap footer-bottom">
+    <span>© 2026 ORTOSTEP · Hechas en México</span>
+    <span><a href="../aviso-privacidad.html#doctores">Aviso de privacidad</a> · <a href="../terminos.html#doctores">Términos</a> · <a data-wa="Hola, tengo una duda sobre la página para doctores." target="_blank" rel="noopener">WhatsApp</a></span>
+  </div>
+</footer>
+<script src="../assets/js/config.js"></script>
+<script src="doctores.js?v=20261223"></script>
+</body>
+</html>

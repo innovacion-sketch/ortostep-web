@@ -5,16 +5,17 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
 const RAIZ = fileURLToPath(new URL('../', import.meta.url));
-const db = new PGlite();
+const db = new PGlite({ extensions: { pgcrypto } });
 await db.exec(`
   create role anon; create role authenticated; create role service_role bypassrls;
   create schema storage;
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (id uuid default gen_random_uuid(), bucket_id text, name text);
   alter table storage.objects enable row level security;`);
-for (const f of ['schema.sql', 'schema_v3_integracion.sql', 'schema_v4_whatsapp.sql', 'schema_v5_diseno_automatico.sql', 'schema_v6_pagos.sql', 'schema_v7_cortesia.sql', 'schema_v8_textos.sql', 'schema_v9_tablero.sql', 'schema_v10_2x1_apertura.sql', 'schema_v11_logistica_avisos.sql', 'schema_v12_amazon.sql']) await db.exec(fs.readFileSync(RAIZ + f, 'utf8'));
+for (const f of ['schema.sql', 'schema_v3_integracion.sql', 'schema_v4_whatsapp.sql', 'schema_v5_diseno_automatico.sql', 'schema_v6_pagos.sql', 'schema_v7_cortesia.sql', 'schema_v8_textos.sql', 'schema_v9_tablero.sql', 'schema_v10_2x1_apertura.sql', 'schema_v11_logistica_avisos.sql', 'schema_v12_amazon.sql', 'schema_v13_doctores.sql']) await db.exec(fs.readFileSync(RAIZ + f, 'utf8'));
 
 const id = (s) => { if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw Object.assign(new Error('nombre no válido: ' + s), { http: 400 }); return '"' + s + '"'; };
 const OPS = { eq: '=', neq: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' };
@@ -59,17 +60,37 @@ async function atender(tx, metodo, ruta, params, cuerpo, devolver) {
   return filas;
 }
 
+const archivos = new Map();
 const puerto = Number(process.argv[2] || 54399);
 http.createServer(async (req, res) => {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
   if (req.method === 'OPTIONS') { res.writeHead(204, cors).end(); return; }
-  let cuerpo = ''; for await (const c of req) cuerpo += c;
+  const partes = []; for await (const c of req) partes.push(c);
+  const bytes = Buffer.concat(partes), cuerpo = req.url.startsWith('/storage/') ? '' : bytes.toString('utf8');
   const responder = (n, j) => { res.writeHead(n, { ...cors, 'Content-Type': 'application/json' }); res.end(j === null ? '' : JSON.stringify(j)); };
   try {
     const u = new URL(req.url, 'http://x'), clave = req.headers.apikey || '';
     if (u.pathname === '/sql' && clave.startsWith('sb_secret_')) return responder(200, (await db.query(JSON.parse(cuerpo).sql)).rows);   // solo para las pruebas
     const rol = clave.startsWith('sb_secret_') ? 'service_role' : clave.startsWith('sb_publishable_') ? 'anon' : null;
     if (!rol) return responder(401, { message: 'Invalid API key' });
+    // El almacén: subir (la página) y bajar (solo el servidor). Los archivos viven en la memoria.
+    const alm = u.pathname.match(/^\/storage\/v1\/object\/(?:authenticated\/)?([^/]+)\/(.+)$/);
+    if (alm) {
+      const [, cubo, nombre] = alm.map(decodeURIComponent), tipo = (req.headers['content-type'] || '').split(';')[0];
+      if (req.method === 'GET') {
+        const a = rol === 'service_role' && archivos.get(cubo + '/' + nombre);
+        if (!a) return responder(400, { statusCode: '404', error: 'not_found', message: 'Object not found' });
+        res.writeHead(200, { ...cors, 'Content-Type': a.tipo }); res.end(a.bytes); return;
+      }
+      const b = (await db.query('select * from storage.buckets where id = $1', [cubo])).rows[0];
+      if (!b) return responder(400, { statusCode: '404', message: 'Bucket not found' });
+      if (bytes.length > b.file_size_limit) return responder(400, { statusCode: '413', message: 'The object exceeded the maximum allowed size' });
+      if (!b.allowed_mime_types.some((m) => m === tipo || (m.endsWith('/*') && tipo.startsWith(m.slice(0, -1))))) return responder(400, { statusCode: '415', message: `mime type ${tipo} is not supported` });
+      if (archivos.has(cubo + '/' + nombre)) return responder(400, { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' });
+      archivos.set(cubo + '/' + nombre, { tipo, bytes });
+      await db.query('insert into storage.objects (bucket_id, name) values ($1, $2)', [cubo, nombre]);
+      return responder(200, { Key: cubo + '/' + nombre });
+    }
     const devolver = /return=representation/.test(req.headers.prefer || '');
     const r = await db.transaction(async (tx) => {
       await tx.exec('set local role ' + rol);

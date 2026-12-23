@@ -11,6 +11,7 @@ import re
 import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
+from uuid import UUID
 
 import anthropic
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -40,6 +41,9 @@ PERIODOS = {"1", "7", "30", "90"}   # días que se pueden ver en el Resumen
 FALTA_V9 = "Falta ejecutar schema_v9_tablero.sql en Supabase."
 FALTA_V11 = "Falta ejecutar schema_v11_logistica_avisos.sql en Supabase."
 FALTA_V12 = "Falta ejecutar schema_v12_amazon.sql en Supabase."
+FALTA_V13 = "Falta ejecutar schema_v13_doctores.sql en Supabase."
+# Cómo se entrega cada archivo de una receta, según su extensión (nunca según lo que diga quien lo subió).
+TIPOS_RECETA = {"pdf": "application/pdf", "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 ID_MAXIMO = 9223372036854775807   # el mayor número que cabe en un id (bigint) de la base
 # Página de logística: intentos de contraseña fallidos permitidos en 15 minutos, por dirección y en total.
 # El total es alto: si fuera bajo, cualquiera con unas cuantas direcciones dejaría sin entrar al equipo (con una
@@ -168,6 +172,13 @@ class Envio(Paso):
     guia: str = Field(default="", max_length=200)
     rastreo_url: str | None = Field(default=None, max_length=1000)
     corregir: bool = False   # «Corregir guía» de un pedido en camino (sin esto, «Marcar enviado» no cambia una guía)
+
+
+class Decision(BaseModel):
+    """Lo que decide el dueño sobre un doctor o una receta (schema_v13). La base revisa que la acción exista y se pueda."""
+    accion: str = Field(max_length=20)
+    nota: str | None = Field(default=None, max_length=600)
+    version: str | None = Field(default=None, max_length=64)   # la del pedido o del doctor que se leyó en el panel
 
 
 class CodigoAmazon(BaseModel):
@@ -435,6 +446,8 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
     async def error_base(request: Request, e: ErrorBase):
         log.error("%s en %s", e, request.url.path.split("/chats/")[0])
         m = e.mensaje
+        if "ajustes_doctor_precio_valido" in m:   # schema_v13_doctores.sql
+            return JSONResponse({"detail": "El precio de doctor va solo con números, sin $ ni comas (de 100 en adelante). Vacío: nadie puede pedir esa plantilla."}, 400)
         if "ajustes_precio_valido" in m:
             return JSONResponse({"detail": "El precio va solo con números, sin $ ni comas. Por ejemplo: 1798"}, 400)
         if "ajustes_horas_validas" in m:
@@ -547,7 +560,7 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
     @app.put("/panel/api/ajustes/{clave}", dependencies=[Depends(exigir_sesion)])
     async def guardar_ajuste(clave: str, v: Valor):
         valor = v.valor.strip()
-        if clave.startswith("precio_"):
+        if clave.startswith(("precio_", "doctor_precio_")):
             valor = re.sub(r"[$,\s]", "", valor)
         if clave == "avisos_whatsapp":   # «Sí», «SI» o «No» también valen
             valor = {"sí": "si", "si": "si", "no": "no"}.get(valor.lower(), valor)
@@ -560,6 +573,52 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
             raise HTTPException(404, "Ese dato no existe.")
         saber.olvidar()
         return filas[0]
+
+    # ---------- Panel: doctores (schema_v13_doctores.sql) ----------
+    @contextmanager
+    def tablas_v13():
+        try:
+            yield
+        except ErrorBase as e:
+            if e.estado == 404:
+                raise HTTPException(503, FALTA_V13) from None
+            if e.codigo == "P0001" and e.mensaje:   # mensajes escritos para la persona
+                raise HTTPException(400, e.mensaje[:400]) from None
+            raise
+
+    @app.get("/panel/api/doctores", dependencies=[Depends(exigir_sesion)])
+    async def ver_doctores():
+        with tablas_v13():
+            return await base.rpc("doctores_panel", reintentar=True)
+
+    @app.post("/panel/api/doctores/{id}/decidir", dependencies=[Depends(exigir_sesion)])
+    async def decidir_doctor(id: UUID, d: Decision):
+        with tablas_v13():
+            return await base.rpc("doctor_decidir", p_id=str(id), p_accion=d.accion, p_nota=d.nota, p_version=d.version)
+
+    @app.post("/panel/api/doctores/pedidos/{id}/receta", dependencies=[Depends(exigir_sesion)])
+    async def decidir_receta(id: UUID, d: Decision):
+        with tablas_v13():
+            return await base.rpc("doctor_receta", p_pedido=str(id), p_accion=d.accion, p_nota=d.nota, p_version=d.version)
+
+    @app.get("/panel/api/doctores/pedidos/{id}/archivo/{clave}", dependencies=[Depends(exigir_sesion)])
+    async def archivo_receta(id: UUID, clave: str):
+        if not re.fullmatch(r"(receta|pie)-[a-z0-9]{1,16}", clave):
+            raise HTTPException(404, "No existe ese archivo.")
+        with tablas_v13():
+            ruta = await base.rpc("doctor_archivo", reintentar=True, p_pedido=str(id), p_clave=clave)
+        # La base ya revisó la ruta al guardar el pedido; aquí se revisa otra vez antes de usar la clave del servidor.
+        if not isinstance(ruta, str) or not re.fullmatch(rf"doctores/{id}/[a-z0-9-]{{1,40}}\.[a-z]{{3,4}}", ruta):
+            raise HTTPException(404, "No existe ese archivo.")
+        try:
+            datos = await base.bajar(ruta)
+        except ErrorBase as e:
+            log.warning("no se pudo bajar una receta: %s", e.estado)
+            raise HTTPException(404 if e.estado == 404 else 502, "No se pudo abrir el archivo. Intenta de nuevo.") from None
+        ext = ruta.rsplit(".", 1)[1]
+        tipo = TIPOS_RECETA.get(ext)
+        return Response(datos, media_type=tipo or "application/octet-stream",
+                        headers={"Content-Disposition": f'{"inline" if tipo else "attachment"}; filename="{clave}.{ext}"'})
 
     @app.get("/panel/api/respuestas", dependencies=[Depends(exigir_sesion)])
     async def ver_respuestas():

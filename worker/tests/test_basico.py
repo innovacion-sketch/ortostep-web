@@ -4,12 +4,13 @@ Ejecutar:  .venv\\Scripts\\python -m pytest -q   (o)   .venv\\Scripts\\python te
 import json
 import math
 import os
+import re
 import sys
 
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from ortostep_worker import ficha, marcha, reporte  # noqa: E402
+from ortostep_worker import exportacion, ficha, marcha, reporte  # noqa: E402
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 
@@ -464,6 +465,39 @@ def test_2x1_bandera_primera_y_sin_pago_al_final():
         assert codigos[0] == codigo and "sin_pago" not in codigos, codigos
 
 
+def test_pedido_de_doctor_lleva_su_receta():
+    """Pedido de la página para doctores (schema_v13): sin escaneo; la receta completa va primero y nada lo detiene."""
+    texto = "Pie derecho: arco medio, cuña interna corrida de 4 mm. Pie izquierdo: sin ajustes. Densidad: firme. Indicaciones: " + "revisar la descarga del primer dedo " * 30 + "FIN."
+    p = {"id": "d1", "folio": "OS-DOC", "producto": "clasica", "canal": "doctor", "pagado": True, "archivos": {"receta-a1": "doctores/d1/receta-a1.pdf"},
+         "datos": {"nombre": "CLIENTE DE PRUEBA", "edad": 45, "peso_kg": 70, "medidas": {"talla_mx": "25.5"}, "dolor": "sin dolor", "salud": [], "receta": {"texto": texto}}}
+    f = ficha.construir_ficha(p, {})
+    b = f["banderas"]
+    assert not f["requiere_revision"] and all(x["codigo"].startswith("receta_doctor") for x in b), b
+    assert len(b) >= 3 and all(len(x["mensaje"]) <= 500 for x in b) and b[0]["mensaje"].startswith("RECETA DEL DOCTOR (1 de "), b
+    unido = " ".join(re.sub(r"^RECETA DEL DOCTOR \(\d+ de \d+\): (aplícala a mano, el diseño automático no la lleva\. )?", "", x["mensaje"]) for x in b)
+    assert " ".join(texto.split()) in unido, unido          # no se pierde ni una palabra
+    for largo in range(1, 60):                               # con palabras de cualquier tamaño, ninguna pasa de 500 letras
+        for x in ficha.banderas_de_receta({"receta": {"texto": ("a" * largo + " ") * (2400 // (largo + 1))}}) + ficha.banderas_de_receta({"receta": {"texto": "b" * (largo * 40)}}):
+            assert len(x["mensaje"]) <= 500, (largo, len(x["mensaje"]))
+    e = exportacion.para_diseno(p, f)
+    assert e["cliente"]["nombre"] == "CLIENTE DE PRUEBA" and e["producto"]["talla_cm"] == 25.5 and e["producto"]["horma_para_diseno"] == "CLASICA" and e["banderas"] == b
+    assert "RECETA DEL DOCTOR" in reporte.generar(f)
+    # La densidad que pide la receta es con la que empieza el diseño, aunque el peso o el producto digan otra cosa.
+    def densidad(elegida, producto="clasica", peso=70, canal="doctor"):
+        q = {**p, "producto": producto, "canal": canal, "datos": {**p["datos"], "peso_kg": peso, "receta": {"texto": texto, "densidad": elegida} if elegida != "sin receta" else None}}
+        return exportacion.para_diseno(q, ficha.construir_ficha(q, {}))["sugerencias_ortostep"]["densidad_sugerida"]
+    for elegida, valor in (("suave", "SUAVE"), ("intermedia", "INTERMEDIA"), ("firme", "RIGIDA")):
+        for producto, peso in (("clasica", 120), ("clasica", 60), ("deportiva", 120)):
+            assert densidad(elegida, producto, peso) == {"valor": valor, "motivo": "receta del doctor"}, (elegida, producto, peso)
+    for elegida in (None, "", "otra", ["suave"], "sin receta"):                     # sin elegir, la regla de siempre
+        assert (densidad(elegida, peso=120)["valor"], densidad(elegida)["valor"], densidad(elegida, "deportiva")["valor"]) == ("RIGIDA", "INTERMEDIA", "DEPORTIVA"), elegida
+    assert densidad("suave", peso=120, canal="pagina")["valor"] == "RIGIDA"          # un pedido normal no cambia
+    # Sin talla sí se detiene, y un pedido normal que diga «receta» en sus datos no cambia nada.
+    assert ficha.construir_ficha({**p, "datos": {**p["datos"], "medidas": {}}}, {})["requiere_revision"]
+    for canal in ("pagina", "amazon", None):
+        assert not any(x["codigo"].startswith("receta_doctor") for x in ficha.construir_ficha({**p, "canal": canal}, {})["banderas"])
+
+
 def test_select_con_respaldo_si_falta_la_v10():
     """Si el worker se despliega antes que la v10, PostgREST da 400 por la columna nueva: sigue con el select de antes."""
     import contextlib, io
@@ -482,7 +516,7 @@ def test_select_con_respaldo_si_falta_la_v10():
 
     falta = resp(400, {"code": "42703", "details": None, "hint": None, "message": "column pedidos.producto2 does not exist"})
     fila = {"id": "x", "folio": "OS-X"}
-    nuevo = supabase_api.COLUMNAS_PEDIDO + ",producto2,promo,pedido_principal"
+    nuevo = supabase_api.COLUMNAS_PEDIDO + ",producto2,promo,pedido_principal,canal"
     viejo = supabase_api.COLUMNAS_PEDIDO
     sb = supabase_api.Supabase("https://x.supabase.co", "sb_secret_prueba")
     sb.s = Sesion(falta, resp(200, [fila]))

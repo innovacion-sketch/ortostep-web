@@ -11,6 +11,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -34,7 +35,8 @@ from ortostep_whatsapp.config import Config  # noqa: E402
 from ortostep_whatsapp.conocimiento import describir_pedidos  # noqa: E402
 from ortostep_whatsapp.twilio_canal import ErrorDeEnvio  # noqa: E402
 
-P_BASE, P_IA, P_APP = 54398, 54397, 8123
+# Con PUERTOS=54498,54497,8223 corre al mismo tiempo que otra copia abierta con --servir.
+P_BASE, P_IA, P_APP = (int(x) for x in os.environ.get("PUERTOS", "54398,54397,8123").split(","))
 NUMERO, TOKEN, PUBLICA, CLAVE = "+525500001111", "token-de-prueba", "https://wa.ejemplo.mx", "panel-de-prueba"
 CLAVE_LOG = "logistica-de-prueba"
 SID_ENVIADO, SID_ENTREGADO = "HX" + "0123456789abcdef" * 2, "HX" + "fedcba9876543210" * 2
@@ -202,6 +204,50 @@ async def principal(solo_servir: bool):
             await sql(f"update pedidos set estado = '{estado2}' where pedido_principal = '{pid}'")
         return r["folio"]
 
+    web = httpx.AsyncClient(base_url=f"http://127.0.0.1:{P_BASE}", headers={"apikey": "sb_publishable_prueba"}, timeout=20)
+
+    async def anon(funcion, **args):
+        """Una función como la llama la página pública (sin la clave del servidor)."""
+        r = await web.post("/rest/v1/rpc/" + funcion, json=args)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    async def crear_doctor(nombre, correo, tel, registrar=True, aprobar=True):
+        """Un doctor que se registra en la página; con aprobar, el dueño lo acepta y él crea su contraseña."""
+        if registrar:
+            await anon("doctor_registrar", p_datos={"nombre": nombre, "cedula": "1234567", "especialidad": "Podología", "consultorio": "Consultorio Centro",
+                                                    "correo": correo, "whatsapp": tel, "direccion": ENTREGA, "acepto": True})
+        id_dr = (await sql(f"select id from doctores where correo = '{correo}'"))[0]["id"]
+        if not aprobar:
+            return {"id": id_dr}
+        liga = (await sql(f"select doctor_decidir(id, 'aprobar', null, doctor_ficha_version(d)) as r from doctores d where id = '{id_dr}'"))[0]["r"]["liga"].split("#liga=")[1]
+        return {"id": id_dr, **(await anon("doctor_activar", p_liga=liga, p_clave="doctor-de-prueba"))}
+
+    def pedido_doctor(cliente, a="cliente", total=1000):
+        return {"total": total, "cliente": {"nombre": cliente, "edad": "45", "sexo": "Mujer", "peso_kg": "70", "estatura_cm": "165"}, "talla": "25.5", "uso": "Todos los días",
+                "calzado": "Tenis", "permiso": True, "envio": {"a": a, "recibe": "Pedro Recibe", "telefono": "3311112222", "direccion": ENTREGA},
+                "receta": {"derecho": {"arco": "medio", "cuna": "interna", "cuna_largo": "corrida", "cuna_mm": "4", "barra": True}, "izquierdo": {"arco": "alto", "alza_mm": "6"},
+                           "densidad": "intermedia", "indicaciones": "Descargar el primer dedo del pie derecho."}}
+
+    async def ejemplos_de_doctores():
+        """Doctores y pedidos en cada paso (para --servir)."""
+        await sql("update ajustes set valor = '999' where clave = 'doctor_precio_clasica'")
+        await sql("update ajustes set valor = '1199' where clave = 'doctor_precio_deportiva'")
+        await sql("update ajustes set valor = 'https://pagos.ejemplo.mx' where clave = 'pagos_url'")
+        for tel in ("5512340099", "5512340022"):   # se equivocó y se registró otra vez
+            await crear_doctor("Dr. Ernesto Por Aprobar", "ernesto@ejemplo.mx", tel, aprobar=False)
+        dr = await crear_doctor("Dra. Laura Prueba", "laura@ejemplo.mx", "5512340021")
+        for cliente, pasos, a in (("Rosa Por Revisar", ["pagar"], "cliente"), ("Mario Devuelto", ["devolver"], "consultorio"), ("Elena Sin Pagar", ["aceptar"], "cliente"),
+                                  ("Hugo En Diseño", ["aceptar", "pagar"], "consultorio"), ("Nora Diseño Detenido", ["aceptar", "pagar", "ficha", "rechazado"], "consultorio"), ("Irma Falta Receta", ["aceptar", "pagar", "stl"], "cliente"),
+                                  ("Omar Por Revisar Envío", ["aceptar", "pagar", "stl", "aplicada"], "cliente")):
+            pid = str(uuid.uuid4())
+            r = await anon("doctor_crear_pedido", p_token=dr["token"], p_id=pid, p_producto="clasica", p_datos=pedido_doctor(cliente, a, 999), p_archivos={})
+            for paso in pasos:
+                await sql({"pagar": f"select marcar_pagado('{r['folio']}', 'transferencia', 'x')", "stl": f"update pedidos set estado = 'stl_listo' where id = '{pid}'",
+                           "ficha": f"insert into disenos (pedido, version, estado, requiere_revision, banderas, ficha) values ('{pid}', 1, 'en_cola_diseno', false, '[]', '{{}}')",
+                           "rechazado": f"select marcar_diseno_rechazado('{pid}', 1, 'La receta pide dos cuñas distintas en el mismo pie.')"}
+                          .get(paso, f"select doctor_receta('{pid}', '{paso}', 'La foto de la receta está borrosa.', doctor_version(p)) from pedidos p where id = '{pid}'"))
+
     async def ejemplos_de_logistica():
         """Pedidos de ejemplo en cada pestaña de la página de logística (para --servir)."""
         cdmx = {"calle": "Calle Pino 45", "colonia": "Del Valle", "cp": "03100", "ciudad": "Ciudad de México", "estado": "CDMX",
@@ -272,6 +318,8 @@ async def principal(solo_servir: bool):
             await escribe(ANA, "Quiero hablar con una persona, por favor")
             await escribe(BETO, "¿Cuánto tarda en llegar?")
             await ejemplos_de_logistica()
+            await ejemplos_de_doctores()
+            print("Doctor de prueba: laura@ejemplo.mx (contraseña: doctor-de-prueba)", flush=True)
             print(f"Panel en http://127.0.0.1:{P_APP}/panel/ (contraseña: {CLAVE})", flush=True)
             print(f"Logística en http://127.0.0.1:{P_APP}/logistica/ (contraseña: {CLAVE_LOG})", flush=True)
             await asyncio.Event().wait()
@@ -374,8 +422,10 @@ async def principal(solo_servir: bool):
                                  "segundo": {"folio": fa + "-2", "producto": "Plantilla Deportiva", "etapa": "esperando_pago"}}], d["pedidos"]
         # Con la v12 trae además canal (pedidos_por_whatsapp_v4); en un pedido de la página no cambia lo que se ve.
         assert [x["canal"] for x in await app.state.servicio.base.pedidos_de(ANA)] == ["pagina"]
-        # Sin la función de la v11 (y entonces sin la v12, que la necesita), el WhatsApp usa la de la v10 (igual, sin
+        # Sin la función de la v11 (y entonces sin la v12 ni la v13, que la necesitan), el WhatsApp usa la de la v10 (igual, sin
         # guía); sin esa, la de la v4: sigue funcionando (el -2 se ve como otro pedido).
+        await sql("alter function pedidos_por_whatsapp_v5(text) rename to pedidos_por_whatsapp_v5_x")
+        assert (await panel("GET", f"chats/{ANA}")).json()["pedidos"] == d["pedidos"]   # solo sin la v13
         await sql("alter function pedidos_por_whatsapp_v4(text) rename to pedidos_por_whatsapp_v4_x")
         await sql("alter function pedidos_por_whatsapp_v3(text) rename to pedidos_por_whatsapp_v3_x")
         try:
@@ -388,6 +438,7 @@ async def principal(solo_servir: bool):
         finally:
             await sql("alter function pedidos_por_whatsapp_v3_x(text) rename to pedidos_por_whatsapp_v3")
             await sql("alter function pedidos_por_whatsapp_v4_x(text) rename to pedidos_por_whatsapp_v4")
+            await sql("alter function pedidos_por_whatsapp_v5_x(text) rename to pedidos_por_whatsapp_v5")
         assert sin_v11 == d["pedidos"], sin_v11
         assert sorted((x["folio"], x["producto"]) for x in viejos) == [(fa, "Plantilla Clásica"), (fa + "-2", "Plantilla Deportiva")], viejos
         assert all(set(x) == {"folio", "producto", "fecha_del_pedido", "etapa"} for x in viejos)
@@ -1348,6 +1399,89 @@ async def principal(solo_servir: bool):
             await log_c.aclose()
             await nadie.aclose()
 
+        # ---------- Doctores (schema_v13): la página como anónimo, el dueño en el panel ----------
+        dr = await crear_doctor("Dra. Laura Prueba", "laura@ejemplo.mx", "5512340021", aprobar=False)
+        r = (await panel("GET", "doctores")).json()
+        assert [d["estado"] for d in r["doctores"]] == ["pendiente"] and r["precios"] == {"clasica": None, "deportiva": None}, r
+        for metodo, ruta, cuerpo in (("GET", "doctores", None), ("POST", f"doctores/{dr['id']}/decidir", {"accion": "aprobar"}),
+                                     ("POST", f"doctores/pedidos/{dr['id']}/receta", {"accion": "aceptar"}),
+                                     ("GET", f"doctores/pedidos/{dr['id']}/archivo/receta-a1", None)):
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{P_APP}") as otro:   # sin la contraseña del panel
+                assert (await otro.request(metodo, "/panel/api/" + ruta, json=cuerpo, headers={"X-Panel": "1"})).status_code == 401, ruta
+        assert (await c.post(f"/panel/api/doctores/{dr['id']}/decidir", json={"accion": "aprobar"})).status_code == 403   # sin la cabecera
+        assert (await panel("POST", f"doctores/{dr['id']}/decidir", json={"accion": "borrar"})).status_code == 400
+        assert (await panel("POST", "doctores/no-es-un-id/decidir", json={"accion": "aprobar"})).status_code == 422
+        r2 = await panel("POST", f"doctores/{dr['id']}/decidir", json={"accion": "aprobar", "version": "otra"})
+        assert r2.status_code == 400 and "cambiaron mientras los revisabas" in r2.json()["detail"], r2.text
+        r = await panel("PUT", "ajustes/doctor_precio_clasica", json={"valor": "mil"})
+        assert r.status_code == 400 and "precio de doctor" in r.json()["detail"], r.text
+        r = await panel("PUT", "ajustes/doctor_precio_clasica", json={"valor": "$1,000 "})
+        assert r.status_code == 200 and r.json()["valor"] == "1000", r.text
+        dr = await crear_doctor("Dra. Laura Prueba", "laura@ejemplo.mx", "5512340021", registrar=False)
+        ok("el panel aprueba doctores y pone su precio; sin la contraseña del panel no se puede")
+
+        pid = str(uuid.uuid4())
+        for nombre, tipo, datos in ((f"doctores/{pid}/receta-a1.pdf", "application/pdf", b"%PDF-1.4 prueba"), (f"doctores/{pid}/pie-b2.jpg", "image/jpeg", b"<script>no soy foto</script>")):
+            assert (await web.post(f"/storage/v1/object/expedientes/{nombre}", content=datos, headers={"Content-Type": tipo})).status_code == 200
+        assert (await web.post(f"/storage/v1/object/expedientes/doctores/{pid}/x.html", content=b"x", headers={"Content-Type": "text/html"})).status_code == 400
+        assert (await web.get(f"/storage/v1/object/authenticated/expedientes/doctores/{pid}/receta-a1.pdf")).status_code == 400   # la página no los lee
+        r = await anon("doctor_crear_pedido", p_token=dr["token"], p_id=pid, p_producto="clasica", p_datos=pedido_doctor("Cliente <b>De Prueba</b>"),
+                       p_archivos={"receta-a1": f"doctores/{pid}/receta-a1.pdf", "pie-b2": f"doctores/{pid}/pie-b2.jpg"})
+        assert r["etapa"] == "por_pagar" and r["total"] == 1000, r
+        r = await panel("GET", f"doctores/pedidos/{pid}/archivo/receta-a1")
+        assert r.status_code == 200 and r.content == b"%PDF-1.4 prueba" and r.headers["content-type"] == "application/pdf", r.text
+        assert r.headers["content-disposition"].startswith("inline") and r.headers["cache-control"] == "no-store"
+        r = await panel("GET", f"doctores/pedidos/{pid}/archivo/pie-b2")
+        assert r.headers["content-type"] == "image/jpeg" and r.headers["x-content-type-options"] == "nosniff"   # nunca se abre como página
+        for malo in ("receta-zz", "..%2f..%2fx", "otra-a1", "RECETA-a1"):
+            assert (await panel("GET", f"doctores/pedidos/{pid}/archivo/{malo}")).status_code == 404, malo
+        r = (await panel("GET", "doctores")).json()
+        assert [(p["paso"], p["cliente"]["nombre"], len(p["archivos"])) for p in r["pedidos"]] == [("por_revisar", "Cliente <b>De Prueba</b>", 2)], r["pedidos"]
+        ok("la receta sube desde la página y solo se abre en el panel, como foto o PDF")
+
+        async def version(id_p):
+            return next(p["version"] for p in (await panel("GET", "doctores")).json()["pedidos"] if p["id"] == id_p)
+        leida = await version(pid)
+        r = await panel("POST", f"doctores/pedidos/{pid}/receta", json={"accion": "devolver", "nota": " ", "version": leida})
+        assert r.status_code == 400 and "qué debe corregir" in r.json()["detail"], r.text
+        suya = (await anon("doctor_inicio", p_token=dr["token"]))["pedidos"][0]["version"]
+        await anon("doctor_corregir_pedido", p_token=dr["token"], p_id=pid, p_datos={**pedido_doctor("Cliente <b>De Prueba</b>"), "talla": "26"}, p_archivos=None, p_version=suya)
+        for vieja in (leida, None):   # el doctor la cambió después de que la leyeron en el panel
+            r = await panel("POST", f"doctores/pedidos/{pid}/receta", json={"accion": "aceptar", "version": vieja})
+            assert r.status_code == 400 and "cambió mientras lo revisabas" in r.json()["detail"], r.text
+        r = await panel("POST", f"doctores/{dr['id']}/decidir", json={"accion": "whatsapp", "nota": "123"})
+        assert r.status_code == 400 and "10 números" in r.json()["detail"], r.text
+        r = await panel("POST", f"doctores/{dr['id']}/decidir", json={"accion": "whatsapp", "nota": "55 1234 0021"})
+        assert r.status_code == 400 and "ya es el WhatsApp" in r.json()["detail"], r.text
+        for tel in ("55 1234 0029", "55 1234 0021"):
+            r = await panel("POST", f"doctores/{dr['id']}/decidir", json={"accion": "whatsapp", "nota": tel})
+            assert r.status_code == 200 and r.json()["whatsapp"] == tel.replace(" ", "") and r.json()["liga"] is None, r.text
+        ok("nadie acepta en el panel una receta que el doctor cambió después; el WhatsApp mal escrito se corrige")
+        r = await panel("POST", f"doctores/pedidos/{pid}/receta", json={"accion": "aceptar", "version": await version(pid)})
+        assert r.status_code == 200 and r.json()["estado"] == "esperando_receta" and r.json()["pagado"] is False, r.text
+        folio_dr = r.json()["folio"]
+        await sql(f"select marcar_pagado('{folio_dr}', 'transferencia', 'x')")
+        assert (await sql(f"select estado from pedidos where id = '{pid}'"))[0]["estado"] == "nuevo"
+        await sql(f"update pedidos set estado = 'stl_listo' where id = '{pid}'")
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{P_APP}", timeout=20) as lo:
+            assert (await lo.post("/logistica/api/entrar", json={"clave": CLAVE_LOG})).status_code == 200
+            revisar = {"folio": folio_dr, "quien": "Lupita"}
+            r = await lo.post("/logistica/api/revisar", json=revisar, headers={"X-Logistica": "1"})
+            assert r.status_code == 400 and "ya lleva la receta" in r.json()["detail"], r.text
+            assert (await panel("POST", f"doctores/pedidos/{pid}/receta", json={"accion": "aplicada", "version": await version(pid)})).status_code == 200
+            r = await lo.post("/logistica/api/revisar", json=revisar, headers={"X-Logistica": "1"})
+            assert r.status_code == 200, r.text
+            p = next(x for x in (await lo.get("/logistica/api/pedidos")).json()["listos_para_guia"] if x["folio"] == folio_dr)
+            assert p["canal"] == "doctor" and p["nombre"] == "Dra. Laura Prueba" and p["direccion"]["recibe"] == "Pedro Recibe", p
+        ok("un pedido de doctor pasa a diseño ya pagado y aceptado, y a logística cuando el diseño lleva la receta")
+
+        antes = len(peticiones)
+        await escribe("+5215512340021", "¿cómo va mi pedido?")
+        await hasta(lambda: len(peticiones) >= antes + 2, "consultar el pedido del doctor")
+        todo = json.dumps(peticiones[antes:], ensure_ascii=False)
+        assert folio_dr in todo and "Lo pidió como doctor" in todo and "doctor_precio" not in todo and "1,000" not in todo, todo[-1500:]
+        ok("el asistente sabe que es un pedido de doctor y nunca recibe los precios de doctor")
+
         # ---------- Sin base de datos ----------
         nodo.kill()
         nodo.wait()
@@ -1366,6 +1500,7 @@ async def principal(solo_servir: bool):
                     pass
         await c.aclose()
         await bd.aclose()
+        await web.aclose()
 
 
 if __name__ == "__main__":

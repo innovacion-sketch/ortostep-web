@@ -44,7 +44,7 @@
   const REVISA_EN_AMAZON = 'Revisa en Seller Central (o la app Amazon Seller) que la recolección esté programada y el pedido quede como enviado.';
   const SIN_WHATSAPP_AMAZON = 'No se manda WhatsApp al cliente: Amazon le avisa.';
   const ESTADOS = {
-    nuevo: 'por entrar a diseño', ficha_lista: 'por entrar a diseño', pagado: 'por entrar a diseño', en_revision: 'en revisión',
+    esperando_receta: 'falta revisar la receta del doctor', nuevo: 'por entrar a diseño', ficha_lista: 'por entrar a diseño', pagado: 'por entrar a diseño', en_revision: 'en revisión',
     requiere_revision: 'el equipo revisa algo del pedido', error_ficha: 'el equipo revisa algo del pedido',
     disenado: 'diseñado, falta que lo autorice la diseñadora', stl_listo: 'diseño terminado', en_produccion: 'en fabricación',
     enviado: 'enviado', entregado: 'entregado', cancelado: 'cancelado'
@@ -157,6 +157,9 @@
   const esLiga = (u) => /^https:\/\/[^/\s<>"]+[^\s<>"]*$/.test(String(u || ''));
   // Pedido de Amazon (schema_v12): ya se pagó en Amazon, se envía con Easy Ship y Amazon le avisa al cliente.
   const esAmazon = (p) => !!p && p.canal === 'amazon';
+  // Pedido de un doctor (schema_v13): lo paga y recibe los avisos el doctor; el paquete va a nombre de quien recibe.
+  const esDoctor = (p) => !!p && p.canal === 'doctor';
+  const DE_DOCTOR = ['para', 'recibe', 'telefono'];
   // «702 1234567 1234567», «7021234567…» o «#702-…» → «702-1234567-1234567». '' si no son 17 números.
   function numeroAmazon(texto) {
     const d = String(texto || '').replace(/\D/g, '');
@@ -369,7 +372,7 @@
   }
   function coincide(p, q) {
     if (!q) return true;
-    const texto = [p.folio, p.segundo && p.segundo.folio, p.nombre, p.whatsapp, p.guia, p.amazon_pedido].filter(Boolean).join(' ').toLowerCase();
+    const texto = [p.folio, p.segundo && p.segundo.folio, p.nombre, p.direccion && p.direccion.recibe, p.whatsapp, p.guia, p.amazon_pedido].filter(Boolean).join(' ').toLowerCase();
     const digitos = q.replace(/\D/g, '');
     return texto.includes(q) || (digitos.length >= 4 && [p.whatsapp, p.amazon_pedido].some((x) => String(x || '').replace(/\D/g, '').includes(digitos)));
   }
@@ -463,13 +466,14 @@
     }
   }
   function tarjeta(p, sec) {
-    const amazon = esAmazon(p);
+    const amazon = esAmazon(p), doctor = esDoctor(p), envio = (doctor && p.direccion) || {};
     const t = el('article', 'pedido' + (p.de_prueba ? ' prueba' : '') + (amazon ? ' de-amazon' : ''));
     t.dataset.folio = p.folio;
 
     const cab = el('div', 'cabeza'), pildoras = el('div', 'pildoras');
     cab.append(el('h2', 'folios', folios(p)));
     if (amazon) pildoras.append(el('span', 'pildora amazon', 'Amazon ' + (p.amazon_pedido || '')));
+    if (doctor) pildoras.append(el('span', 'pildora doctor', 'Doctor'));
     if (p.pares === 2) pildoras.append(el('span', 'pildora dos', '2 pares'));
     // Un pedido de Amazon ya se pagó en Amazon (en la base sale como «cortesía»: $0 en la página).
     if (amazon) pildoras.append(el('span', 'pildora pagado', 'Pagado en Amazon'));
@@ -480,8 +484,8 @@
     if (amazon && sec !== 'en_camino' && sec !== 'entregados') t.append(notaAmazon());
 
     const dl = el('dl', 'datos');
-    dato(dl, 'Nombre', limpiarNombre(p.nombre) || 'Sin nombre', 'fuerte');
-    const tel = String(p.whatsapp || '').replace(/\D/g, '');
+    const recibe = limpiarNombre(doctor ? envio.recibe : p.nombre), tel = String((doctor ? envio.telefono : p.whatsapp) || '').replace(/\D/g, '');
+    dato(dl, doctor ? 'Recibe' : 'Nombre', recibe || 'Sin nombre', 'fuerte');
     if (amazon) {
       // Reglas de Amazon: al comprador solo se le escribe por los mensajes de Amazon (ni WhatsApp ni llamadas).
       const caja = el('div', '');
@@ -490,11 +494,13 @@
       dato(dl, 'Celular (no lo uses: escríbele por Amazon)', caja);
     } else if (tel.length === 10) {
       const a = el('a', '', telefono(tel)); a.href = 'tel:+52' + tel;
-      dato(dl, 'WhatsApp', a);
+      dato(dl, doctor ? 'Teléfono de quien recibe' : 'WhatsApp', a);
     } else dato(dl, 'WhatsApp', p.whatsapp || 'Sin teléfono');
 
-    const lineas = direccionLineas(p.direccion);
+    if (doctor) dato(dl, 'Lo pidió', `${limpiarNombre(p.nombre)}, WhatsApp ${telefono(String(p.whatsapp || ''))}. Los avisos del envío le llegan a este número.`, '', true);
+    const lineas = direccionLineas(doctor ? Object.fromEntries(Object.entries(envio).filter(([k]) => !DE_DOCTOR.includes(k))) : p.direccion);
     const caja = el('div', 'direccion');
+    if (doctor) caja.append(el('p', 'pista', envio.para === 'cliente' ? 'Es la casa de su cliente: no metas precios ni notas de venta en el paquete.' : 'Es su consultorio.'));
     if (amazon) {
       // Con Easy Ship, Amazon imprime la etiqueta con la dirección del pedido de Amazon.
       caja.append(el('div', 'fuerte', 'La del pedido en Amazon: sale en la etiqueta de Easy Ship.'));
@@ -503,7 +509,7 @@
     if (lineas.length && !amazon) {
       const b = el('button', '', 'Copiar dirección'); b.type = 'button';
       b.addEventListener('click', async () => {
-        const texto = [limpiarNombre(p.nombre), ...lineas, tel.length === 10 ? 'Tel. ' + telefono(tel) : ''].filter(Boolean).join('\n');
+        const texto = [recibe, ...lineas, tel.length === 10 ? 'Tel. ' + telefono(tel) : ''].filter(Boolean).join('\n');
         aviso((await copiar(texto)) ? 'Dirección copiada.' : 'No se pudo copiar: mantén presionado el texto para copiarlo.', false);
       });
       caja.append(b);

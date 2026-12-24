@@ -92,6 +92,7 @@ class Pagina:
 
     def _fin(self, titulo: str, texto: str, v: dict | None = None, paloma: bool = False, ayuda: str = "", refrescar: str = "", cada: int = 6) -> str:
         boton = (f'<a class="btn" href="{self._wa(ayuda)}" target="_blank" rel="noopener">Escribir por WhatsApp</a>' if ayuda
+                 else f'<a class="btn sec" href="{escape(self.cfg.pagina)}/doctores/">Volver a mis pedidos</a>' if v and v.get("canal") == "doctor"
                  else f'<a class="btn sec" href="{escape(self.cfg.pagina)}">Ir a la página de ORTOSTEP</a>')
         return self._hoja(titulo, f'{PALOMA if paloma else ""}<h1>{escape(titulo)}</h1><p>{escape(texto)}</p>{self._datos(v) if v else ""}{boton}', refrescar, cada)
 
@@ -110,7 +111,10 @@ class Pagina:
         if v.get("pedido_principal_folio"):
             return self.segundo_par(v)
         if s == "pagado":
-            return self._fin("Recibimos tu pago", "Gracias. Tu pedido ya está pagado y te escribiremos por WhatsApp en cada etapa.", v, paloma=True)
+            # El doctor sigue su pedido en su cuenta, que quedó abierta en otra pestaña (schema_v14: «canal»).
+            texto = ("Gracias. Tu pedido ya está pagado. En tus pedidos ves en qué va y si falta corregir algo de la receta. Ya puedes cerrar esta pestaña."
+                     if v.get("canal") == "doctor" else "Gracias. Tu pedido ya está pagado y te escribiremos por WhatsApp en cada etapa.")
+            return self._fin("Recibimos tu pago", texto, v, paloma=True)
         if s == "gratis":
             return self._fin("No tienes que pagar nada", "Tu código cubre todo el pedido.", {**v, "total": 0}, paloma=True)
         if s == "cancelado":

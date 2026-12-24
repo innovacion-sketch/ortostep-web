@@ -159,6 +159,8 @@
   const esAmazon = (p) => !!p && p.canal === 'amazon';
   // Pedido de un doctor (schema_v13): lo paga y recibe los avisos el doctor; el paquete va a nombre de quien recibe.
   const esDoctor = (p) => !!p && p.canal === 'doctor';
+  // A quién se le avisa y se le pregunta. Al cliente de un doctor no se le escribe: se lo prometimos al doctor.
+  const aQuien = (p) => esDoctor(p) ? 'doctor' : 'cliente';
   const DE_DOCTOR = ['para', 'recibe', 'telefono'];
   // «702 1234567 1234567», «7021234567…» o «#702-…» → «702-1234567-1234567». '' si no son 17 números.
   function numeroAmazon(texto) {
@@ -216,13 +218,13 @@
     return caja;
   }
   // ¿Le llegará al cliente este aviso? (interruptor y plantilla en la pestaña Datos del panel)
-  function avisoApagado(tipo) {
+  function avisoApagado(tipo, p) {
     const a = (datos && datos.avisos) || {};
-    if (!a.encendidos) return 'Los mensajes automáticos aún no están encendidos: el cliente no recibirá WhatsApp.';
-    if (!a['plantilla_' + tipo]) return 'Este mensaje automático aún no está encendido (falta su plantilla): el cliente no recibirá este WhatsApp.';
+    if (!a.encendidos) return `Los mensajes automáticos aún no están encendidos: el ${aQuien(p)} no recibirá WhatsApp.`;
+    if (!a['plantilla_' + tipo]) return `Este mensaje automático aún no está encendido (falta su plantilla): el ${aQuien(p)} no recibirá este WhatsApp.`;
     return '';
   }
-  function estadoAviso(a, tipo) {
+  function estadoAviso(a, tipo, p) {
     const nombre = tipo === 'pedido_enviado' ? 'El aviso «va en camino»' : 'El aviso de gracias';
     if (!a) return [tipo === 'pedido_enviado' ? '' : 'Sin aviso por WhatsApp.', ''];
     switch (a.estado) {
@@ -235,7 +237,7 @@
       }
       case 'enviando': return [`${nombre} por WhatsApp se está mandando.`, 'enviando'];
       case 'enviado': return [`${nombre} por WhatsApp se mandó el ${fecha(a.enviado_en)}.`, 'enviado'];
-      case 'fallido': return [`${nombre} por WhatsApp no se pudo mandar${a.error ? ': ' + a.error : '.'} Avísale al cliente por otro medio.`, 'fallido'];
+      case 'fallido': return [`${nombre} por WhatsApp no se pudo mandar${a.error ? ': ' + a.error : '.'} Avísale al ${aQuien(p)} por otro medio.`, 'fallido'];
       case 'cancelado': return [`${nombre} por WhatsApp se canceló${a.error ? ': ' + a.error : '.'}`, ''];
       case 'caducado': return [`${nombre} por WhatsApp no se mandó: los mensajes automáticos estaban apagados.`, ''];
       default: return ['', ''];
@@ -410,10 +412,10 @@
     }));
     const apagados = avisoApagado('pedido_enviado') || avisoApagado('pedido_entregado');
     const a = $('avisosApagados');
-    a.textContent = enAmazon ? '' : !datos.avisos || !datos.avisos.encendidos ? 'Los mensajes automáticos aún no están encendidos: el cliente no recibirá WhatsApp.'
+    a.textContent = enAmazon ? '' : !datos.avisos || !datos.avisos.encendidos ? 'Los mensajes automáticos aún no están encendidos: nadie recibirá WhatsApp.'
       : apagados ? 'Un mensaje automático aún no está encendido (falta su plantilla en el panel): ' +
         [!datos.avisos.plantilla_pedido_enviado && '«va en camino»', !datos.avisos.plantilla_pedido_entregado && '«se entregó»'].filter(Boolean).join(' y ') +
-        '. El cliente no recibirá ese WhatsApp.' : '';
+        '. Ese WhatsApp no se manda.' : '';
     a.hidden = !a.textContent;
     $('ayudaSeccion').textContent = (SECCIONES.concat([AMAZON]).find((x) => x[0] === seccion) || [])[2] || '';
     $('casillaPruebas').hidden = enAmazon;
@@ -523,7 +525,8 @@
       li.append(el('span', 'marca ' + (listo ? 'listo' : 'espera'), listo ? '✓' : '…'), el('span', '', texto));
       pares.append(li);
     };
-    const estadoPar = (estado, terminado) => terminado && estado === 'stl_listo' ? 'diseño terminado' : ESTADOS[estado] || String(estado || '').replace(/_/g, ' ');
+    const estadoPar = (estado, terminado) => p.receta_estado === 'devuelta' ? 'falta que el doctor corrija la receta'
+      : terminado && estado === 'stl_listo' ? 'diseño terminado' : ESTADOS[estado] || String(estado || '').replace(/_/g, ' ');
     if (p.segundo) {
       par(`1.er par (${p.folio}): ${p.producto_nombre}, ${estadoPar(p.estado, p.diseno_terminado)}`, p.diseno_terminado);
       par(`2.º par (${p.segundo.folio}): ${p.segundo.producto_nombre}, ${estadoPar(p.segundo.estado, p.segundo.diseno_terminado)}`, p.segundo.diseno_terminado);
@@ -552,11 +555,16 @@
   /* ---------- Por revisar ---------- */
   function pasoRevisar(p) {
     const f = el('form', 'paso');
+    if (p.falta_receta) {   // la base no deja revisarlo ni enviarlo hasta que lo confirmen (schema_v14)
+      f.append(el('p', 'advertencia', 'Falta que en el panel, pestaña Doctores, confirmen que el diseño ya lleva la receta. Todavía no hagas la guía.'));
+      return f;
+    }
     f.append(el('h3', '', 'Antes de hacer la guía, revisa:'));
     const amazon = esAmazon(p);
     // En Amazon la dirección y el teléfono no se usan (la etiqueta es de Amazon) y al comprador no se le pide nada por fuera.
     const faltan = amazon ? [] : faltantes(p);
-    if (faltan.length) f.append(el('p', 'falta', 'Ojo, revisa: ' + faltan.join(', ') + '. Si algo falta, pídeselo al cliente antes de hacer la guía.'));
+    if (faltan.length) f.append(el('p', 'falta', 'Ojo, revisa: ' + faltan.join(', ') + '. Si algo falta, pídeselo al ' + aQuien(p) + ' antes de hacer la guía' +
+      (esDoctor(p) ? ': su WhatsApp está arriba, en «Lo pidió». A su cliente no le escribas.' : '.')));
     const puntos = amazon
       ? [`El pedido ${p.amazon_pedido || ''} sigue activo en Seller Central (no lo cancelaron).`, 'El producto es el que compró en Amazon y la talla es la correcta.',
         p.pares === 2 ? 'Son 2 pares.' : 'Es 1 par.', 'La dirección de envío es la del pedido en Amazon: sale en la etiqueta de Easy Ship.']
@@ -572,7 +580,7 @@
     f.append(ul);
     const campo = el('div', 'campo'), nota = el('textarea'), id = 'nota-' + p.id;
     const l = el('label', '', 'Nota (opcional)'); l.htmlFor = id; nota.id = id; nota.maxLength = 500; nota.rows = 2;
-    nota.placeholder = amazon ? 'Por ejemplo: revisé en Seller Central que sigue activo' : 'Por ejemplo: confirmé el código postal con el cliente';
+    nota.placeholder = amazon ? 'Por ejemplo: revisé en Seller Central que sigue activo' : 'Por ejemplo: confirmé el código postal con el ' + aQuien(p);
     campo.append(l, nota);
     f.append(campo);
     const b = el('button', 'principal', 'Datos revisados'); b.type = 'submit'; b.disabled = true;
@@ -666,7 +674,7 @@
         usar.addEventListener('click', () => { liga.value = propuesta; alCambiar(); });
         pista.append(document.createTextNode('Se envió sin liga de rastreo. '), usar);
       } else if (sel.value && !LIGAS_DE_RASTREO[paqueteria()]) {
-        pista.textContent = 'Si tienes la liga de rastreo, pégala aquí. Si no, déjala vacía: el cliente verá la paquetería y el número de guía.';
+        pista.textContent = `Si tienes la liga de rastreo, pégala aquí. Si no, déjala vacía: el ${aQuien(p)} verá la paquetería y el número de guía.`;
       }
     }
     liga.addEventListener('input', () => { if (!rellenar) alCambiar(); });   // solo para quitar o poner la oferta de la liga
@@ -700,9 +708,9 @@
         const resumen = el('dl', 'datos');
         dato(resumen, 'Paquetería', paq, 'fuerte');
         dato(resumen, 'Número de guía', g, 'guia');
-        if (!amazon) dato(resumen, 'Liga de rastreo', url || 'Sin liga: el cliente verá la paquetería y el número de guía.', '', true);
+        if (!amazon) dato(resumen, 'Liga de rastreo', url || `Sin liga: el ${aQuien(p)} verá la paquetería y el número de guía.`, '', true);
         partes.push(resumen);
-        const apagado = avisoApagado('pedido_enviado');
+        const apagado = avisoApagado('pedido_enviado', p);
         const anterior = p.avisos && p.avisos.pedido_enviado;
         const mandados = (p.avisos && p.avisos.va_en_camino_mandados) || 0;
         let saleWhatsApp = false;
@@ -711,19 +719,19 @@
         } else if (p.de_prueba) {
           partes.push(el('p', 'ayuda', 'Pedido de prueba: no se manda WhatsApp.'));
         } else if (corregir && g.toUpperCase() !== String(p.guia || '').toUpperCase() && mandados >= 2) {
-          partes.push(el('p', 'advertencia', `Al cliente ya le llegaron ${mandados} WhatsApp «va en camino»: esta corrección ya no se le manda. Avísale por el chat.`));
+          partes.push(el('p', 'advertencia', `Al ${aQuien(p)} ya le llegaron ${mandados} WhatsApp «va en camino»: esta corrección ya no se le manda. Avísale por el chat.`));
         } else if (corregir && g === p.guia) {
           // Misma guía: no sale otro aviso. Si el de antes aún no salía, se actualiza con la paquetería nueva.
           partes.push(el('p', 'ayuda', anterior && anterior.estado === 'pendiente' && paq !== p.paqueteria
             ? 'El WhatsApp que aún no sale se actualiza con la paquetería corregida.'
-            : 'El número de guía es el mismo: el cliente no recibe otro WhatsApp.'));
+            : `El número de guía es el mismo: el ${aQuien(p)} no recibe otro WhatsApp.`));
         } else if (apagado) {
           partes.push(el('p', 'advertencia', apagado));
         } else {
           saleWhatsApp = true;
           partes.push(el('p', '', corregir && anterior && anterior.estado === 'enviado'
-            ? `El cliente ya recibió la guía anterior. Le llegará este otro WhatsApp con la guía corregida ${cuandoLlega(5)}:`
-            : `Esto le llegará al cliente por WhatsApp ${cuandoLlega(5)}:`));
+            ? `El ${aQuien(p)} ya recibió la guía anterior. Le llegará este otro WhatsApp con la guía corregida ${cuandoLlega(5)}:`
+            : `Esto le llegará al ${aQuien(p)} por WhatsApp ${cuandoLlega(5)}:`));
           partes.push(mensajeCliente('pedido_enviado', p, paq, g));
         }
         const si = await confirmar(corregir ? `¿Corregir la guía de ${folios(p)}?` : `¿Marcar enviado ${folios(p)}?`, partes,
@@ -734,7 +742,7 @@
         aviso(`Listo: ${folios(p)} quedó ${corregir ? 'con la guía corregida' : 'como enviado'}.` +
           (amazon && !corregir ? ' ' + REVISA_EN_AMAZON : '') +
           (saleWhatsApp && av && av.estado === 'pendiente' && av.guia === r.guia
-            ? ` El WhatsApp al cliente sale ${new Date(av.enviar_desde) > new Date() ? diaYHora(av.enviar_desde) : siguienteHorario(new Date()) || 'en un momento'}.` : ''));
+            ? ` El WhatsApp al ${aQuien(p)} sale ${new Date(av.enviar_desde) > new Date() ? diaYHora(av.enviar_desde) : siguienteHorario(new Date()) || 'en un momento'}.` : ''));
         await cargar(false);
       });
     });
@@ -754,14 +762,14 @@
     } else dato(dl, 'Liga de la paquetería', 'Sin liga');
     if (esLiga(p.liga_rastreo) && !esAmazon(p)) {   // al cliente de Amazon no se le manda esta liga
       const a = el('a', '', p.liga_rastreo); a.href = p.liga_rastreo; a.target = '_blank'; a.rel = 'noopener noreferrer';
-      dato(dl, 'Liga que recibe el cliente', a, '', true);
+      dato(dl, 'Liga que recibe el ' + aQuien(p), a, '', true);
     }
     caja.append(dl);
     if (p.enviado_en) caja.append(el('p', 'revisado', `Enviado el ${fecha(p.enviado_en)}${p.enviado_por ? ' por ' + p.enviado_por : ''}.`));
     return caja;
   }
-  function lineaAviso(a, tipo) {
-    const [texto, clase] = estadoAviso(a, tipo);
+  function lineaAviso(a, tipo, p) {
+    const [texto, clase] = estadoAviso(a, tipo, p);
     return texto ? el('p', 'aviso-wa ' + clase, texto) : null;
   }
   function pasoEnCamino(p) {
@@ -769,7 +777,7 @@
     const amazon = esAmazon(p);
     caja.append(datosDeEnvio(p));
     const l = amazon ? el('p', 'aviso-wa amazon', 'Pedido de Amazon. ' + REVISA_EN_AMAZON + ' ' + SIN_WHATSAPP_AMAZON)
-      : lineaAviso(p.avisos && p.avisos.pedido_enviado, 'pedido_enviado');
+      : lineaAviso(p.avisos && p.avisos.pedido_enviado, 'pedido_enviado', p);
     if (l) caja.append(l);
     const acciones = el('div', 'acciones');
     const corregir = el('button', '', 'Corregir guía'); corregir.type = 'button';
@@ -788,11 +796,11 @@
       if (!nombre) throw new Error('Escribe tu nombre para continuar.');
       const partes = [el('p', '', amazon ? `Márcalo solo si en Seller Central el pedido ya aparece como entregado (pedido ${p.amazon_pedido || '—'}).`
         : `Márcalo solo si la paquetería ya lo muestra como entregado (guía ${p.guia || '—'}).`)];
-      const apagado = avisoApagado('pedido_entregado');
+      const apagado = avisoApagado('pedido_entregado', p);
       if (amazon) partes.push(el('p', 'ayuda', SIN_WHATSAPP_AMAZON));
       else if (p.de_prueba) partes.push(el('p', 'ayuda', 'Pedido de prueba: no se manda WhatsApp.'));
       else if (apagado) partes.push(el('p', 'advertencia', apagado));
-      else partes.push(el('p', '', `Esto le llegará al cliente por WhatsApp ${cuandoLlega(30)}:`), mensajeCliente('pedido_entregado', p));
+      else partes.push(el('p', '', `Esto le llegará al ${aQuien(p)} por WhatsApp ${cuandoLlega(30)}:`), mensajeCliente('pedido_entregado', p));
       if (!(await confirmar(`¿Marcar entregado ${folios(p)}?`, partes, 'Sí, marcar entregado'))) return;
       await api('entregado', 'POST', { folio: p.folio, quien: nombre });
       aviso(`Listo: ${folios(p)} quedó como entregado.`);
@@ -811,7 +819,7 @@
       return caja;
     }
     [['pedido_enviado', p.avisos && p.avisos.pedido_enviado], ['pedido_entregado', p.avisos && p.avisos.pedido_entregado]].forEach(([tipo, a]) => {
-      const l = lineaAviso(a, tipo);
+      const l = lineaAviso(a, tipo, p);
       if (l) caja.append(l);
     });
     return caja;

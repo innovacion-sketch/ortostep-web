@@ -476,6 +476,11 @@ def test_pedido_de_doctor_lleva_su_receta():
     assert len(b) >= 3 and all(len(x["mensaje"]) <= 500 for x in b) and b[0]["mensaje"].startswith("RECETA DEL DOCTOR (1 de "), b
     unido = " ".join(re.sub(r"^RECETA DEL DOCTOR \(\d+ de \d+\): (aplícala a mano, el diseño automático no la lleva\. )?", "", x["mensaje"]) for x in b)
     assert " ".join(texto.split()) in unido, unido          # no se pierde ni una palabra
+    # Los archivos son opcionales: no se dice que los hay. Y su aviso no queda pegado a las indicaciones.
+    for t, fin in (("arco alto", "arco alto. Si subió"), ("arco alto.", "arco alto. Si subió"), ("¿arco alto?", "¿arco alto? Si subió"), ("a" * 370, "a. Si subió")):
+        x = ficha.banderas_de_receta({"receta": {"texto": t}})
+        assert len(x) == 1 and len(x[0]["mensaje"]) <= 500 and x[0]["mensaje"].endswith(fin + " fotos o PDF, están en el panel, pestaña Doctores."), x
+    assert sum("Si subió fotos o PDF" in x["mensaje"] for x in b) == 1 and b[-1]["mensaje"].endswith("FIN. Si subió fotos o PDF, están en el panel, pestaña Doctores."), b
     for largo in range(1, 60):                               # con palabras de cualquier tamaño, ninguna pasa de 500 letras
         for x in ficha.banderas_de_receta({"receta": {"texto": ("a" * largo + " ") * (2400 // (largo + 1))}}) + ficha.banderas_de_receta({"receta": {"texto": "b" * (largo * 40)}}):
             assert len(x["mensaje"]) <= 500, (largo, len(x["mensaje"]))

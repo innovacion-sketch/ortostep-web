@@ -45,7 +45,8 @@ FALTA_V13 = "Falta ejecutar schema_v13_doctores.sql en Supabase."
 # Cómo se entrega cada archivo de una receta, según su extensión (nunca según lo que diga quien lo subió).
 TIPOS_RECETA = {"pdf": "application/pdf", "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 ID_MAXIMO = 9223372036854775807   # el mayor número que cabe en un id (bigint) de la base
-# Página de logística: intentos de contraseña fallidos permitidos en 15 minutos, por dirección y en total.
+# Página de logística: intentos de contraseña fallidos permitidos en 15 minutos, por dirección y en total. El panel cuenta
+# igual, con sus propios números (15 por dirección en 10 minutos) y el mismo total.
 # El total es alto: si fuera bajo, cualquiera con unas cuantas direcciones dejaría sin entrar al equipo (con una
 # contraseña larga, 300 intentos cada 15 minutos no alcanzan para adivinarla).
 INTENTOS_POR_IP, INTENTOS_EN_TOTAL, VENTANA_INTENTOS = 10, 300, 15 * 60
@@ -404,7 +405,7 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
 
     # ---------- Sesión del panel ----------
     secreto = secreto_de("panel", cfg.panel_clave, cfg.supabase_clave)
-    fallos: list[float] = []
+    fallos: dict[str, list[float]] = {}
 
     def firmar(vence: int) -> str:
         return firma_de_sesion(secreto, "panel", vence)
@@ -423,12 +424,15 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
     async def entrar(e: Entrada, request: Request):
         if len(cfg.panel_clave) < 10:
             raise HTTPException(503, "Falta PANEL_PASSWORD (mínimo 10 caracteres) en las variables del servicio.")
-        t = time.monotonic()
-        fallos[:] = [x for x in fallos if t - x < 600]
-        if len(fallos) >= 15:
+        t, ip = time.monotonic(), ip_de(request)
+        for k in list(fallos):
+            fallos[k] = [x for x in fallos[k] if t - x < 600]
+            if not fallos[k]:
+                del fallos[k]
+        if len(fallos.get(ip, ())) >= 15 or sum(map(len, fallos.values())) >= INTENTOS_EN_TOTAL:
             raise HTTPException(429, "Demasiados intentos. Espera 10 minutos.")
         if not hmac.compare_digest(e.clave.strip().encode(), cfg.panel_clave.encode()):
-            fallos.append(t)
+            fallos.setdefault(ip, []).append(t)
             await asyncio.sleep(1)
             raise HTTPException(401, "Esa contraseña no es.")
         r = JSONResponse({"ok": True})
@@ -447,7 +451,7 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
         log.error("%s en %s", e, request.url.path.split("/chats/")[0])
         m = e.mensaje
         if "ajustes_doctor_precio_valido" in m:   # schema_v13_doctores.sql
-            return JSONResponse({"detail": "El precio de doctor va solo con números, sin $ ni comas (de 100 en adelante). Vacío: nadie puede pedir esa plantilla."}, 400)
+            return JSONResponse({"detail": "El precio de doctor va en pesos completos, sin centavos (de 100 en adelante). Vacío: nadie puede pedir esa plantilla."}, 400)
         if "ajustes_precio_valido" in m:
             return JSONResponse({"detail": "El precio va solo con números, sin $ ni comas. Por ejemplo: 1798"}, 400)
         if "ajustes_horas_validas" in m:
@@ -666,6 +670,10 @@ def crear_app(cfg: Config | None = None, twilio=None, cliente_ia=None) -> FastAP
             raise HTTPException(400, "Elige un periodo válido.")
         with tablas_v9():
             return await base.tablero(int(dias))
+
+    @app.get("/panel/api/pagos-por-revisar", dependencies=[Depends(exigir_sesion)])
+    async def pagos_por_revisar():
+        return await base.pagos_por_revisar()
 
     async def listas(filas: list[dict]) -> list[dict]:
         """Cada respuesta rápida con sus {datos} ya cambiados por el valor de la pestaña Datos."""

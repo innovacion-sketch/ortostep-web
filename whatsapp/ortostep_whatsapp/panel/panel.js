@@ -539,6 +539,7 @@
 
   // Lo decidido ya quedó en la base. Si solo falla volver a leer la lista, se dice así: que nadie lo repita creyendo que no se guardó.
   async function yaGuardado(texto) {
+    $('aviso').hidden = true;   // si antes hubo un error, ya se corrigió
     try { await cargarDoctores(); if (texto) aviso(texto); }
     catch (e) { if (e.message) aviso((texto || 'Se guardó.') + ' Pero no se pudo actualizar la lista: abre otra vez la pestaña Doctores.', true); }
   }
@@ -561,6 +562,7 @@
     Object.keys(PLANTILLA).forEach((k) => {
       const i = campos[k] = campo(f, `${PLANTILLA[k]} (al público, ${pesos(d.publico[k])})`, el('input'));
       i.inputMode = 'numeric'; i.maxLength = 12; i.placeholder = 'Sin precio'; conserva(i, 'precio-' + k, d.precios[k] == null ? '' : String(d.precios[k]));
+      i.addEventListener('input', () => { delete b.dataset.seguro; b.textContent = 'Guardar precios'; });   // otro precio: se vuelve a preguntar si es muy caro
     });
     b.type = 'submit'; pie.append(b);
     if (!Object.values(d.precios).some((x) => x != null)) pie.append(el('span', 'sin', 'Sin precio: los doctores no pueden pedir'));
@@ -569,7 +571,10 @@
     f.addEventListener('submit', (ev) => {
       ev.preventDefault();
       ocupado(b, async () => {
-        const nuevos = Object.keys(PLANTILLA).map((k) => [k, campos[k].value.replace(/[$,\s]/g, '')]);
+        // Solo lo que cambió la persona: el otro precio pudo cambiar en otro lado mientras esta pantalla estaba abierta.
+        const nuevos = Object.keys(PLANTILLA).filter((k) => campos[k].value !== campos[k].defaultValue).map((k) => [k, campos[k].value.replace(/[$,\s]/g, '')]);
+        const mal = nuevos.find(([, v]) => v && !/^[1-9]\d{2,5}$/.test(v));
+        if (mal) { campos[mal[0]].focus(); throw new Error(`El precio de la ${PLANTILLA[mal[0]]} va en pesos completos, sin centavos, de 100 en adelante. Por ejemplo: 1199`); }
         const caro = nuevos.find(([k, v]) => v && d.publico[k] && Number(v) >= d.publico[k]);
         if (caro && b.dataset.seguro !== '1') { b.dataset.seguro = '1'; b.textContent = 'Guardar de todos modos'; throw new Error(`El precio de doctor de la ${PLANTILLA[caro[0]]} es igual o mayor que el del público. Si así lo quieres, toca otra vez.`); }
         for (const [k, v] of nuevos) await api('ajustes/doctor_precio_' + k, 'PUT', { valor: v });
@@ -579,10 +584,18 @@
     return f;
   }
 
+  const dineroDe = (p) => p.pagado ? 'Pagado' : { en_proceso: 'Pago en proceso', en_revision: 'Pago por revisar' }[p.pago] || 'Sin pagar';
+  // En qué va un pedido en curso, como lo ve el doctor en su página.
+  function vaEn(p) {
+    if (p.estado === 'enviado') return 'enviado' + (p.paqueteria ? ' por ' + p.paqueteria : '') + (p.guia ? ', guía ' + p.guia : '');
+    return ['stl_listo', 'en_produccion'].includes(p.estado) ? 'en fabricación' : 'en diseño';
+  }
+  let aceptada = 0;   // cuándo se acomodó la lista después de aceptar una receta
   function fichaPedidoDoctor(p) {
     const c = el('article', 'ficha'), pie = el('div', 'pie'), r = p.receta, k = p.cliente, base = 'doctores/pedidos/' + p.id;
-    const cab = el('div', 'pie'); cab.append(el('h2', '', `${k.nombre} · ${p.folio}`), el('span', p.pagado ? 'marca' : 'sin', p.pagado ? 'Pagado' : 'Sin pagar')); if (p.de_prueba) cab.append(el('span', 'sin', 'Prueba')); c.append(cab);
-    renglon(c, 'Doctor', p.doctor);
+    const fuera = p.doctor_estado && p.doctor_estado !== 'aprobado';   // suspendido o rechazado: no puede entrar a su cuenta
+    const cab = el('div', 'pie'); cab.append(el('h2', '', `${k.nombre} · ${p.folio}`), el('span', p.pagado ? 'marca' : 'sin', dineroDe(p))); if (p.de_prueba) cab.append(el('span', 'sin', 'Prueba')); c.append(cab);
+    renglon(c, 'Doctor', p.doctor + (fuera ? ` (${p.doctor_estado}: no puede entrar a su cuenta hasta que lo apruebes de nuevo)` : ''));
     renglon(c, 'Pidió', `${PLANTILLA[p.producto]}, talla ${p.talla}, ${pesos(p.total)}, el ${dia(p.creado)}`);
     renglon(c, 'Cliente', [k.edad + ' años', k.sexo, k.peso_kg + ' kg', k.estatura_cm && k.estatura_cm + ' cm'].filter(Boolean).join(', '));
     renglon(c, 'Uso', [p.uso, p.calzado].filter(Boolean).join(', '));
@@ -598,6 +611,7 @@
     }
     renglon(c, 'Se manda a', (p.entrega.para === 'cliente' ? 'la casa del cliente' : 'el consultorio') + `, recibe ${p.entrega.recibe}, ${telefonoBonito('+52' + p.entrega.telefono)}. ${enLinea(p.entrega)}`);
     if (p.paso === 'devuelta') renglon(c, 'Le pediste corregir', p.nota);
+    if (p.paso === 'en_curso') renglon(c, 'En qué va', vaEn(p));
     // Con la versión de lo que se está leyendo: si el doctor lo cambió mientras tanto, la base no lo acepta y aquí se vuelve a cargar.
     const decidir = async (accion, nota) => {
       try { return await api(base + '/receta', 'POST', { accion, nota, version: p.version }); }
@@ -615,34 +629,53 @@
       const nota = conserva(campo(c, PEDIR[p.paso], el('textarea')), 'nota-' + p.id, '');
       nota.rows = 2; nota.maxLength = 600;
       if (p.paso === 'por_revisar') pie.append(botonDe('Aceptar receta', 'principal', async () => {
-        const x = await decidir('aceptar');
-        await yaGuardado(x.pagado ? 'Receta aceptada. El pedido ya pasó a diseño.' : 'Receta aceptada. Pasa a diseño en cuanto el doctor pague.');
+        if (Date.now() - aceptada < 1000) return;   // al aceptar una, la siguiente queda bajo el dedo: un doble toque no la acepta
+        if (nota.value.trim()) { nota.focus(); throw new Error('Escribiste algo por corregir. Toca «Regresar al doctor», o borra la nota para aceptar la receta.'); }
+        try {
+          const x = await decidir('aceptar');
+          await yaGuardado(x.pagado ? 'Receta aceptada. El pedido ya pasó a diseño.' : 'Receta aceptada. Pasa a diseño en cuanto el doctor pague.');
+        } finally { aceptada = Date.now(); }
       }));
       pie.append(botonDe('Regresar al doctor', '', async () => {
         const texto = nota.value.trim(); if (!texto) { nota.focus(); throw new Error('Escribe qué debe corregir el doctor.'); }
         await decidir('devolver', texto); nota.value = ''; await yaGuardado();
-        avisarAlDoctor('Avísale que falta corregir la receta', p.whatsapp, `Hola. Revisamos el pedido ${p.folio} y falta corregir algo de la receta: ${texto}\nPuedes corregirlo aquí: https://ortostep.com.mx/doctores/`);
+        avisarAlDoctor(fuera ? `Primero aprueba de nuevo a este doctor: está ${p.doctor_estado} y no puede entrar a corregir la receta` : 'Avísale que falta corregir la receta', p.whatsapp, `Hola. Revisamos el pedido ${p.folio} y falta corregir algo de la receta: ${texto}\nPuedes corregirlo aquí: https://ortostep.com.mx/doctores/`);
       }));
     } else if (p.paso === 'falta_aplicar') {
       c.append(el('p', 'desc', 'El diseño ya está terminado. El programa que diseña solo toma la talla y la densidad: revisa en el sistema de diseño que las plantillas ya llevan lo demás de la receta. Sin esto no se puede hacer la guía.'));
       pie.append(conSeguro('El diseño ya lleva la receta', 'Sí, ya lo revisé', async () => { await decidir('aplicada'); await yaGuardado('Listo. Ya se puede fabricar y enviar.'); }));
       pie.lastChild.className = 'principal';
     }
-    if (p.paso === 'devuelta' || p.paso === 'falta_pago') pie.append(waDoctor(p.whatsapp, `Hola. Sobre tu pedido ${p.folio}: `));
+    if (['devuelta', 'falta_pago', 'en_curso'].includes(p.paso)) pie.append(waDoctor(p.whatsapp, `Hola. Sobre tu pedido ${p.folio}: `));
+    if (p.estado === 'esperando_receta') {   // después ya entró a diseño y la base no deja cancelarlo aquí
+      const hayDinero = p.pagado || p.pago === 'en_revision';
+      pie.append(conSeguro('Cancelar pedido', hayDinero ? 'Sí, cancelar (el dinero se devuelve aparte)' : 'Sí, cancelar', async () => {
+        const dinero = (await decidir('cancelar')).pagado || hayDinero;   // pudo pagar mientras tanto
+        await yaGuardado();
+        avisarAlDoctor(dinero ? 'Pedido cancelado. Falta que devuelvas el dinero: aquí no se devuelve solo' : 'Pedido cancelado. Avísale al doctor', p.whatsapp,
+          `Hola. Cancelamos tu pedido ${p.folio}. ` + (dinero ? 'Te vamos a devolver tu pago.' : 'Si tienes una ficha para pagarlo, ya no la pagues.'));
+      }));
+    }
     if (pie.childElementCount) c.append(pie);
     return c;
   }
 
+  // El último WhatsApp que escribió al registrarse otra vez, si ya no se le podían cambiar sus datos (la base lo deja en su nota).
+  const otroRegistro = (d) => (/[^]*se registró otra vez con el WhatsApp (\d{10})/.exec(d.nota || '') || [])[1];
+  const pideAcceso = (d) => d.estado === 'aprobado' && !d.tiene_clave && !!otroRegistro(d);
   const ESTADO_DOCTOR = { pendiente: 'Por aprobar', aprobado: 'Aprobado', rechazado: 'Rechazado', suspendido: 'Suspendido' };
   function fichaDoctor(d) {
     const c = el('article', 'ficha' + (d.estado === 'rechazado' || d.estado === 'suspendido' ? ' apagada' : '')), cab = el('div', 'pie'), pie = el('div', 'pie');
     cab.append(el('h2', '', d.nombre), el('span', d.estado === 'pendiente' ? 'sin' : 'marca', ESTADO_DOCTOR[d.estado])); c.append(cab);
     renglon(c, 'Cédula', d.cedula); renglon(c, 'Especialidad', d.especialidad); renglon(c, 'Consultorio', d.consultorio); renglon(c, 'Dirección', enLinea(d.direccion));
     renglon(c, 'WhatsApp', telefonoBonito('+52' + d.whatsapp)); renglon(c, 'Correo', d.correo); renglon(c, 'Se registró', dia(d.creado));
-    if (d.estado === 'aprobado') renglon(c, 'Pedidos', d.pedidos ? `${cifra(d.pedidos)}, ha pagado ${pesos(d.comprado)}` : 'Ninguno todavía');
-    if (d.nota && d.estado !== 'aprobado') {
+    if (d.estado === 'aprobado' || d.pedidos) renglon(c, 'Pedidos', d.pedidos ? `${cifra(d.pedidos)}, ha pagado ${pesos(d.comprado)}` : 'Ninguno todavía');
+    if (d.nota && (d.estado !== 'aprobado' || pideAcceso(d))) {
+      const otro = otroRegistro(d);
       renglon(c, 'Nota', d.nota);
       if (d.estado === 'pendiente') c.append(el('p', 'desc', 'Mandó sus datos más de una vez. Antes de aprobarlo, confirma que el WhatsApp de arriba sí es suyo.'));
+      else if (otro && otro !== d.whatsapp) c.append(el('p', 'desc', `Se registró otra vez con otro WhatsApp: ${telefonoBonito('+52' + otro)}. Quizá el de arriba está mal escrito. Cualquiera puede registrarse con un correo ajeno: antes de cambiarlo, confirma que el número nuevo sí es del doctor (por ejemplo, llama a su consultorio).`));
+      else if (pideAcceso(d)) c.append(el('p', 'desc', 'Se registró otra vez con el mismo WhatsApp de arriba. Si no le llegó su acceso, toca «Hacer otra liga» y mándasela.'));
     }
     if (d.estado === 'aprobado' && !d.tiene_clave) c.append(el('p', 'desc', 'Todavía no crea su contraseña. La liga vale 7 días: si se venció, mándale otra.'));
     // Con la versión de lo que se está leyendo: si el doctor se registró otra vez mientras tanto, la base no lo aprueba y aquí se vuelve a cargar.
@@ -651,11 +684,15 @@
       catch (e) { if (e.message) await cargarDoctores().catch(() => {}); throw e; }
     };
     // La liga se ve una sola vez: el mensaje sale aunque no se pueda actualizar la lista.
-    const mandarLiga = async (r, titulo, texto) => { await yaGuardado(); avisarAlDoctor(titulo, r.whatsapp, texto + r.liga + '\nLa liga sirve una sola vez y vence en 7 días.', d.id); };
+    const mandarLiga = async (r, titulo, texto) => { await yaGuardado(); avisarAlDoctor(titulo, r.whatsapp, `${texto}${r.liga}\nLa liga sirve una sola vez y vence en 7 días.\nPara entrar, usa este correo: ${d.correo}`, d.id); };
     const conLiga = async (a, titulo, texto) => mandarLiga(await decidir(a), titulo, texto);
     if (d.estado !== 'aprobado') pie.append(externa('Buscar su cédula en la SEP', 'https://cedulaprofesional.sep.gob.mx/'), botonDe(d.estado === 'pendiente' ? 'Aprobar' : 'Aprobar de nuevo', 'principal',
       () => conLiga('aprobar', 'Aprobado. Mándale su acceso', 'Hola, ya aprobamos tu cuenta de doctor en ORTOSTEP. Crea tu contraseña aquí: ')));
-    if (d.estado === 'pendiente') pie.append(conSeguro('Rechazar', 'Sí, rechazar', async () => { await decidir('rechazar'); await yaGuardado('Rechazado.'); }));
+    if (d.estado === 'pendiente') pie.append(conSeguro('Rechazar', 'Sí, rechazar', async () => {
+      await decidir('rechazar'); await yaGuardado();
+      avisarAlDoctor('Rechazado. Si quieres, avísale', d.whatsapp, 'Hola. Revisamos tu registro de doctor en ORTOSTEP y no pudimos confirmar tus datos. Si hay un error, regístrate otra vez aquí: https://ortostep.com.mx/doctores/', d.id);
+    }));
+    if (d.estado === 'pendiente' || d.estado === 'rechazado') pie.append(waDoctor(d.whatsapp, 'Hola. Te escribimos de ORTOSTEP por tu registro de doctor: '));
     if (d.estado === 'aprobado') pie.append(botonDe(d.tiene_clave ? 'Olvidó su contraseña' : 'Hacer otra liga', '', () => conLiga('liga', 'Mándale su liga nueva', 'Hola, aquí puedes crear tu contraseña de ORTOSTEP: ')),
       conSeguro('Suspender', 'Sí, suspender', async () => { await decidir('suspender'); await yaGuardado('Suspendido: ya no puede entrar. Sus pedidos siguen.'); }));
     // Si lo escribió mal al registrarse, su acceso y sus avisos le llegarían a otra persona.
@@ -675,6 +712,7 @@
     return c;
   }
 
+  let pintados = [];   // los pendientes de cuando se pintó la lista
   // soloContar: actualiza el número rojo de la pestaña sin volver a pintar lo que alguien está leyendo o escribiendo.
   async function cargarDoctores(soloContar) {
     let d;
@@ -683,20 +721,22 @@
       if (e.message && !soloContar && !$('doctoresTodo').querySelector('.ficha')) $('doctoresTodo').replaceChildren(el('p', 'estado error', e.message));
       throw e;
     }
-    const de = (...pasos) => d.pedidos.filter((p) => pasos.includes(p.paso)), pend = d.doctores.filter((x) => x.estado === 'pendiente'), resto = d.doctores.filter((x) => x.estado !== 'pendiente');
-    const n = pend.length + de('por_revisar', 'diseno_detenido', 'falta_aplicar').length, g = $('globoDoctores'); g.textContent = n; g.hidden = !n;
-    if (soloContar) return;
+    const de = (...pasos) => d.pedidos.filter((p) => pasos.includes(p.paso)), pend = d.doctores.filter((x) => x.estado === 'pendiente'), otraVez = d.doctores.filter(pideAcceso), resto = d.doctores.filter((x) => x.estado !== 'pendiente' && !pideAcceso(x));
+    const pendientes = [...pend.map((x) => x.id), ...otraVez.map((x) => x.id + x.nota), ...de('por_revisar', 'diseno_detenido', 'falta_aplicar').map((p) => p.id + p.paso)], n = pendientes.length, g = $('globoDoctores'); g.textContent = n; g.hidden = !n;
+    if (soloContar) { if (pendientes.some((x) => !pintados.includes(x)) && !$('s-doctores').hidden) $('doctoresNuevo').hidden = false; return; }
     const escrito = new Map(Array.from(document.querySelectorAll('[data-guarda]')).filter((x) => x.value !== x.defaultValue && !x.closest('form[hidden]')).map((x) => [x.dataset.guarda, x.value]));   // lo que se estaba escribiendo no se pierde
     const grupo = (titulo, filas, hacer, vacio) => filas.length || vacio ? [el('h2', 'grupo', titulo + (filas.length ? ` (${filas.length})` : '')), ...(filas.length ? filas.map(hacer) : [el('p', 'estado', vacio)])] : [];
     $('doctoresTodo').replaceChildren(
-      ...grupo('Doctores por aprobar', pend, fichaDoctor), ...grupo('Recetas por revisar', de('por_revisar'), fichaPedidoDoctor), ...grupo('Diseño detenido', de('diseno_detenido'), fichaPedidoDoctor), ...grupo('Diseño terminado: falta confirmar la receta', de('falta_aplicar'), fichaPedidoDoctor),
+      ...grupo('Doctores por aprobar', pend, fichaDoctor), ...grupo('Se registraron otra vez: revisa su WhatsApp', otraVez, fichaDoctor), ...grupo('Recetas por revisar', de('por_revisar'), fichaPedidoDoctor), ...grupo('Diseño detenido', de('diseno_detenido'), fichaPedidoDoctor), ...grupo('Diseño terminado: falta confirmar la receta', de('falta_aplicar'), fichaPedidoDoctor),
       fichaPrecios(d), ...grupo('Esperando al doctor', de('devuelta', 'falta_pago'), fichaPedidoDoctor), ...grupo('En curso', de('en_curso'), fichaPedidoDoctor),
-      ...grupo('Todos los doctores', resto, fichaDoctor, pend.length ? '' : 'Todavía no se registra ningún doctor.'));
+      ...grupo('Todos los doctores', resto, fichaDoctor, pend.length || otraVez.length ? '' : 'Todavía no se registra ningún doctor.'));
+    pintados = pendientes; $('doctoresNuevo').hidden = true;
     document.querySelectorAll('[data-guarda]').forEach((x) => {
       if (!escrito.has(x.dataset.guarda)) return;
       x.value = escrito.get(x.dataset.guarda); if (x.dataset.guarda.startsWith('wa-')) x.closest('form').hidden = false;
     });
   }
+  $('doctoresNuevo').addEventListener('click', (ev) => ocupado(ev.target, async () => { await cargarDoctores(); $('s-doctores').scrollTop = 0; }));
 
   /* ---------- Probar ---------- */
   let prueba = [], vuelta = 0;
@@ -921,7 +961,25 @@
       : 'Del ' + fechaLarga(d.desde, ano) + ' al ' + fechaLarga(d.hasta, ano) + ', en hora del centro de México.';
   }
 
+  // «REVISAR: mercadopago ORD…: pagó dos veces…» → «Mercado Pago, orden ORD…: pagó dos veces…»
+  const queRevisar = (pago) => pago.replace(/^REVISAR: /, '').replace(/^mercadopago /, 'Mercado Pago, orden ').replace(/^paypal /, 'PayPal, orden ');
+  // Va aparte del resto del Resumen: si no se puede leer, lo demás se ve igual.
+  async function cargarPagosPorRevisar() {
+    const c = $('pagosRevisar');
+    let pagos;
+    try { pagos = await api('pagos-por-revisar'); }
+    catch (e) {
+      if (e.message) { c.replaceChildren(el('p', 'error', 'No se pudo ver si hay pagos por revisar. Toca «Actualizar».')); c.hidden = false; }
+      return;
+    }
+    c.replaceChildren(el('h2', '', `Pagos por revisar (${pagos.length})`),
+      el('p', 'desc', `Busca la orden en Mercado Pago o PayPal. Si el dinero está de más o el pedido está cancelado, devuélvelo ahí. Si el pago es bueno, confírmalo en Supabase, SQL Editor: select marcar_pagado('folio', 'mercadopago', 'orden'); (o 'paypal'). Cuando queda resuelto, se quita solo de esta lista.`));
+    pagos.forEach((p) => renglon(c, [p.folio, p.nombre].filter(Boolean).join(' · '), queRevisar(p.pago)));
+    c.hidden = !pagos.length;
+  }
+
   async function cargarResumen() {
+    cargarPagosPorRevisar();
     const esta = ++vueltaResumen, estado = $('resumenEstado'), datos = $('resumenDatos');
     estado.className = 'estado'; estado.textContent = 'Cargando…'; estado.hidden = false;
     datos.classList.add('recargando');

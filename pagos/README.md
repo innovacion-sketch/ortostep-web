@@ -20,6 +20,7 @@ Los datos de la tarjeta nunca pasan por aquí.
 - Una **devolución** completa o una **disputa** regresan el pedido a «sin pagar» y lo marcan en REVISAR. Las devoluciones se hacen en el panel de Mercado Pago o de PayPal, no aquí.
 - En **modo de prueba** solo acepta los pedidos que tú marcaste con `de_prueba` (las tarjetas de prueba son públicas: cualquiera podría usarlas), y no entrega ligas si las claves de Mercado Pago son de otro modo.
 - En el **2x1 de apertura** (`schema_v10_2x1_apertura.sql`) se cobra **un solo** pedido, el principal, por el precio del par más caro; ese total lo calcula la base. En Mercado Pago y PayPal el cobro dice, por ejemplo, «2x1 de apertura: Plantilla Clásica + Plantilla Deportiva ORTOSTEP, pedido OS-…», y en la página de pago aparecen los dos productos y la promoción.
+- En los **pedidos de doctor** (`schema_v14_doctores_ajustes.sql`), al terminar de pagar, el botón lo regresa a la página para doctores. Se cobran igual que los demás.
 - El **2.º par** del 2x1 tiene su propio folio (`OS-…-2`), vale $0 y **nunca** se cobra: su liga de pago no tiene botones y explica que se paga en el pedido principal. Queda pagado, deja de estarlo con una devolución o se cancela solo, siguiendo al principal (y si reactivas el principal, el `-2` vuelve a `nuevo`). En `panel_pagos` no aparece; ahí el principal dice sus dos pares, por ejemplo `clasica + deportiva (2x1)`. Si el cliente te da el folio `-2` como referencia de una transferencia, `select marcar_pagado('OS-…-2', 'transferencia', '…');` paga el principal (contesta su folio).
 
 ## Ver en qué va el dinero
@@ -54,7 +55,7 @@ El texto empieza con el proveedor y el número de orden, y dice qué hacer. Se q
 
 ## Ponerlo a funcionar (en modo de prueba)
 
-1. **Supabase:** ejecuta `supabase/schema_v6_pagos.sql` en una consulta nueva. Si ya tenías la v10 (2x1 de apertura), ejecútala otra vez después: la v6 repone la página de pago sin el 2x1.
+1. **Supabase:** ejecuta `supabase/schema_v6_pagos.sql` en una consulta nueva. Si ya tenías la v10 o alguna posterior, ejecuta otra vez después la v10, la v11, la v12 y la v14 (las que ya tengas), en ese orden: la v6 repone la página de pago sin el 2x1 y sin saber si el pedido es de un doctor.
 2. **Easypanel:** App desde GitHub, rama `main`, **Build Path** `/pagos`, `Dockerfile`, puerto **8000**, HTTPS activado. **Una sola réplica.**
 3. **Environment:** las variables de `config.ejemplo.env`, con las claves **de prueba**.
 4. **Mercado Pago** → tu aplicación → Webhooks → modo **Prueba** → URL `https://<dirección>/avisos/mercadopago`, evento **Order (Mercado Pago)**. Al guardar aparece la clave secreta: es `MP_WEBHOOK_SECRET`.

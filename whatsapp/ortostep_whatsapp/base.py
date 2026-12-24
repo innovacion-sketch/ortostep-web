@@ -215,3 +215,8 @@ class Base:
             if e.estado != 404:
                 raise
         return await self.rpc("wa_tablero", reintentar=True, p_dias=dias)
+
+    async def pagos_por_revisar(self) -> list[dict]:
+        """Los cobros que una persona tiene que revisar, de cualquier pedido: en panel_pagos (schema_v6 y v10), «pago»
+        empieza con REVISAR y dice qué pasó. Se filtra en la base porque ella devuelve como máximo 1000 pedidos."""
+        return await self.leer("panel_pagos", select="folio,nombre,pago", pago=["gte.REVISAR", "lt.REVISAS"], order="creado.desc")

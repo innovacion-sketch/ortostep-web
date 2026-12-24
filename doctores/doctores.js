@@ -8,6 +8,7 @@
   const ETAPAS = {
     por_pagar: ['Falta tu pago', true], corregir_receta: ['Falta corregir la receta', true], revisando_receta: ['Pagado. Estamos revisando la receta'], en_diseno: ['En diseño'],
     en_fabricacion: ['En fabricación'], enviado: ['En camino'], entregado: ['Entregado'], cancelado: ['Cancelado'] };
+  const PAGOS = { en_proceso: 'Tu pago está en proceso', en_revision: 'Recibimos un pago y lo estamos revisando' };   // hay dinero en camino: no se le pide que pague
   const ESTADOS = ['Aguascalientes', 'Baja California', 'Baja California Sur', 'Campeche', 'Chiapas', 'Chihuahua', 'Ciudad de México', 'Coahuila', 'Colima', 'Durango', 'Estado de México', 'Guanajuato',
     'Guerrero', 'Hidalgo', 'Jalisco', 'Michoacán', 'Morelos', 'Nayarit', 'Nuevo León', 'Oaxaca', 'Puebla', 'Querétaro', 'Quintana Roo', 'San Luis Potosí', 'Sinaloa', 'Sonora', 'Tabasco', 'Tamaulipas',
     'Tlaxcala', 'Veracruz', 'Yucatán', 'Zacatecas'];
@@ -17,7 +18,7 @@
   // El pedido que se está llenando: {id, pantalla (código de esta vez que se abrió), corrige, de (correo del doctor), archivos: [{clave, ext, tipo, blob, nombre, foto, subido, ya}],
   // preparando: {receta, pie} (fotos que aún no están listas), listas (promesa: termina cuando ya no falta ninguna), fallo}
   let borrador = null;
-  let enviado = null;   // lo que se ve en la pantalla de «Recibimos tu pedido»: {id, corrige, pagado}
+  let enviado = null;   // lo que se ve en la pantalla de «Recibimos tu pedido»: el pedido, y si se estaba corrigiendo
 
   /* ---------- Ayudas ---------- */
   function el(tipo, clase, texto) { const e = document.createElement(tipo); if (clase) e.className = clase; if (texto != null) e.textContent = texto; return e; }
@@ -63,13 +64,37 @@
     VISTAS.forEach((v) => { $('v-' + v).hidden = v !== vista; });
     $('irEntrar').hidden = !!token || vista === 'entrar' || vista === 'activar'; $('salir').hidden = !token || vista === 'activar';
     if (vista !== 'entrar') $('entrarNota').hidden = true;
-    window.scrollTo(0, 0);
+    paso(vista); window.scrollTo(0, 0);
     const h = $('v-' + vista).querySelector('h1'); if (h) h.focus({ preventScroll: true });
   }
+  // «Atrás» con un pedido abierto o recién enviado regresa a «Tus pedidos», no sale de la página. Para eso el pedido es un paso
+  // más en el historial del navegador. Es uno solo: al salir del pedido con los botones, se quita. Si la sesión se vence, se queda.
+  let quitando = false;
+  function paso(vista) {
+    const hay = history.state && history.state.pedido;
+    if (vista === 'pedido' && !hay) { history.scrollRestoration = 'manual'; history.replaceState({ lista: 1 }, ''); history.pushState({ pedido: 1 }, ''); }
+    else if (hay && !quitando && vista !== 'pedido' && vista !== 'listo' && !(vista === 'entrar' && borrador)) { quitando = true; history.back(); }
+  }
+  window.addEventListener('popstate', (ev) => {
+    if (!ev.state || !ev.state.lista) return;
+    if (quitando) { quitando = false; if (!$('v-pedido').hidden) paso('pedido'); return; }   // lo quitamos nosotros; si ya abrió otro pedido, se vuelve a poner
+    if (!$('v-listo').hidden) return irACuenta();
+    if (!borrador || ($('v-pedido').hidden && $('v-entrar').hidden)) return;
+    // Mientras se envía no se puede salir, igual que con los botones.
+    if ($('volver').disabled || (borrador.tocado && !confirm('Se borra lo que llevas. ¿Salir?'))) return paso('pedido');
+    soltarBorrador(); $('fPedido').reset(); if (token) irACuenta(); else sesionVencida();
+  });
+  // Si se sabe en qué campo está el error, el mensaje se pasa junto a él: abajo, con el botón, no se alcanza a ver. Es el mismo
+  // renglón, no una copia, para que el lector de pantalla lo diga una sola vez.
   function error(donde, texto, campo) {
-    const a = donde.querySelector('.dr-aviso.mal'); a.textContent = texto || ''; a.hidden = !texto;
+    const a = donde.querySelector('.dr-aviso.mal'), caja = campo && campo.closest('.field, .dr-subir');
+    a.casa = a.casa || a.nextElementSibling; a.hidden = true; a.textContent = texto || '';
     donde.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
-    if (campo) { campo.setAttribute('aria-invalid', 'true'); campo.focus(); } else if (texto) a.scrollIntoView({ block: 'center' });
+    if (caja) caja.append(a); else (campo ? $('productos') : a.casa).before(a);
+    if (!texto) return;
+    a.hidden = false;
+    if (campo) { campo.setAttribute('aria-invalid', 'true'); if (campo.type !== 'file') campo.focus({ preventScroll: true }); }   // un archivo puede fallar cuando ya está escribiendo en otro lado
+    a.scrollIntoView({ block: 'center' });
   }
   // Mientras trabaja, el botón no se puede tocar otra vez.
   async function ocupado(boton, donde, hacer) {
@@ -130,6 +155,7 @@
       f.hidden = true; f.reset(); $('registroListo').hidden = false; $('registroListo').scrollIntoView({ block: 'center' }); $('registroListo').querySelector('h2').focus({ preventScroll: true });
     });
   });
+  document.querySelector('a[href="#registro"]').addEventListener('click', () => { $('registro').hidden = false; $('registroListo').hidden = true; });
   $('fEntrar').addEventListener('submit', (ev) => {
     ev.preventDefault(); const f = ev.target;
     ocupado(f.querySelector('[type=submit]'), f, async () => {
@@ -174,13 +200,13 @@
   }
   function liga(texto, url, clase) { const a = el('a', 'btn btn-sm ' + clase, texto); a.href = url; a.target = '_blank'; a.rel = 'noopener'; return a; }
   function tarjeta(p) {
-    const t = el('article', 'dr-pedido'), [etapa, pendiente] = ETAPAS[p.etapa] || [p.etapa], acc = el('div', 'dr-acciones');
-    t.append(el('h2', '', p.cliente.nombre), el('p', 'etapa' + (pendiente ? ' pendiente' : ''), etapa + (p.etapa === 'corregir_receta' && !p.pagado ? '. También falta tu pago' : '')),
+    const enPago = PAGOS[p.pago], t = el('article', 'dr-pedido'), [etapa, pendiente] = p.etapa === 'por_pagar' && enPago ? [enPago] : ETAPAS[p.etapa] || [p.etapa], acc = el('div', 'dr-acciones');
+    t.append(el('h2', '', p.cliente.nombre), el('p', 'etapa' + (pendiente ? ' pendiente' : ''), etapa + (p.etapa === 'corregir_receta' && !p.pagado ? '. ' + (enPago || 'También falta tu pago') : '')),
       el('p', '', `${PRODUCTOS[p.producto][0]}, talla ${p.talla} · ${pesos(p.total)}`),
       el('p', '', `${p.folio} · ${new Date(p.creado).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })} · Va a ${p.entrega.para === 'cliente' ? 'la casa de tu cliente' : 'tu consultorio'}`));
     if (p.nota) t.append(el('p', 'dr-aviso ojo', 'Qué corregir: ' + p.nota));
     if (p.guia) t.append(el('p', '', `${p.paqueteria}, guía ${p.guia}`));
-    if (p.liga_pago) acc.append(liga('Pagar', p.liga_pago, p.etapa === 'corregir_receta' ? 'btn-outline' : 'btn-teal'));
+    if (p.liga_pago) acc.append(liga(enPago ? 'Ver mi pago' : 'Pagar', p.liga_pago, enPago || p.etapa === 'corregir_receta' ? 'btn-outline' : 'btn-teal'));
     else if (p.etapa === 'por_pagar') t.append(el('p', '', 'Te escribimos por WhatsApp para coordinar tu pago.'));
     if (p.se_puede_corregir) { const b = el('button', 'btn btn-sm ' + (p.etapa === 'corregir_receta' ? 'btn-teal' : 'btn-ghost'), p.etapa === 'corregir_receta' ? 'Corregir' : 'Cambiar datos'); b.type = 'button'; b.onclick = () => ocupado(b, $('v-cuenta'), () => reabrir(p.id)); acc.append(b); }
     if (p.liga_rastreo) acc.append(liga('Rastrear', p.liga_rastreo, 'btn-outline'));
@@ -193,7 +219,7 @@
       };
       acc.append(b);
     }
-    if (p.etapa === 'por_pagar' && !p.se_puede_cancelar) t.append(el('p', '', 'Ya abriste un pago. Si quieres cancelar el pedido, escríbenos por WhatsApp.'));
+    if (p.etapa === 'por_pagar' && !p.se_puede_cancelar) t.append(el('p', '', (enPago ? '' : 'Ya abriste un pago. ') + 'Si quieres cancelar el pedido, escríbenos por WhatsApp.'));
     if (acc.childElementCount) t.append(acc);
     return t;
   }
@@ -211,7 +237,7 @@
     if (document.hidden || !token || ($('v-cuenta').hidden && $('v-listo').hidden)) return;
     try { await cargar(); } catch (e) { return; }
     const p = enviado && !$('v-listo').hidden && cuenta.pedidos.find((x) => x.id === enviado.id);
-    if (p && p.pagado !== enviado.pagado) listo(p, enviado.corrige);
+    if (p && ['pagado', 'pago', 'etapa', 'nota'].some((k) => p[k] !== enviado[k])) listo(p, enviado.corrige);
   });
 
   /* ---------- El formulario del pedido ---------- */
@@ -220,6 +246,7 @@
   const PIES = { derecho: 'Pie derecho', izquierdo: 'Pie izquierdo' };
   Object.keys(PIES).forEach((lado) => {
     const c = el('div', 'dr-pie'); c.dataset.pie = lado; c.append(el('h3', '', PIES[lado]));
+    c.firstChild.id = `p-${lado}-titulo`; c.setAttribute('role', 'group'); c.setAttribute('aria-labelledby', c.firstChild.id);   // los campos se llaman igual en los dos pies
     const campo = (k, nombre, control) => { const d = el('div', 'field'), l = el('label', '', nombre); control.id = `p-${lado}-${k}`; l.htmlFor = control.id; d.append(l, control); c.append(d); return d; };
     const lista = (k, nombre, ops) => { const s = el('select'); s.append(...ops.map(([v, t]) => new Option(t, v))); return campo(k, nombre, s); };
     const mm = (k, nombre) => { const i = el('input'); i.inputMode = 'decimal'; i.maxLength = 5; i.autocomplete = 'off'; return campo(k, nombre, i); };
@@ -238,6 +265,15 @@
   function ponerPie(lado, d) {
     CAMPOS_PIE.forEach((k) => { const c = $(`p-${lado}-${k}`), v = d && d[k]; if (c.type === 'checkbox') c.checked = !!v; else c.value = v != null ? String(v) : k === 'cuna_largo' ? 'talon' : ''; });
     $(`p-${lado}-cuna`).dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  // Los mismos límites que revisa la base; aquí se puede señalar el campo.
+  function revisarMedidas() {
+    const igual = $('p-igual').checked;
+    for (const lado of igual ? ['derecho'] : Object.keys(PIES)) for (const [k, nombre, max] of [['cuna_mm', 'Altura de la cuña', 12], ['alza_mm', 'Alza del talón', 20]]) {
+      const c = $(`p-${lado}-${k}`), v = leerPie(lado)[k];
+      if (!v || c.closest('[hidden]') || (v >= 1 && v <= max)) continue;
+      const e = new Aviso(`${igual ? 'Los dos pies' : PIES[lado]}. ${nombre} en mm: escribe un número entre 1 y ${max}.`); e.campo = c; throw e;
+    }
   }
   function verPies() {
     const igual = $('p-igual').checked; $('pies').classList.toggle('uno', igual);
@@ -309,42 +345,50 @@
   /* ---------- Fotos y PDF ---------- */
   // Las fotos se mandan en JPG y a un tamaño razonable: suben más rápido y se pueden ver en cualquier computadora.
   async function acomodar(archivo) {
-    if (archivo.type === 'application/pdf' || /\.pdf$/i.test(archivo.name)) return { blob: archivo, ext: 'pdf', tipo: 'application/pdf' };
+    if (archivo.size && (archivo.type === 'application/pdf' || /\.pdf$/i.test(archivo.name))) return { blob: archivo, ext: 'pdf', tipo: 'application/pdf' };
     try {
       const img = await createImageBitmap(archivo, { imageOrientation: 'from-image' }), k = Math.min(1, 2600 / Math.max(img.width, img.height)), c = el('canvas');
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);   // sin esto, el fondo transparente queda negro
       g.drawImage(img, 0, 0, c.width, c.height); img.close();
       const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88)); if (blob) return { blob, ext: 'jpg', tipo: 'image/jpeg' };
-    } catch (e) { /* el navegador no sabe abrirla: se manda como está si es un formato conocido */ }
+    } catch (e) { /* no se pudo achicar: se manda como está si es una foto que abre, o una HEIC, que muchos navegadores no saben abrir */ }
     const ext = (archivo.name.split('.').pop() || '').toLowerCase();
-    if (['heic', 'heif', 'jpg', 'jpeg', 'png', 'webp'].includes(ext)) return { blob: archivo, ext, tipo: archivo.type || 'image/' + ext.replace('jpg', 'jpeg') };
-    throw new Aviso(`«${archivo.name}» no es una foto ni un PDF.`);
+    if ((['heic', 'heif'].includes(ext) && archivo.size) || (['jpg', 'jpeg', 'png', 'webp'].includes(ext) && await abre(archivo))) return { blob: archivo, ext, tipo: archivo.type || 'image/' + ext.replace('jpg', 'jpeg') };
+    throw new Aviso(`«${archivo.name}» no se pudo abrir: no es una foto ni un PDF, o está dañado.`);
+  }
+  function abre(foto) {
+    return new Promise((bien) => { const im = el('img'), u = URL.createObjectURL(foto), fin = (si) => { URL.revokeObjectURL(u); bien(si); }; im.onload = () => fin(true); im.onerror = () => fin(false); im.src = u; });
   }
   document.querySelectorAll('[data-subir]').forEach((i) => i.addEventListener('change', () => {
     const b = borrador, tipo = i.dataset.subir, elegidos = [...i.files]; i.value = ''; error($('fPedido'), ''); if (!elegidos.length) return;
     b.preparando[tipo] += elegidos.length; b.tocado = true; pintarArchivos();
-    b.listas = b.listas.then(() => preparar(b, tipo, elegidos));   // de una en una: varias fotos grandes a la vez traban un celular
+    b.listas = b.listas.then(() => preparar(b, i, elegidos));   // de una en una: varias fotos grandes a la vez traban un celular
   }));
-  async function preparar(b, tipo, elegidos) {
+  async function preparar(b, campo, elegidos) {
+    const tipo = campo.dataset.subir, malos = new Set();
     for (const a of elegidos) {
       try {
         if (b.archivos.length >= MAX_ARCHIVOS) throw new Aviso(`Puedes subir hasta ${MAX_ARCHIVOS} archivos por pedido. Quita uno para agregar otro.`);
         const x = await acomodar(a);
         if (x.blob.size > MAX_MB * 1048576) throw new Aviso(`«${a.name}» pesa más de ${MAX_MB} MB.`);
-        if (b === borrador) b.archivos.push({ ...x, clave: tipo + '-' + azar(), nombre: a.name, foto: x.tipo === 'application/pdf' ? null : URL.createObjectURL(x.blob) });
-      } catch (e) { b.fallo = e instanceof Aviso ? e.message : `No se pudo abrir «${a.name}».`; if (b === borrador) error($('fPedido'), b.fallo); }
+        if (b === borrador) b.archivos.push({ ...x, clave: tipo + '-' + (Date.now() + b.archivos.length).toString(36) + azar().slice(0, 6), nombre: a.name, foto: x.tipo === 'application/pdf' ? null : URL.createObjectURL(x.blob) });
+      } catch (e) { malos.add(e instanceof Aviso ? e.message : `No se pudo abrir «${a.name}».`); }
       b.preparando[tipo]--; if (b === borrador) pintarArchivos();
     }
+    if (!malos.size) return;
+    b.fallo = new Aviso([...malos].join('\n')); b.fallo.campo = campo;
+    if (b === borrador && !$('enviar').disabled) error($('fPedido'), b.fallo.message, campo);   // si ya tocó «Enviar», lo muestra el envío
   }
   let quitado = 0;   // cuándo se quitó el último: el segundo toque de un doble toque caería en el archivo que sube a su lugar
   function pintarArchivos() {
     document.querySelectorAll('[data-archivos]').forEach((ul) => {
       const tipo = ul.dataset.archivos, n = borrador.preparando[tipo];
-      ul.replaceChildren(...borrador.archivos.filter((a) => a.clave.startsWith(tipo + '-')).map((a) => {
+      ul.replaceChildren(...borrador.archivos.filter((a) => a.clave.startsWith(tipo + '-')).map((a, i) => {
         const li = el('li'), q = el('button', '', 'Quitar'); q.type = 'button'; q.setAttribute('aria-label', 'Quitar ' + a.nombre);
-        if (a.foto) { const im = el('img'); im.src = a.foto; im.alt = ''; li.append(im); }
-        li.append(el('span', '', a.nombre), q); q.onclick = () => { if (Date.now() - quitado < 500) return; quitado = Date.now(); if (a.foto) URL.revokeObjectURL(a.foto); borrador.archivos.splice(borrador.archivos.indexOf(a), 1); borrador.tocado = true; pintarArchivos(); };
+        if (a.foto) { const im = el('img'); im.src = a.foto; im.alt = ''; im.onerror = () => im.remove(); li.append(im); }
+        li.append(el('span', '', a.nombre), q); q.onclick = () => { if (Date.now() - quitado < 500) return; quitado = Date.now(); if (a.foto) URL.revokeObjectURL(a.foto); borrador.archivos.splice(borrador.archivos.indexOf(a), 1); borrador.tocado = true; pintarArchivos();
+          (ul.querySelectorAll('button')[i] || document.querySelector(`[data-subir=${tipo}]`)).focus(); };   // si no, con el teclado habría que empezar desde arriba
         return li;
       }), ...(n ? [el('li', '', n === 1 ? 'Preparando 1 archivo…' : `Preparando ${n} archivos…`)] : []));
     });
@@ -370,9 +414,9 @@
     ocupado($('enviar'), f, async () => {
       bloquear(true); b.fallo = null;
       try {
-        if (b.preparando.receta + b.preparando.pie) { av.hidden = false; av.textContent = 'Preparando tus archivos…'; await b.listas; if (b.fallo) throw new Aviso(b.fallo); }
+        if (b.preparando.receta + b.preparando.pie) { av.hidden = false; av.textContent = 'Preparando tus archivos…'; await b.listas; if (b.fallo) throw b.fallo; }
         if (!b.corrige && !producto()) { const e = new Aviso('Elige la plantilla.'); e.campo = document.querySelector('[name=producto]'); throw e; }
-        exigir(f);
+        exigir(f); revisarMedidas();
         const der = leerPie('derecho'), izq = $('p-igual').checked ? der : leerPie('izquierdo'), algo = (p) => p.arco || p.cuna || p.descarga || p.alza_mm || p.barra || p.herradura;
         if (!b.archivos.some((a) => a.clave.startsWith('receta-')) && !algo(der) && !algo(izq) && val('p-indicaciones').length < 10) throw new Aviso('Falta la receta: sube una foto o un PDF, o escribe qué necesita tu cliente.');
         if (!$('p-permiso').checked) throw new Aviso('Falta confirmar que tu cliente te dio permiso de compartir sus datos.');
@@ -404,12 +448,16 @@
   });
   function listo(p, corrige) {
     const recien = p.pagado && enviado && enviado.id === p.id && !enviado.pagado && !$('v-listo').hidden;   // acaba de volver de pagar
-    enviado = { id: p.id, corrige, pagado: p.pagado };
-    $('listoTitulo').textContent = recien ? 'Recibimos tu pago' : corrige ? 'Guardamos tus cambios' : 'Recibimos tu pedido';
-    $('listoTexto').textContent = p.pagado ? `Vamos a revisar la receta${corrige && !recien ? ' otra vez' : ''}. Si falta algo, te avisamos aquí y por WhatsApp.`
-      : `Tu número de pedido es ${p.folio}. ` + (p.liga_pago ? `Paga ${pesos(p.total)} para que empecemos: sin el pago no se fabrica.` : 'Te escribimos por WhatsApp para coordinar tu pago.');
+    enviado = { ...p, corrige };
+    $('listoTitulo').textContent = p.etapa === 'cancelado' ? 'Tu pedido está cancelado' : recien ? 'Recibimos tu pago' : corrige ? 'Guardamos tus cambios' : 'Recibimos tu pedido';
+    const enPago = PAGOS[p.pago];
+    $('listoTexto').textContent = p.etapa === 'corregir_receta' ? `Falta corregir la receta: «${p.nota.replace(/\.$/, '')}». Toca «Ver mis pedidos» y después «Corregir».` + (p.pagado ? '' : ` ${enPago || 'También falta tu pago'}.`)
+      : p.etapa === 'revisando_receta' ? `Vamos a revisar la receta${corrige && !recien ? ' otra vez' : ''}. Si falta algo, te avisamos aquí y por WhatsApp.`
+      : p.etapa === 'en_diseno' ? 'Ya aceptamos la receta: tu pedido pasa a diseño.'
+      : p.etapa !== 'por_pagar' ? `Tu pedido ${p.folio}: ${(ETAPAS[p.etapa] || [p.etapa])[0].toLowerCase()}.`
+      : `Tu número de pedido es ${p.folio}. ` + (enPago ? enPago + '.' : p.liga_pago ? `Paga ${pesos(p.total)} para que empecemos: sin el pago no se fabrica.` : 'Te escribimos por WhatsApp para coordinar tu pago.');
     const b = el('button', 'btn btn-outline', 'Ver mis pedidos'); b.type = 'button'; b.onclick = irACuenta;
-    $('listoBotones').replaceChildren(...(p.liga_pago && !p.pagado ? [liga('Pagar ' + pesos(p.total), p.liga_pago, 'btn-teal')] : []), b); ver('listo');
+    $('listoBotones').replaceChildren(...(p.liga_pago && !p.pagado ? [enPago ? liga('Ver mi pago', p.liga_pago, 'btn-outline') : liga('Pagar ' + pesos(p.total), p.liga_pago, 'btn-teal')] : []), b); ver('listo');
   }
 
   /* ---------- Al abrir ---------- */

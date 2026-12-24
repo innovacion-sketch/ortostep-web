@@ -276,6 +276,21 @@ def test_pagina():
     assert "no pagues otra vez" in falla and "no se te cobró" not in falla and f"/pagar/{UUID}/regreso/paypal" in falla
 
 
+def test_pagina_de_doctor():
+    """Pedido de un doctor (canal, schema_v14): al pagar regresa a su cuenta, no a la página para el público."""
+    g = Pagina(cfg(), ["mercadopago", "paypal"])
+    v = {"situacion": "pagado", "folio": "OS-1", "producto": "clasica", "total": 999, "ultimos": {}, "pendiente": None}
+    dr = g.pedido(UUID, {**v, "canal": "doctor"})
+    assert '<a class="btn sec" href="https://ortostep.com.mx/doctores/">Volver a mis pedidos</a>' in dr and "Ir a la página de ORTOSTEP" not in dr
+    assert "ves en qué va" in dr and "Ya puedes cerrar esta pestaña." in dr and "en cada etapa" not in dr
+    normal = g.pedido(UUID, v)                                                              # la base sin la v14 no dice el canal
+    assert "te escribiremos por WhatsApp en cada etapa" in normal and "Ir a la página de ORTOSTEP" in normal and "/doctores/" not in normal
+    for canal in ("pagina", "amazon", None):
+        assert g.pedido(UUID, {**v, "canal": canal}) == normal, canal
+    for s in ("por_pagar", "pendiente", "cancelado", "solo_pruebas", "en_revision"):         # lo demás es igual para todos
+        assert g.pedido(UUID, {**v, "situacion": s, "canal": "doctor"}) == g.pedido(UUID, {**v, "situacion": s}), s
+
+
 def test_pagina_2x1():
     g = Pagina(cfg(), ["mercadopago", "paypal"])
     uno = {"situacion": "por_pagar", "folio": "OS-1", "producto": "clasica", "total": 1798, "ultimos": {}, "pendiente": None,

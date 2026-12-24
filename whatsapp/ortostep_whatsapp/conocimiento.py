@@ -179,6 +179,7 @@ def promocion_2x1(ajustes: dict[str, str], ahora: datetime) -> str | None:
             "- Solo entran la Plantilla Clásica y la Plantilla Deportiva. La Sandalia y la Bostoniana no entran.\n"
             "- Con un código de cortesía no hay 2x1: el pedido lleva 1 solo par.\n"
             "- No aplica a las compras en Amazon: el código de un pedido de Amazon es para 1 par. A quien compró en Amazon no le ofrezcas el 2x1.\n"
+            "- No aplica a los pedidos de la página para doctores: su precio no se combina con promociones.\n"
             "- Los 2 pares son para la misma persona; no sirve para dos personas distintas.\n"
             "- Se elige en la página al hacer el pedido. Ahí mismo puede pedir 1 solo par si lo prefiere.\n"
             "- En su pedido, el 2.º par lleva el mismo folio con -2 al final.\n"

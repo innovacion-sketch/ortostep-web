@@ -100,6 +100,7 @@ def test_promo_2x1():
             and "1 par de cada una, $1,798 MXN" in vale), vale
     assert "Sandalia y la Bostoniana no entran" in vale and "$2,498" not in vale and "$2,858" not in vale
     assert "código de cortesía no hay 2x1" in vale and "1 solo par" in vale
+    assert "No aplica a los pedidos de la página para doctores: su precio no se combina con promociones." in vale
     assert "misma persona" in vale and "un solo escaneo" in vale and "registrado" in vale and "no la del pago" in vale
     assert "en la página" in vale and "-2" in vale
     # La misma hora dicha en UTC: el corte es a las 06:00 UTC del 1 de enero. Una hora sin zona es hora de México.
@@ -673,6 +674,22 @@ def test_pagina_de_logistica_con_amazon():
         assert pedazo in html_, pedazo
     for texto in (js, html_):
         assert "cupón" not in texto.lower() and sin_palabras_medicas(texto.replace("Cortesía", "")), "texto"
+
+
+def test_pagina_de_logistica_con_doctores():
+    """En los pedidos de doctor (schema_v13 y v14) todo se le pide y se le avisa al doctor: a su cliente no se le escribe."""
+    js = (AQUI.parent / "ortostep_whatsapp" / "logistica" / "logistica.js").read_text(encoding="utf-8")
+    assert "const aQuien = (p) => esDoctor(p) ? 'doctor' : 'cliente';" in js
+    # Ningún texto de un pedido dice «cliente» fijo (el del aviso general y los de Amazon sí: no son de doctor).
+    for fijo in ("pídeselo al cliente", "con el cliente", "recibe el cliente", "le llegará al cliente por", "Avísale al cliente", "Al cliente ya le",
+                 "El cliente ya recibió", "WhatsApp al cliente sale", "el cliente no recibe otro", "déjala vacía: el cliente", "Sin liga: el cliente"):
+        assert fijo not in js, fijo
+    assert js.count("avisoApagado('pedido_enviado', p)") == 1 and js.count("avisoApagado('pedido_entregado', p)") == 1
+    assert "A su cliente no le escribas." in js
+    # Sin confirmar la receta en el panel no hay casillas; una receta regresada dice que falta el doctor.
+    revisar = js[js.index("function pasoRevisar(p)"):js.index("const puntos = amazon")]
+    assert "if (p.falta_receta)" in revisar and "confirmen que el diseño ya lleva la receta" in revisar and "return f;" in revisar
+    assert "p.receta_estado === 'devuelta' ? 'falta que el doctor corrija la receta'" in js and "esperando_receta: 'falta revisar la receta del doctor'" in js
 
 
 if __name__ == "__main__":

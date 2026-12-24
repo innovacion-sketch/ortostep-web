@@ -113,7 +113,7 @@ def banderas_de_receta(datos: dict) -> list[dict]:
     return [{"codigo": "receta_doctor" if i == 1 else f"receta_doctor_{i}", "bloquea": False,
              "mensaje": (f"RECETA DEL DOCTOR{f' ({i} de {n})' if n > 1 else ''}"
                          + (": aplícala a mano, el diseño automático no la lleva. " if i == 1 else ": ") + t
-                         + (" Sus fotos y PDF están en el panel, pestaña Doctores." if i == n else ""))}
+                         + (("" if t.endswith((".", "!", "?")) else ".") + " Si subió fotos o PDF, están en el panel, pestaña Doctores." if i == n else ""))}
             for i, t in enumerate(trozos, 1)]
 
 

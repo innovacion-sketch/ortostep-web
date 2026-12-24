@@ -396,7 +396,7 @@ async def principal(solo_servir: bool):
 
         # ---------- Panel ----------
         for metodo, ruta in (("GET", "chats"), ("GET", "ajustes"), ("POST", "probar"), ("GET", "archivo/1"), ("POST", f"chats/{ANA}/borrar"),
-                             ("GET", "tablero?dias=30"), ("GET", "rapidas"), ("POST", "rapidas"), ("PUT", "rapidas/1"), ("DELETE", "rapidas/1")):
+                             ("GET", "tablero?dias=30"), ("GET", "pagos-por-revisar"), ("GET", "rapidas"), ("POST", "rapidas"), ("PUT", "rapidas/1"), ("DELETE", "rapidas/1")):
             assert (await panel(metodo, ruta)).status_code == 401, ruta
         assert (await c.post("/panel/api/entrar", json={"clave": "otra"})).status_code == 401
         assert (await c.get("/panel/api/chats", cookies={"ortostep_panel": f"{int(time.time()) + 999}.{'0' * 64}"})).status_code == 401
@@ -406,6 +406,15 @@ async def principal(solo_servir: bool):
         assert r.status_code == 200 and "httponly" in g and "samesite=strict" in g
         c.cookies.set("ortostep_panel", r.headers["set-cookie"].split("ortostep_panel=")[1].split(";")[0], domain="127.0.0.1", path="/panel")
         ok("el panel pide contraseña en todas sus rutas")
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{P_APP}", timeout=20) as otro:
+            def entrar(clave, ip):
+                return otro.post("/panel/api/entrar", json={"clave": clave}, headers={"X-Forwarded-For": ip})
+            r = await asyncio.gather(*(entrar(f"mala-{i}", "203.0.113.20") for i in range(15)))
+            assert [x.status_code for x in r] == [401] * 15 and r[0].json()["detail"] == "Esa contraseña no es."
+            r = await entrar(CLAVE, "203.0.113.20")
+            assert r.status_code == 429 and "10 minutos" in r.json()["detail"] and "set-cookie" not in r.headers
+            assert (await entrar(CLAVE, "203.0.113.21")).status_code == 200
+        ok("quien falla 15 veces la contraseña del panel se queda sin intentar, y el dueño entra desde su dirección")
         assert (await c.post(f"/panel/api/chats/{ANA}/borrar")).status_code == 403
         for metodo, ruta in (("POST", "rapidas"), ("PUT", "rapidas/1"), ("DELETE", "rapidas/1")):
             r = await c.request(metodo, "/panel/api/" + ruta, json=None if metodo == "DELETE" else {"atajo": "x", "texto": "y"})
@@ -1481,6 +1490,52 @@ async def principal(solo_servir: bool):
         todo = json.dumps(peticiones[antes:], ensure_ascii=False)
         assert folio_dr in todo and "Lo pidió como doctor" in todo and "doctor_precio" not in todo and "1,000" not in todo, todo[-1500:]
         ok("el asistente sabe que es un pedido de doctor y nunca recibe los precios de doctor")
+
+        # Cancelar desde el panel (schema_v14): solo antes de entrar a diseño y con lo que se leyó.
+        pid2 = str(uuid.uuid4())
+        folio2 = (await anon("doctor_crear_pedido", p_token=dr["token"], p_id=pid2, p_producto="clasica", p_datos=pedido_doctor("Quiere Cancelar"), p_archivos={}))["folio"]
+        r = await panel("POST", f"doctores/pedidos/{pid2}/receta", json={"accion": "cancelar", "version": "otra"})
+        assert r.status_code == 400 and "cambió mientras lo revisabas" in r.json()["detail"], r.text
+        r = await panel("POST", f"doctores/pedidos/{pid}/receta", json={"accion": "cancelar", "version": await version(pid)})
+        assert r.status_code == 400 and "ya entró a diseño" in r.json()["detail"], r.text
+        r = await panel("POST", f"doctores/pedidos/{pid2}/receta", json={"accion": "cancelar", "version": await version(pid2)})
+        assert r.status_code == 200 and (r.json()["estado"], r.json()["pagado"]) == ("cancelado", False), r.text
+        assert [p["id"] for p in (await panel("GET", "doctores")).json()["pedidos"]] == [pid]
+        ok("el dueño cancela un pedido de doctor desde el panel, solo si no ha entrado a diseño")
+
+        # Pagos por revisar, de cualquier pedido: el de un doctor que ya estaba pagado a mano y el de uno cancelado (el 2x1 de Ana).
+        assert (await panel("GET", "pagos-por-revisar")).json() == []
+        await sql(f"update pedidos set estado = 'cancelado' where id = '{pa}'")
+        fa = await uno(f"select folio from pedidos where id = '{pa}'")
+        for id_p, fp, prov, orden, total in ((pid, folio_dr, "mercadopago", "ORDPRUEBA1", 1000), (pa, fa, "paypal", "PPPRUEBA2", total_a)):
+            await sql(f"insert into pagos (pedido, proveedor, prueba, orden, monto_mxn, estado) values ('{id_p}', '{prov}', false, '{orden}', {total}, 'pendiente')")
+            assert (await uno(f"select pago_aplicar('{orden}', 'pagado', '{fp}', 'MXN', {total}, {total})"))["resultado"] == "revisar"
+        r = (await panel("GET", "pagos-por-revisar")).json()
+        assert [(x["folio"], x["nombre"]) for x in r] == [(folio_dr, "Dra. Laura Prueba"), (fa, "ANA LÓPEZ")], r
+        assert "ya estaba marcado como pagado a mano" in r[0]["pago"] and "pagó un pedido cancelado" in r[1]["pago"], r
+        assert (await panel("GET", "tablero?dias=7")).status_code == 200
+        await sql(f"select marcar_pagado('{folio_dr}', 'mercadopago', 'ORDPRUEBA1')")
+        assert [x["folio"] for x in (await panel("GET", "pagos-por-revisar")).json()] == [fa]
+        await sql("alter view panel_pagos rename to panel_pagos_x")
+        assert (await panel("GET", "pagos-por-revisar")).status_code == 502 and (await panel("GET", "tablero?dias=7")).status_code == 200
+        await sql("alter view panel_pagos_x rename to panel_pagos")
+        ok("el panel dice qué pagos hay que revisar, de cualquier pedido, y se quitan solos al resolverlos")
+
+        js = probar_en_node(funciones_del_panel("const dineroDe =", "vaEn", "const otroRegistro =", "const pideAcceso =", "const queRevisar =") + """
+            const nota = 'El 24/12/2026 se registró otra vez. Antes escribió: WhatsApp 5500000001.\\nEl 24/12/2026 se registró otra vez con el WhatsApp 5500000002.'
+              + '\\nEl 25/12/2026 se registró otra vez con el WhatsApp 5500000003.', d = { estado: 'aprobado', tiene_clave: false, nota };
+            console.log(JSON.stringify({
+              dinero: [{ pagado: true, pago: 'en_proceso' }, { pago: 'en_proceso' }, { pago: 'en_revision' }, { pago: null }, {}].map(dineroDe),
+              va: [{ estado: 'nuevo' }, { estado: 'ficha_lista' }, { estado: 'stl_listo' }, { estado: 'en_produccion' }, { estado: 'enviado', paqueteria: 'DHL', guia: 'JD1' }, { estado: 'enviado' }].map(vaEn),
+              otro: [d, { nota: null }, {}, { nota: nota.split('\\n')[0] }].map((x) => otroRegistro(x) || ''),
+              pide: [d, { ...d, tiene_clave: true }, { ...d, estado: 'rechazado' }, { ...d, nota: null }].map(pideAcceso),
+              revisar: queRevisar('REVISAR: mercadopago ORD1: pagó dos veces. Devuelve este cobro, no el otro')
+            }));""")
+        assert js["dinero"] == ["Pagado", "Pago en proceso", "Pago por revisar", "Sin pagar", "Sin pagar"], js
+        assert js["va"] == ["en diseño", "en diseño", "en fabricación", "en fabricación", "enviado por DHL, guía JD1", "enviado"], js
+        assert js["otro"] == ["5500000003", "", "", ""] and js["pide"] == [True, False, False, False], js
+        assert js["revisar"] == "Mercado Pago, orden ORD1: pagó dos veces. Devuelve este cobro, no el otro", js
+        ok("el panel dice en qué va el pago y el pedido de un doctor, y nota a quien se registró otra vez (también sin la v14)")
 
         # ---------- Sin base de datos ----------
         nodo.kill()
